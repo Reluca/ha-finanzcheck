@@ -28,8 +28,14 @@ FIFO-Gewinnrechnung und Sparplänen, Konten, Kontoumsätze mit Regelzuordnung, S
 3. Die Checkliste „Erste Schritte“ führt durch den Rest (Konten, Depot, Posten, Kontoumsätze importieren).
 4. Kontoumsätze: im Reiter *Kurse & Import* eine CSV-Datei der Bank hochladen und die Spalten zuordnen (Probelauf zuerst), oder einen PDF-Auszug der VR-Banken.
 
+## Ansicht in Home Assistant
+- **Panel in der Seitenleiste:** funktioniert sofort nach der Installation.
+- **Eigenes Dashboard:** Im Panel unter *Kurse & Import* → *Ansicht in Home Assistant* → *Dashboard-Vorlage anzeigen* kopieren und im Raw-Editor einfügen. Nur Standardkarten von Home Assistant und die mitgelieferte Monatskarte, **nichts aus HACS nötig**. Voraussetzungen je Karte: [DASHBOARD.md](docs/DASHBOARD.md).
+- **Grafana (optional):** fertige Datei [`grafana/FinanzCheck-Grafana.json`](grafana/FinanzCheck-Grafana.json); braucht Grafana und MariaDB/MySQL als Recorder-Datenbank. Anleitung: [GRAFANA.md](docs/GRAFANA.md).
+
 ## Dokumentation
 - [Rechenregeln](docs/RECHENREGELN.md) – Plan/Ist, Zuordnung der Umsätze, FIFO, Kurse, Statistik
+- [Ansicht in Home Assistant](docs/DASHBOARD.md) · [Grafana](docs/GRAFANA.md)
 - [Dienste](docs/DIENSTE.md) – alle Aktionen mit Feldern (für Automationen und Skripte)
 - [Grafana-Dashboard](dashboard/build_grafana.py) – erzeugt das Import-JSON aus der Langzeitstatistik
 - [Änderungen](CHANGELOG.md)

@@ -340,6 +340,15 @@ el._tab = "month"; el.render();
 if (!shadow.innerHTML.includes("Vormonat") || !shadow.innerHTML.includes("Nächster Monat")) { bad++; console.log("Pfeile fehlen im Monat-Reiter"); }
 el._tab = "bookings"; el.render();
 if (!shadow.innerHTML.includes("Vormonat") || !shadow.innerHTML.includes("Nächster Monat")) { bad++; console.log("Pfeile fehlen im Umsätze-Reiter"); }
+// Dashboard-Vorlage: echte Entitäts-IDs über den translation_key, Statistik-IDs, Gerüst
+el._hass = { ...el._hass, entities: { "sensor.fc_nw": { platform: "finanzcheck", translation_key: "net_worth" }, "sensor.fremd": { platform: "other", translation_key: "plan_income" } } };
+const dy = el.dashboardYaml();
+for (const must of ["entity: sensor.fc_nw", "entity: sensor.finanzcheck_plan_income", "entity: finanzcheck:net_worth", "entity: finanzcheck:actual_expense_month", "type: custom:finanzcheck-month-card", "type: statistics-graph", "views:"]) {
+  if (!dy.yaml.includes(must)) { bad++; console.log("Dashboard-Vorlage ohne:", must); }
+}
+if (dy.missing.includes("net_worth") || !dy.missing.includes("plan_income")) { bad++; console.log("Dashboard-Vorlage: fehlende Entitäten falsch erkannt:", dy.missing.join(",")); }
+if (/undefined|NaN|\t/.test(dy.yaml)) { bad++; console.log("Dashboard-Vorlage enthält undefined/NaN/Tab"); }
+if (process.env.FC_DUMP_YAML) fs.writeFileSync(process.env.FC_DUMP_YAML, dy.yaml);
 console.log("Blättern getestet:", calls.length, "Ladevorgänge");
 console.log("Upload getestet:", infos.length, "Meldungen");
 console.log(bad || forms.length !== 3 ? "SMOKE-TEST FEHLGESCHLAGEN" : "SMOKE-TEST OK");

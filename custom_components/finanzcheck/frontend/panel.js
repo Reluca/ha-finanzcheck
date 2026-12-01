@@ -152,6 +152,7 @@ td input{width:110px;text-align:right}.chip{display:inline-block;font-size:11px;
 .overlay{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:flex-start;justify-content:center;overflow:auto;z-index:20;padding:24px 8px}
 .modal{background:var(--card-background-color);border-radius:12px;padding:16px 18px;width:min(560px,100%)}
 .modal label{display:block;font-size:12px;color:var(--secondary-text-color);margin-top:10px}.modal input:not([type=checkbox]),.modal select,.modal textarea{width:100%;box-sizing:border-box;margin-top:3px}
+.yaml{width:100%;box-sizing:border-box;font-family:monospace;font-size:12px;background:var(--card-background-color,transparent);color:var(--primary-text-color);border:1px solid var(--divider-color);border-radius:6px;padding:8px}
 .modal .hint{font-size:11px;color:var(--secondary-text-color)}.err{color:var(--error-color,#c62828);font-size:13px;margin-top:8px}
 .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--primary-text-color);color:var(--card-background-color);padding:9px 16px;border-radius:8px;z-index:30;font-size:13px;max-width:90%}
 .toast.bad{background:var(--error-color,#c62828);color:#fff}pre{white-space:pre-wrap;font-size:12px}
@@ -529,6 +530,8 @@ class FinanzCheckPanel extends HTMLElement {
       <h2>Einrichtung</h2><div class="bar">${btn("Geführte Einrichtung", "wizard", {}, "p")}${btn("Starterpaket (Kategorien) anlegen", "starter-pack")}${this.D.onboarding?.demo ? btn("Demo-Daten entfernen", "demo-off", {}, "d") : btn("Demo-Daten laden", "demo-on")}${this.D.onboarding?.dismissed ? btn("Checkliste „Erste Schritte“ einblenden", "onb-show") : ""}
       <label style="margin-left:12px"><input type="checkbox" data-act="default-rules" ${this.D.default_rules !== false ? "checked" : ""}> Standardregeln für deutsche Händler verwenden</label>
       <span class="muted">Das Starterpaket legt fehlende Kategorien an und ändert vorhandene nicht. Demo-Daten gehen nur in einer leeren Installation.</span></div>
+      <h2>Ansicht in Home Assistant</h2><div class="bar">${btn("Dashboard-Vorlage anzeigen", "dash-tpl", {}, "p")}${btn("Grafana einrichten", "grafana-help")}
+      <span class="muted">Das Panel hier funktioniert sofort. Wer die Zahlen zusätzlich auf einem eigenen Home-Assistant-Dashboard oder in Grafana sehen will, findet hier die Vorlage und die Anleitung.</span></div>
       <h2>Statistik für Grafana</h2><div class="bar">${btn("Statistik neu aufbauen", "stats")}<span class="muted">Läuft sonst automatisch 60 s nach jeder Änderung.</span></div>
       <h2>Import</h2><div class="bar">${btn("Probelauf", "import-dry")}${btn("Importieren", "import-real", {}, "d")}
       <span class="muted">Liest <code>finanzcheck_import/import_plan.json</code> im HA-Konfigurationsordner. Der Probelauf schreibt nichts.</span></div>`;
@@ -579,6 +582,67 @@ class FinanzCheckPanel extends HTMLElement {
     wrap.innerHTML = trHtml(`<div class="modal"><h3>${esc(title)}</h3>${html}<div class="bar"><button class="b p" data-close>Schließen</button></div></div>`);
     wrap.addEventListener("click", (e) => { if (e.target === wrap || e.target.hasAttribute("data-close")) wrap.remove(); });
     this.shadowRoot.appendChild(wrap);
+    return wrap;
+  }
+
+  /* ---------- Ansicht in Home Assistant: Dashboard-Vorlage und Grafana ---------- */
+  _entityId(key) {  // Entitäts-ID eines Sensors über den translation_key (die ID hängt von der Sprache bei der Installation ab)
+    for (const [id, e] of Object.entries(this._hass?.entities || {})) if (e.platform === "finanzcheck" && e.translation_key === key) return id;
+    return null;
+  }
+  dashboardYaml() {
+    const missing = [], t = (de) => JSON.stringify(trText(de));  // in Anführungszeichen: Doppelpunkte im Text bleiben gültiges YAML
+    const row = (kind, key, de) => {
+      let id;
+      if (kind === "stat") id = `finanzcheck:${key}`;
+      else { id = this._entityId(key); if (!id) { missing.push(key); id = `sensor.finanzcheck_${key}`; } }
+      return `          - entity: ${id}\n            name: ${t(de)}`;
+    };
+    const entities = (kind, list) => ["        entities:", ...list.map(([k, n]) => row(kind, k, n))];
+    const yaml = [
+      `# ${trText("FinanzCheck-Dashboard (Vorlage)")}`,
+      "title: FinanzCheck", "views:", "  - title: FinanzCheck", "    path: finanzcheck", "    icon: mdi:wallet", "    cards:",
+      "      - type: custom:finanzcheck-month-card", `        title: ${t("Laufende Ausgaben pro Monat nach Kategorie")}`,
+      "      - type: entities", `        title: ${t("Aktueller Monat")}`,
+      ...entities("sensor", [["plan_income", "Einnahmen Plan"], ["actual_income", "Einnahmen Ist"], ["plan_expense", "Ausgaben Plan"], ["actual_expense", "Ausgaben Ist"], ["variable_expense", "Laufende Ausgaben"], ["plan_balance", "Saldo Plan"]]),
+      "      - type: entities", `        title: ${t("Vermögen")}`,
+      ...entities("sensor", [["net_worth", "Vermögen gesamt"], ["accounts_total", "Kontostände gesamt"], ["portfolio_value", "Depotwert"], ["portfolio_cost", "Depot Einstandswert"], ["portfolio_unrealized", "Depot Gewinn/Verlust (offen)"], ["portfolio_gain_all", "Depot Gewinn/Verlust seit Kauf"]]),
+      "      - type: statistics-graph", `        title: ${t("Vermögen im Verlauf")}`, "        chart_type: line", "        period: day", "        days_to_show: 365", "        stat_types: [mean]",
+      ...entities("stat", [["net_worth", "Vermögen gesamt"], ["accounts_total", "Kontostände gesamt"], ["portfolio_value", "Depotwert"]]),
+      "      - type: statistics-graph", `        title: ${t("Ausgaben pro Monat: Plan und Ist")}`, "        chart_type: bar", "        period: month", "        days_to_show: 365", "        stat_types: [mean]",
+      ...entities("stat", [["plan_expense_month", "Ausgaben Plan"], ["actual_expense_month", "Ausgaben Ist"]]),
+    ];
+    return { yaml: yaml.join("\n") + "\n", missing };
+  }
+  do_dash_tpl() {
+    const { yaml, missing } = this.dashboardYaml();
+    const wrap = this.showInfo("Dashboard-Vorlage", `<div class="muted">Nur Standardkarten von Home Assistant (Entitäten, Statistikdiagramm) und die mitgelieferte Karte „custom:finanzcheck-month-card“. Es muss nichts zusätzlich installiert werden; die Monatskarte lädt die Integration selbst.</div>
+      <ol><li>Einstellungen → Dashboards → „Dashboard hinzufügen“ → Neues Dashboard von Grund auf.</li>
+      <li>Dashboard öffnen → Stift (Bearbeiten) → ⋮ → „Raw-Konfigurationseditor“.</li>
+      <li>Den gesamten Inhalt durch die Vorlage unten ersetzen und speichern. Für ein vorhandenes Dashboard nur den Block ab „- title: FinanzCheck“ unter „views:“ einfügen.</li></ol>
+      <textarea id="fc_yaml" class="yaml" readonly rows="14"></textarea>
+      <div class="bar">${btn("In Zwischenablage kopieren", "copy-yaml", {}, "p")}</div>
+      <div class="muted">Die Monatskarte zeigt Daten nur für Administratoren. Die Verlaufsdiagramme brauchen Langzeitstatistik: Sie entsteht erst, wenn echte Daten (keine Demo-Daten) vorhanden sind. Bei Bedarf im Reiter „Kurse &amp; Import“ „Statistik neu aufbauen“ drücken.</div>
+      ${missing.length ? `<div class="err">Entitäten nicht gefunden: ${esc(missing.join(", "))}. Bitte die Entitäts-IDs unter Einstellungen → Geräte &amp; Dienste → FinanzCheck prüfen.</div>` : ""}`);
+    wrap.querySelector("#fc_yaml").value = yaml;
+  }
+  do_copy_yaml() {
+    const ta = this.shadowRoot.querySelector("#fc_yaml"); if (!ta) return;
+    const done = () => this.toast("In die Zwischenablage kopiert");
+    const fallback = () => { ta.focus(); ta.select(); try { document.execCommand("copy"); done(); } catch (e) { this.toast("Bitte den Text markieren und mit Strg+C kopieren", true); } };
+    if (navigator.clipboard?.writeText) navigator.clipboard.writeText(ta.value).then(done, fallback); else fallback();
+  }
+  do_grafana_help() {
+    this.showInfo("Grafana einrichten", `<div class="muted">Grafana ist optional und für Fortgeschrittene. Es liest die Langzeitstatistik der Integration direkt aus der Home-Assistant-Datenbank.</div>
+      <h3>Voraussetzungen</h3><ul>
+      <li>Grafana (eigener Server oder Add-on), erreichbar im Heimnetz.</li>
+      <li>Home Assistant nutzt als Recorder-Datenbank MariaDB oder MySQL (recorder: db_url). Mit der Standard-Datenbank SQLite funktioniert dieses Dashboard nicht.</li>
+      <li>In Grafana eine Datenquelle vom Typ MySQL zur Home-Assistant-Datenbank, am besten mit einem Benutzer, der nur lesen darf.</li>
+      <li>Langzeitstatistik ist vorhanden (echte Daten; entsteht nach Änderungen automatisch, sonst „Statistik neu aufbauen“).</li></ul>
+      <h3>Einrichten</h3><ol>
+      <li>Datei „grafana/FinanzCheck-Grafana.json“ aus dem Repository herunterladen.</li>
+      <li>Grafana → Dashboards → Neu → „Importieren“ → Datei hochladen → bei „MariaDB“ die eigene MySQL-Datenquelle wählen.</li></ol>
+      <div class="muted">Ausführliche Anleitung mit Fehlersuche: „docs/GRAFANA.md“ im Repository (https://github.com/Reluca/ha-finanzcheck).</div>`);
   }
 
   /* ---------- Ereignisse ---------- */
@@ -1207,6 +1271,29 @@ const EN = {
   "z. B. {j} – null überspringt den Termin": "e.g. {j} – null skips the date",
   "Letzter Kurs: {d}": "Latest price: {d}",
   "{a} *": "{a} *",
+  // --- Ansicht in Home Assistant (Dashboard-Vorlage, Grafana)
+  "Ansicht in Home Assistant": "View in Home Assistant", "Dashboard-Vorlage anzeigen": "Show dashboard template", "Grafana einrichten": "Set up Grafana",
+  "Das Panel hier funktioniert sofort. Wer die Zahlen zusätzlich auf einem eigenen Home-Assistant-Dashboard oder in Grafana sehen will, findet hier die Vorlage und die Anleitung.": "This panel works right away. If you also want the figures on your own Home Assistant dashboard or in Grafana, you will find the template and the instructions here.",
+  "Dashboard-Vorlage": "Dashboard template", "FinanzCheck-Dashboard (Vorlage)": "FinanzCheck dashboard (template)",
+  "Laufende Ausgaben pro Monat nach Kategorie": "Running expenses per month by category", "Vermögen": "Net worth", "Vermögen im Verlauf": "Net worth over time", "Ausgaben pro Monat: Plan und Ist": "Expenses per month: plan and actual",
+  "Einnahmen Plan": "Income plan", "Einnahmen Ist": "Income actual", "Ausgaben Plan": "Expenses plan", "Ausgaben Ist": "Expenses actual", "Saldo Plan": "Balance plan",
+  "Kontostände gesamt": "Account balances total", "Depot Einstandswert": "Portfolio cost basis", "Depot Gewinn/Verlust (offen)": "Portfolio gain/loss (unrealized)", "Depot Gewinn/Verlust seit Kauf": "Portfolio gain/loss since purchase",
+  "Nur Standardkarten von Home Assistant (Entitäten, Statistikdiagramm) und die mitgelieferte Karte „custom:finanzcheck-month-card“. Es muss nichts zusätzlich installiert werden; die Monatskarte lädt die Integration selbst.": "Only standard Home Assistant cards (entities, statistics graph) and the bundled card “custom:finanzcheck-month-card”. Nothing else has to be installed; the integration loads the month card itself.",
+  "Einstellungen → Dashboards → „Dashboard hinzufügen“ → Neues Dashboard von Grund auf.": "Settings → Dashboards → “Add dashboard” → New dashboard from scratch.",
+  "Dashboard öffnen → Stift (Bearbeiten) → ⋮ → „Raw-Konfigurationseditor“.": "Open the dashboard → pencil (edit) → ⋮ → “Raw configuration editor”.",
+  "Den gesamten Inhalt durch die Vorlage unten ersetzen und speichern. Für ein vorhandenes Dashboard nur den Block ab „- title: FinanzCheck“ unter „views:“ einfügen.": "Replace the whole content with the template below and save. For an existing dashboard only insert the block starting at “- title: FinanzCheck” under “views:”.",
+  "In Zwischenablage kopieren": "Copy to clipboard", "In die Zwischenablage kopiert": "Copied to clipboard", "Bitte den Text markieren und mit Strg+C kopieren": "Please select the text and copy it with Ctrl+C",
+  "Die Monatskarte zeigt Daten nur für Administratoren. Die Verlaufsdiagramme brauchen Langzeitstatistik: Sie entsteht erst, wenn echte Daten (keine Demo-Daten) vorhanden sind. Bei Bedarf im Reiter „Kurse & Import“ „Statistik neu aufbauen“ drücken.": "The month card only shows data to administrators. The history charts need long-term statistics: they only exist once real data (not demo data) is present. If needed press “Rebuild statistics” on the “Prices & import” tab.",
+  "Entitäten nicht gefunden: {a}. Bitte die Entitäts-IDs unter Einstellungen → Geräte & Dienste → FinanzCheck prüfen.": "Entities not found: {a}. Please check the entity IDs under Settings → Devices & services → FinanzCheck.",
+  "Grafana ist optional und für Fortgeschrittene. Es liest die Langzeitstatistik der Integration direkt aus der Home-Assistant-Datenbank.": "Grafana is optional and for advanced users. It reads the integration's long-term statistics directly from the Home Assistant database.",
+  "Voraussetzungen": "Requirements", "Einrichten": "Set up",
+  "Grafana (eigener Server oder Add-on), erreichbar im Heimnetz.": "Grafana (own server or add-on), reachable in your home network.",
+  "Home Assistant nutzt als Recorder-Datenbank MariaDB oder MySQL (recorder: db_url). Mit der Standard-Datenbank SQLite funktioniert dieses Dashboard nicht.": "Home Assistant uses MariaDB or MySQL as recorder database (recorder: db_url). This dashboard does not work with the default SQLite database.",
+  "In Grafana eine Datenquelle vom Typ MySQL zur Home-Assistant-Datenbank, am besten mit einem Benutzer, der nur lesen darf.": "In Grafana a data source of type MySQL pointing to the Home Assistant database, preferably with a read-only user.",
+  "Langzeitstatistik ist vorhanden (echte Daten; entsteht nach Änderungen automatisch, sonst „Statistik neu aufbauen“).": "Long-term statistics exist (real data; created automatically after changes, otherwise “Rebuild statistics”).",
+  "Datei „grafana/FinanzCheck-Grafana.json“ aus dem Repository herunterladen.": "Download the file “grafana/FinanzCheck-Grafana.json” from the repository.",
+  "Grafana → Dashboards → Neu → „Importieren“ → Datei hochladen → bei „MariaDB“ die eigene MySQL-Datenquelle wählen.": "Grafana → Dashboards → New → “Import” → upload the file → at “MariaDB” choose your own MySQL data source.",
+  "Ausführliche Anleitung mit Fehlersuche: „docs/GRAFANA.md“ im Repository (https://github.com/Reluca/ha-finanzcheck).": "Detailed instructions with troubleshooting: “docs/GRAFANA.md” in the repository (https://github.com/Reluca/ha-finanzcheck).",
 };
 
 if (!customElements.get("finanzcheck-panel")) customElements.define("finanzcheck-panel", FinanzCheckPanel);

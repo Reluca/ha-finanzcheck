@@ -27,8 +27,14 @@ FIFO gain calculation and savings plans, accounts, bank bookings with rule-based
 3. The "Getting started" checklist leads through the rest (accounts, portfolio, items, importing bookings).
 4. Bank bookings: on the *Prices & import* tab upload a CSV file from your bank and map the columns (dry run first), or a PDF statement of German VR banks.
 
+## View in Home Assistant
+- **Sidebar panel:** works right after installation.
+- **Own dashboard:** in the panel under *Prices & import* → *View in Home Assistant* → *Show dashboard template*, copy it and paste it into the raw editor. Only Home Assistant standard cards and the bundled month card, **nothing from HACS needed**. Requirements per card: [DASHBOARD.en.md](docs/DASHBOARD.en.md).
+- **Grafana (optional):** ready-made file [`grafana/FinanzCheck-Grafana.json`](grafana/FinanzCheck-Grafana.json); needs Grafana and MariaDB/MySQL as recorder database. Instructions: [GRAFANA.en.md](docs/GRAFANA.en.md).
+
 ## Documentation
 - [Calculation rules](docs/CALCULATION.md) – plan/actual, assigning bookings, FIFO, prices, statistics
+- [View in Home Assistant](docs/DASHBOARD.en.md) · [Grafana](docs/GRAFANA.en.md)
 - [Services](docs/SERVICES.md) – all actions with their fields (for automations and scripts)
 - [Grafana dashboard](dashboard/build_grafana.py) – builds the import JSON from the long-term statistics
 - [Changes](CHANGELOG.md)
