@@ -3,7 +3,7 @@
 **English** · [Deutsch](README.md)
 
 > **Status: beta.** Runs continuously at the author's home but is not yet hardened for other installations (see [CHANGELOG](CHANGELOG.md)).
-> Please back up `/config/.storage/finanzcheck.data` before using it.
+> Please back up `/config/.storage/finanzcheck.data` before using it. **Testers:** guide, test wishes and known limits in [docs/BETA.en.md](docs/BETA.en.md).
 
 Personal finance overview **entirely local** in Home Assistant, no cloud and no account: fixed costs and income with plan vs. actual, portfolios with
 FIFO gain calculation and savings plans, accounts, bank bookings with rule-based assignment, sensors, long-term statistics and a Grafana dashboard.

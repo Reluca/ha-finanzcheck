@@ -3,7 +3,7 @@
 [English](README.en.md) · **Deutsch**
 
 > **Status: Beta.** Funktioniert im Dauerbetrieb beim Autor, ist aber noch nicht für fremde Installationen gehärtet (siehe [CHANGELOG](CHANGELOG.md)).
-> Bitte vor der Nutzung ein Backup von `/config/.storage/finanzcheck.data` anlegen.
+> Bitte vor der Nutzung ein Backup von `/config/.storage/finanzcheck.data` anlegen. **Tester:** Anleitung, Testwünsche und bekannte Grenzen in [docs/BETA.md](docs/BETA.md).
 
 Persönliche Finanzübersicht **komplett lokal** in Home Assistant, ohne Cloud und ohne Konto: Fixkosten und Einnahmen mit Plan/Ist, Depots mit
 FIFO-Gewinnrechnung und Sparplänen, Konten, Kontoumsätze mit Regelzuordnung, Sensoren, Langzeitstatistik und ein Grafana-Dashboard.

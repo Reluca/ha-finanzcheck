@@ -1,0 +1,35 @@
+name: Rückmeldung / Wunsch / Feedback
+description: Verbesserungsvorschlag, unklare Stelle oder Testergebnis / Suggestion, unclear spot or test result
+labels: ["feedback"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Danke für deine Rückmeldung! Bitte keine persönlichen Daten (IBANs, Namen, Beträge, Schlüssel) angeben. / Thanks! Please do not include personal data (IBANs, names, amounts, keys).
+  - type: dropdown
+    id: area
+    attributes:
+      label: Bereich / Area
+      options:
+        - Einrichtung / Setup
+        - Kontoumsätze-Import (CSV/PDF) / Bank import
+        - Kurse / Prices
+        - Depot und Gewinnrechnung / Portfolio
+        - Dashboard / Grafana
+        - Sprache / Language
+        - Dokumentation / Documentation
+        - Sonstiges / Other
+    validations:
+      required: true
+  - type: textarea
+    id: text
+    attributes:
+      label: Deine Rückmeldung / Your feedback
+      description: Was hat funktioniert, was nicht, was fehlt? / What worked, what did not, what is missing?
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: FinanzCheck- und Home-Assistant-Version
+      placeholder: "0.15.0 / 2026.11.3"
