@@ -17,8 +17,8 @@ eigenen Home-Assistant-Dashboard sehen will, kann die mitgelieferte Vorlage verw
    Die Vorlage wird dort mit den **echten Entitäts-IDs deiner Installation** erzeugt (die IDs hängen von der Sprache bei der Installation ab) und in der
    Sprache deines Benutzers beschriftet. Deshalb gibt es keine feste Datei im Repository.
 2. **In Zwischenablage kopieren**.
-3. Einstellungen → Dashboards → **Dashboard hinzufügen** → *Neues Dashboard von Grund auf*, Namen „FinanzCheck“ vergeben.
-4. Das neue Dashboard öffnen → Stift (Bearbeiten) → ⋮ → **Raw-Konfigurationseditor** → gesamten Inhalt durch die Vorlage ersetzen → Speichern.
+3. Einstellungen → Dashboards → **Dashboard hinzufügen** → *Neues Dashboard von Grund auf*, Namen „FinanzCheck“ vergeben. **Nicht** die Seite „Übersicht“ bearbeiten: Der Stift öffnet dort nur die Anzeigeeinstellungen der automatischen Seite, es gibt keinen Raw-Editor.
+4. Das neue Dashboard öffnen → Stift (Bearbeiten) → ⋮ → **Raw-Konfigurationseditor** → gesamten Inhalt durch die Vorlage ersetzen → Speichern. Fehlt der Punkt, im Benutzerprofil (unten links) den **Erweiterten Modus** einschalten.
 
 Für ein **vorhandenes** Dashboard nur den Block ab `- title: FinanzCheck` unter `views:` einfügen.
 

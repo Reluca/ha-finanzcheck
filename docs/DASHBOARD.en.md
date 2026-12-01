@@ -17,8 +17,8 @@ dashboard you can use the bundled template. Grafana is another optional route ([
    The template is generated there with the **real entity IDs of your installation** (the IDs depend on the language used at installation time) and labelled in
    your user's language. That is why there is no fixed file in the repository.
 2. **Copy to clipboard**.
-3. Settings → Dashboards → **Add dashboard** → *New dashboard from scratch*, name it “FinanzCheck”.
-4. Open the new dashboard → pencil (edit) → ⋮ → **Raw configuration editor** → replace the whole content with the template → Save.
+3. Settings → Dashboards → **Add dashboard** → *New dashboard from scratch*, name it “FinanzCheck”. Do **not** edit the “Overview” page: its pencil only opens the display settings of the automatic page, there is no raw editor.
+4. Open the new dashboard → pencil (edit) → ⋮ → **Raw configuration editor** → replace the whole content with the template → Save. If the item is missing, turn on **Advanced mode** in your user profile (bottom left).
 
 For an **existing** dashboard only insert the block starting at `- title: FinanzCheck` under `views:`.
 

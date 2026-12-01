@@ -617,8 +617,8 @@ class FinanzCheckPanel extends HTMLElement {
   do_dash_tpl() {
     const { yaml, missing } = this.dashboardYaml();
     const wrap = this.showInfo("Dashboard-Vorlage", `<div class="muted">Nur Standardkarten von Home Assistant (Entitäten, Statistikdiagramm) und die mitgelieferte Karte „custom:finanzcheck-month-card“. Es muss nichts zusätzlich installiert werden; die Monatskarte lädt die Integration selbst.</div>
-      <ol><li>Einstellungen → Dashboards → „Dashboard hinzufügen“ → Neues Dashboard von Grund auf.</li>
-      <li>Dashboard öffnen → Stift (Bearbeiten) → ⋮ → „Raw-Konfigurationseditor“.</li>
+      <ol><li>Einstellungen → Dashboards → „Dashboard hinzufügen“ → Neues Dashboard von Grund auf. Nicht die Seite „Übersicht“ bearbeiten: Dort gibt es keinen Raw-Editor.</li>
+      <li>Dashboard öffnen → Stift (Bearbeiten) → ⋮ → „Raw-Konfigurationseditor“. Fehlt der Punkt, im Benutzerprofil den „Erweiterten Modus“ einschalten.</li>
       <li>Den gesamten Inhalt durch die Vorlage unten ersetzen und speichern. Für ein vorhandenes Dashboard nur den Block ab „- title: FinanzCheck“ unter „views:“ einfügen.</li></ol>
       <textarea id="fc_yaml" class="yaml" readonly rows="14"></textarea>
       <div class="bar">${btn("In Zwischenablage kopieren", "copy-yaml", {}, "p")}</div>
@@ -1279,8 +1279,8 @@ const EN = {
   "Einnahmen Plan": "Income plan", "Einnahmen Ist": "Income actual", "Ausgaben Plan": "Expenses plan", "Ausgaben Ist": "Expenses actual", "Saldo Plan": "Balance plan",
   "Kontostände gesamt": "Account balances total", "Depot Einstandswert": "Portfolio cost basis", "Depot Gewinn/Verlust (offen)": "Portfolio gain/loss (unrealized)", "Depot Gewinn/Verlust seit Kauf": "Portfolio gain/loss since purchase",
   "Nur Standardkarten von Home Assistant (Entitäten, Statistikdiagramm) und die mitgelieferte Karte „custom:finanzcheck-month-card“. Es muss nichts zusätzlich installiert werden; die Monatskarte lädt die Integration selbst.": "Only standard Home Assistant cards (entities, statistics graph) and the bundled card “custom:finanzcheck-month-card”. Nothing else has to be installed; the integration loads the month card itself.",
-  "Einstellungen → Dashboards → „Dashboard hinzufügen“ → Neues Dashboard von Grund auf.": "Settings → Dashboards → “Add dashboard” → New dashboard from scratch.",
-  "Dashboard öffnen → Stift (Bearbeiten) → ⋮ → „Raw-Konfigurationseditor“.": "Open the dashboard → pencil (edit) → ⋮ → “Raw configuration editor”.",
+  "Einstellungen → Dashboards → „Dashboard hinzufügen“ → Neues Dashboard von Grund auf. Nicht die Seite „Übersicht“ bearbeiten: Dort gibt es keinen Raw-Editor.": "Settings → Dashboards → “Add dashboard” → New dashboard from scratch. Do not edit the “Overview” page: it has no raw editor.",
+  "Dashboard öffnen → Stift (Bearbeiten) → ⋮ → „Raw-Konfigurationseditor“. Fehlt der Punkt, im Benutzerprofil den „Erweiterten Modus“ einschalten.": "Open the dashboard → pencil (edit) → ⋮ → “Raw configuration editor”. If the item is missing, turn on “Advanced mode” in your user profile.",
   "Den gesamten Inhalt durch die Vorlage unten ersetzen und speichern. Für ein vorhandenes Dashboard nur den Block ab „- title: FinanzCheck“ unter „views:“ einfügen.": "Replace the whole content with the template below and save. For an existing dashboard only insert the block starting at “- title: FinanzCheck” under “views:”.",
   "In Zwischenablage kopieren": "Copy to clipboard", "In die Zwischenablage kopiert": "Copied to clipboard", "Bitte den Text markieren und mit Strg+C kopieren": "Please select the text and copy it with Ctrl+C",
   "Die Monatskarte zeigt Daten nur für Administratoren. Die Verlaufsdiagramme brauchen Langzeitstatistik: Sie entsteht erst, wenn echte Daten (keine Demo-Daten) vorhanden sind. Bei Bedarf im Reiter „Kurse & Import“ „Statistik neu aufbauen“ drücken.": "The month card only shows data to administrators. The history charts need long-term statistics: they only exist once real data (not demo data) is present. If needed press “Rebuild statistics” on the “Prices & import” tab.",
