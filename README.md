@@ -27,6 +27,7 @@ Alle Bilder zeigen erfundene Demo-Daten.
 | ![Depot](docs/images/depot.png)<br>**Depot** mit Positionen, Gewinn/Verlust nach FIFO | ![Konten](docs/images/accounts.png)<br>**Konten** mit Verlauf |
 | ![Willkommen](docs/images/welcome.png)<br>**Willkommenskarte** bei leerer Installation | ![CSV-Import](docs/images/csv-mapping.png)<br>**CSV-Import:** Spalten zuordnen |
 | ![Kurse per CSV](docs/images/csv-prices.png)<br>**Kurse per CSV** mit Probelauf | ![Optionen](docs/images/options.png)<br>**Optionen** der Integration |
+| ![Geführte Einrichtung](docs/images/wizard.png)<br>**Geführte Einrichtung** (Schritt für Schritt) | |
 
 
 ## Erste Schritte
@@ -41,6 +42,9 @@ Alle Bilder zeigen erfundene Demo-Daten.
 - **Panel in der Seitenleiste:** funktioniert sofort nach der Installation.
 - **Eigenes Dashboard:** Im Panel unter *Kurse & Import* → *Ansicht in Home Assistant* → *Dashboard-Vorlage anzeigen* kopieren und im Raw-Editor einfügen. Nur Standardkarten von Home Assistant und die mitgelieferte Monatskarte, **nichts aus HACS nötig**. Voraussetzungen je Karte: [DASHBOARD.md](docs/DASHBOARD.md).
 - **Grafana (optional):** fertige Datei [`grafana/FinanzCheck-Grafana.json`](grafana/FinanzCheck-Grafana.json); braucht Grafana und MariaDB/MySQL als Recorder-Datenbank. Anleitung: [GRAFANA.md](docs/GRAFANA.md).
+
+![Dashboard aus der Vorlage](docs/images/dashboard.png)
+*Dashboard aus der Vorlage mit Monatskarte, Entitätskarten und Verlaufsdiagrammen (Demo-Daten).*
 
 ## Dokumentation
 - [Rechenregeln](docs/RECHENREGELN.md) – Plan/Ist, Zuordnung der Umsätze, FIFO, Kurse, Statistik

@@ -27,6 +27,7 @@ All images show invented demo data. The user interface follows the language of t
 | ![Portfolio](docs/images/depot.png)<br>**Portfolio** with positions, gain/loss by FIFO | ![Accounts](docs/images/accounts.png)<br>**Accounts** with history |
 | ![Welcome](docs/images/welcome.png)<br>**Welcome card** on an empty installation | ![CSV import](docs/images/csv-mapping.png)<br>**CSV import:** map the columns |
 | ![Prices via CSV](docs/images/csv-prices.png)<br>**Prices via CSV** with dry run | ![Options](docs/images/options.png)<br>**Options** of the integration |
+| ![Guided setup](docs/images/wizard.png)<br>**Guided setup** (step by step) | |
 
 
 ## Getting started
@@ -40,6 +41,9 @@ All images show invented demo data. The user interface follows the language of t
 - **Sidebar panel:** works right after installation.
 - **Own dashboard:** in the panel under *Prices & import* → *View in Home Assistant* → *Show dashboard template*, copy it and paste it into the raw editor. Only Home Assistant standard cards and the bundled month card, **nothing from HACS needed**. Requirements per card: [DASHBOARD.en.md](docs/DASHBOARD.en.md).
 - **Grafana (optional):** ready-made file [`grafana/FinanzCheck-Grafana.json`](grafana/FinanzCheck-Grafana.json); needs Grafana and MariaDB/MySQL as recorder database. Instructions: [GRAFANA.en.md](docs/GRAFANA.en.md).
+
+![Dashboard from the template](docs/images/dashboard.png)
+*Dashboard from the template with month card, entity cards and history charts (demo data).*
 
 ## Documentation
 - [Calculation rules](docs/CALCULATION.md) – plan/actual, assigning bookings, FIFO, prices, statistics
