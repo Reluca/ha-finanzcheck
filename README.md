@@ -1,7 +1,9 @@
 # FinanzCheck für Home Assistant
 
-> **Status: Beta-Vorbereitung.** Funktioniert im Dauerbetrieb beim Autor, ist aber noch nicht für fremde Installationen gehärtet.
-> Die vollständige Dokumentation folgt (siehe [CHANGELOG](CHANGELOG.md)). Bitte vor der Nutzung ein Backup von `/config/.storage/finanzcheck.data` anlegen.
+[English](README.en.md) · **Deutsch**
+
+> **Status: Beta.** Funktioniert im Dauerbetrieb beim Autor, ist aber noch nicht für fremde Installationen gehärtet (siehe [CHANGELOG](CHANGELOG.md)).
+> Bitte vor der Nutzung ein Backup von `/config/.storage/finanzcheck.data` anlegen.
 
 Persönliche Finanzübersicht **komplett lokal** in Home Assistant, ohne Cloud und ohne Konto: Fixkosten und Einnahmen mit Plan/Ist, Depots mit
 FIFO-Gewinnrechnung und Sparplänen, Konten, Kontoumsätze mit Regelzuordnung, Sensoren, Langzeitstatistik und ein Grafana-Dashboard.
@@ -14,6 +16,23 @@ FIFO-Gewinnrechnung und Sparplänen, Konten, Kontoumsätze mit Regelzuordnung, S
 - **Umsätze:** manuell erfassen oder Kontoauszüge importieren (CSV-Export jeder Bank mit Spaltenzuordnung, zusätzlich PDF-Auszüge der VR-Banken), automatische Zuordnung zu Fixposten, Umbuchungen und Kategorien.
 - **Auswertung:** Sensoren, Langzeitstatistik (`finanzcheck:*`), Dashboard-Karte zum Blättern durch die Monate, Grafana-Dashboard.
 - **Bedienung:** ein eigenes Panel in der Seitenleiste, Pflege ohne YAML. Eine Willkommenskarte mit geführter Einrichtung (Assistent für Kategorien, Konten, Depot mit Anfangsbeständen, Posten und Kontoauszug), Starterpaket, Demo-Daten und der Checkliste „Erste Schritte“ erleichtert den Einstieg.
+
+## Screenshots
+<!-- SCREENSHOTS -->
+
+## Erste Schritte
+1. Nach der Installation das Panel **FinanzCheck** in der Seitenleiste öffnen (nach dem ersten Start einmal Strg+F5).
+2. Auf der Willkommenskarte entweder die **geführte Einrichtung** starten (Kategorien, Konto, Depot mit Anfangsbestand, Posten, Kontoauszug),
+   das **Starterpaket** (typische Kategorien) anwenden oder zum Ausprobieren die **Demo-Daten** laden. Demo-Daten sind frei erfunden und lassen sich
+   mit einem Klick restlos wieder entfernen; solange sie aktiv sind, wird keine Langzeitstatistik geschrieben.
+3. Die Checkliste „Erste Schritte“ führt durch den Rest (Konten, Depot, Posten, Kontoumsätze importieren).
+4. Kontoumsätze: im Reiter *Kurse & Import* eine CSV-Datei der Bank hochladen und die Spalten zuordnen (Probelauf zuerst), oder einen PDF-Auszug der VR-Banken.
+
+## Dokumentation
+- [Rechenregeln](docs/RECHENREGELN.md) – Plan/Ist, Zuordnung der Umsätze, FIFO, Kurse, Statistik
+- [Dienste](docs/DIENSTE.md) – alle Aktionen mit Feldern (für Automationen und Skripte)
+- [Grafana-Dashboard](dashboard/build_grafana.py) – erzeugt das Import-JSON aus der Langzeitstatistik
+- [Änderungen](CHANGELOG.md)
 
 ## Installation (HACS, benutzerdefiniertes Repository)
 1. HACS → Integrationen → Menü → **Benutzerdefinierte Repositories** → `https://github.com/Reluca/ha-finanzcheck`, Kategorie *Integration*.
