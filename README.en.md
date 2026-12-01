@@ -18,7 +18,16 @@ FIFO gain calculation and savings plans, accounts, bank bookings with rule-based
 - **Usability:** its own panel in the sidebar, no YAML needed. A welcome card with a guided setup (categories, accounts, portfolio with opening balances, items, bank statement), starter pack, demo data and a "Getting started" checklist.
 
 ## Screenshots
-<!-- SCREENSHOTS -->
+All images show invented demo data. The user interface follows the language of the signed-in user; the images show the German version.
+
+| | |
+|---|---|
+| ![Overview](docs/images/overview.png)<br>**Overview** with totals, net worth history and portfolio | ![Month](docs/images/month.png)<br>**Month:** plan and actual per item |
+| ![Bookings](docs/images/bookings.png)<br>**Bookings** with categories, sorting and import | ![Items](docs/images/items.png)<br>**Items** and categories |
+| ![Portfolio](docs/images/depot.png)<br>**Portfolio** with positions, gain/loss by FIFO | ![Accounts](docs/images/accounts.png)<br>**Accounts** with history |
+| ![Welcome](docs/images/welcome.png)<br>**Welcome card** on an empty installation | ![CSV import](docs/images/csv-mapping.png)<br>**CSV import:** map the columns |
+| ![Prices via CSV](docs/images/csv-prices.png)<br>**Prices via CSV** with dry run | ![Options](docs/images/options.png)<br>**Options** of the integration |
+
 
 ## Getting started
 1. After installing, open the **FinanzCheck** panel in the sidebar (press Ctrl+F5 once after the first start).

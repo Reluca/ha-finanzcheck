@@ -18,7 +18,16 @@ FIFO-Gewinnrechnung und Sparplänen, Konten, Kontoumsätze mit Regelzuordnung, S
 - **Bedienung:** ein eigenes Panel in der Seitenleiste, Pflege ohne YAML. Eine Willkommenskarte mit geführter Einrichtung (Assistent für Kategorien, Konten, Depot mit Anfangsbeständen, Posten und Kontoauszug), Starterpaket, Demo-Daten und der Checkliste „Erste Schritte“ erleichtert den Einstieg.
 
 ## Screenshots
-<!-- SCREENSHOTS -->
+Alle Bilder zeigen erfundene Demo-Daten.
+
+| | |
+|---|---|
+| ![Übersicht](docs/images/overview.png)<br>**Übersicht** mit Summen, Vermögensverlauf und Depot | ![Monat](docs/images/month.png)<br>**Monat:** Plan und Ist je Posten |
+| ![Umsätze](docs/images/bookings.png)<br>**Umsätze** mit Kategorien, Sortierung und Import | ![Posten](docs/images/items.png)<br>**Posten** und Kategorien |
+| ![Depot](docs/images/depot.png)<br>**Depot** mit Positionen, Gewinn/Verlust nach FIFO | ![Konten](docs/images/accounts.png)<br>**Konten** mit Verlauf |
+| ![Willkommen](docs/images/welcome.png)<br>**Willkommenskarte** bei leerer Installation | ![CSV-Import](docs/images/csv-mapping.png)<br>**CSV-Import:** Spalten zuordnen |
+| ![Kurse per CSV](docs/images/csv-prices.png)<br>**Kurse per CSV** mit Probelauf | ![Optionen](docs/images/options.png)<br>**Optionen** der Integration |
+
 
 ## Erste Schritte
 1. Nach der Installation das Panel **FinanzCheck** in der Seitenleiste öffnen (nach dem ersten Start einmal Strg+F5).
