@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from typing import Any
 
-from . import accounts, bookings, depot, rhythm, series, snapshot
+from . import accounts, bookings, depot, onboarding, rhythm, series, snapshot
 
 HISTORY_DAYS = 400
 
@@ -63,6 +63,7 @@ def build_data(store: Any, month: str, today: date) -> dict[str, Any]:
         "accounts": store.accounts,
         "account_summary": accounts.summary(store.accounts, store.balances),
         "pnl_start": getattr(store, "pnl_start", None),
+        "onboarding": onboarding.status(store),
         "portfolio": portfolio,
         "snapshot": snap,
         "history": _history(store, today),

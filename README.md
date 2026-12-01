@@ -12,7 +12,7 @@ FIFO-Gewinnrechnung und Sparplänen, Konten, Kontoumsätze mit Regelzuordnung, S
 - **Konten:** Kontostände mit Verlauf.
 - **Umsätze:** manuell erfassen oder Kontoauszüge importieren (CSV-Export jeder Bank mit Spaltenzuordnung, zusätzlich PDF-Auszüge der VR-Banken), automatische Zuordnung zu Fixposten, Umbuchungen und Kategorien.
 - **Auswertung:** Sensoren, Langzeitstatistik (`finanzcheck:*`), Dashboard-Karte zum Blättern durch die Monate, Grafana-Dashboard.
-- **Bedienung:** ein eigenes Panel in der Seitenleiste, Pflege ohne YAML.
+- **Bedienung:** ein eigenes Panel in der Seitenleiste, Pflege ohne YAML. Eine Willkommenskarte mit Starterpaket (Kategorien), Demo-Daten und der Checkliste „Erste Schritte“ erleichtert den Einstieg.
 
 ## Installation (HACS, benutzerdefiniertes Repository)
 1. HACS → Integrationen → Menü → **Benutzerdefinierte Repositories** → `https://github.com/Reluca/ha-finanzcheck`, Kategorie *Integration*.

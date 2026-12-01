@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import vm from "node:vm";
 
-const [, , panelPath, dataPath] = process.argv;
+const [, , panelPath, dataPath, emptyPath] = process.argv;
 const data = JSON.parse(fs.readFileSync(dataPath, "utf-8"));
 let Cls = null;
 const inputs = {};
@@ -67,6 +67,87 @@ for (const x of sent) console.log("  ->", x[0], JSON.stringify(x[1] ?? ""));
 const quick = sent.find((x) => x[0] === "add_booking");
 if (!quick || quick[1].amount !== 123.56 || quick[1].description !== "Einkaufen Edeka" || quick[1].direction !== "expense") { bad++; console.log("Schnellerfassung falsch"); }
 if (sent.filter((x) => x[0] === "add_booking").length !== 1) { bad++; console.log("leere Eingabe darf nichts senden"); }
+// Sortierung der Umsatz-Tabelle (Spaltenköpfe) und "+ Neue Kategorie …"
+{
+  const dates = () => [...shadow.innerHTML.matchAll(/<td class="">(\d\d\.\d\d\.\d{4})<\/td>/g)].map((m) => m[1].split(".").reverse().join("-"));
+  el._tab = "bookings"; el._bfilter = "all"; el._bsort = undefined; el.render();
+  const d1 = dates();
+  if (d1.length < 2 || d1.join() !== [...d1].sort().reverse().join()) { bad++; console.log("Sortierung: Standard sollte Datum absteigend sein"); }
+  if (!shadow.innerHTML.includes('data-act="bsort" data-id="date"') || !shadow.innerHTML.includes("Datum ▼")) { bad++; console.log("Sortierung: Spaltenkopf Datum fehlt oder ohne Pfeil"); }
+  el.do_bsort("date");
+  const d2 = dates();
+  if (d2.join() !== [...d2].sort().join() || !shadow.innerHTML.includes("Datum ▲")) { bad++; console.log("Sortierung: zweiter Klick sollte aufsteigend sortieren"); }
+  for (const k of ["who", "purpose", "amount", "cat", "src", "date"]) { el.do_bsort(k); el.do_bsort(k);
+    if (["undefined", "NaN", "[object"].some((x) => shadow.innerHTML.includes(x))) { bad++; console.log("Sortierung", k, "PROBLEM"); } }
+  el._bsort = undefined; el.render();
+  const amounts = (dir) => { el._bsort = { key: "amount", dir }; el.render();
+    return [...shadow.innerHTML.matchAll(/<span class="(?:pos|neg|)">([^<]*€)<\/span><\/td><td class="">/g)].length; };
+  if (amounts("asc") < 1) { bad++; console.log("Sortierung nach Betrag liefert keine Zeilen"); }
+  el._bsort = undefined; el.render();
+  if ((shadow.innerHTML.match(/\+ Neue Kategorie …/g) || []).length < 2) { bad++; console.log("Umsätze: '+ Neue Kategorie …' fehlt in der Auswahl"); }
+  // Formulare enthalten den Eintrag
+  const fs2 = []; const keep = el.openForm; el.openForm = (f) => fs2.push(f);
+  el.do_booking_edit(bid); el.do_booking_rule(bid); el.do_item_new();
+  const withNew = fs2.filter((f) => f.fields.some((x) => x.n === "category" && x.o.some((o) => o[0] === "__new__"))).length;
+  if (withNew !== 3) { bad++; console.log("Formulare mit '+ Neue Kategorie …':", withNew, "statt 3"); }
+  // Neue Kategorie anlegen: wird ausgewählt, Abbrechen stellt zurück
+  fs2.length = 0;
+  const sel = { value: "__new__", dataset: { prev: "c_food" }, options: [{ value: "c_food" }, { value: "__new__" }] };
+  el.newCategoryInline(sel, { direction: "income" });
+  const f0 = fs2[0];
+  if (f0.title !== "Neue Kategorie" || f0.fields.find((x) => x.n === "direction").v !== "income") { bad++; console.log("Neue Kategorie: Dialog falsch"); }
+  f0.onCancel();
+  if (sel.value !== "c_food") { bad++; console.log("Abbrechen stellt die Auswahl nicht zurück"); }
+  const callsBefore = sent.length, realWS = el._hass.callWS; let loaded = 0;
+  el._hass.callWS = async (m) => { if (m.type === "finanzcheck/data") loaded++; sent.push(m); return { id: "c_neu" }; };
+  el.newCategoryInline(sel, { direction: "expense" });
+  await fs2[1].onSubmit({ name: "Hobby", direction: "expense", icon: "", auto: false });
+  const addCall = sent.slice(callsBefore).find((m) => m.service === "add_category");
+  if (!addCall || addCall.data.name !== "Hobby" || sel.value !== "c_neu" || !data.categories.c_neu || loaded !== 0) { bad++; console.log("Neue Kategorie: nicht angelegt/ausgewählt oder Ansicht unnötig neu geladen"); }
+  delete data.categories.c_neu; el._hass.callWS = realWS; el.openForm = keep;
+}
+// Einrichtungshilfe: Willkommen (leer), Checkliste, Demo-Banner, Aktionen
+{
+  const saved = data.onboarding;
+  const steps = [{ key: "categories", label: "Kategorien anlegen", done: true, tab: "items" }, { key: "accounts", label: "Konten eintragen", done: false, tab: "accounts" }];
+  const show = (o, tab = "overview") => { data.onboarding = o; el._tab = tab; el.render(); return shadow.innerHTML; };
+  let h2 = show({ empty: false, demo: false, dismissed: false, steps, starter_count: 25 });
+  if (!h2.includes("Erste Schritte") || !h2.includes("Konten eintragen") || !h2.includes('data-act="goto"')) { bad++; console.log("Checkliste fehlt"); }
+  h2 = show({ empty: false, demo: false, dismissed: true, steps, starter_count: 25 });
+  if (h2.includes("Erste Schritte")) { bad++; console.log("Checkliste trotz Ausblenden sichtbar"); }
+  h2 = show({ empty: false, demo: false, dismissed: false, steps: steps.map((x) => ({ ...x, done: true })), starter_count: 25 });
+  if (h2.includes("Erste Schritte")) { bad++; console.log("Checkliste trotz Erledigt sichtbar"); }
+  h2 = show({ empty: true, demo: false, dismissed: false, steps, starter_count: 25 });
+  for (const must of ["Willkommen bei FinanzCheck", 'data-act="starter-pack"', 'data-act="demo-on"', 'data-act="onb-dismiss"', "25 gängige"]) if (!h2.includes(must)) { bad++; console.log("Willkommen: fehlt", must); }
+  h2 = show({ empty: false, demo: true, dismissed: false, steps, starter_count: 25 }, "bookings");
+  if (!h2.includes("Demo-Daten aktiv") || !h2.includes('data-act="demo-off"')) { bad++; console.log("Demo-Banner fehlt (auf allen Reitern)"); }
+  h2 = show({ empty: false, demo: true, dismissed: true, steps, starter_count: 25 }, "tools");
+  if (!h2.includes("Einrichtung") || !h2.includes("Demo-Daten entfernen") || h2.includes("Demo-Daten laden")) { bad++; console.log("Einrichtung (Demo an) falsch"); }
+  h2 = show({ empty: false, demo: false, dismissed: true, steps, starter_count: 25 }, "tools");
+  if (!h2.includes("Demo-Daten laden") || !h2.includes('data-act="onb-show"')) { bad++; console.log("Einrichtung (Checkliste ausgeblendet) falsch"); }
+  // Aktionen senden die richtigen Dienste
+  const calls = []; const keepCall = el.call;
+  el.call = async (s2, d2) => { calls.push([s2, d2]); return { angelegt: 4, vorhanden: 1 }; };
+  await el.do_starter_pack(); await el.do_demo_on(); await el.do_demo_off(); await el.do_onb_dismiss(); await el.do_onb_show();
+  const want = JSON.stringify([["apply_starter_pack", {}], ["set_demo_data", { enabled: true }], ["set_demo_data", { enabled: false }],
+    ["dismiss_onboarding", { dismissed: true }], ["dismiss_onboarding", { dismissed: false }]]);
+  if (JSON.stringify(calls) !== want) { bad++; console.log("Einrichtungs-Aktionen falsch:", JSON.stringify(calls)); }
+  el.call = keepCall; data.onboarding = saved; el._tab = "overview"; el.render();
+  // Leere Installation: alle Reiter rendern ohne Fehler
+  if (emptyPath) {
+    const keepData = el._data; el._data = JSON.parse(fs.readFileSync(emptyPath, "utf-8"));
+    if (!el._data.onboarding.empty) { bad++; console.log("Leere Daten sind nicht als leer erkannt"); }
+    for (const tab of ["overview", "month", "bookings", "items", "depot", "accounts", "tools"]) {
+      el._tab = tab; el.render();
+      const hh = shadow.innerHTML;
+      const pr = ["undefined", "NaN", "[object"].filter((x) => hh.includes(x));
+      if (pr.length) { bad++; console.log("Leere Installation,", tab, "PROBLEM:", pr.join(",")); }
+    }
+    el._tab = "overview"; el.render();
+    if (!shadow.innerHTML.includes("Willkommen bei FinanzCheck")) { bad++; console.log("Willkommenskarte fehlt bei leerer Installation"); }
+    el._data = keepData; el._tab = "overview"; el.render();
+  } else console.log("(ohne Datei für leere Installation)");
+}
 // Kontoauszug-Upload (Erfolg und Ablehnung)
 let changeFn = null, clicked = false;
 ctx.document.createElement = () => ({ type: "", accept: "", multiple: false, files: [], addEventListener: (_e, fn) => { changeFn = fn; }, click: () => { clicked = true; } });

@@ -57,3 +57,7 @@ store = SimpleNamespace(
 )
 json.dump(pd.build_data(store, "2026-11", date(2026, 11, 29)), open(sys.argv[1], "w", encoding="utf-8"), ensure_ascii=False)
 print("Daten:", len(bookings), "Umsätze,", plan["stats"])
+# Leere Installation (für den Willkommens-Rauchtest) neben der Hauptdatei: <Ausgabe>.empty.json
+empty = SimpleNamespace(categories={}, items={}, actuals={}, depots={}, positions={}, prices={}, transactions={}, plans={}, accounts={},
+                        balances={}, bookings={}, rules={}, settings={}, pnl_start="2026-11-29")
+json.dump(pd.build_data(empty, "2026-11", date(2026, 11, 29)), open(sys.argv[1] + ".empty.json", "w", encoding="utf-8"), ensure_ascii=False)

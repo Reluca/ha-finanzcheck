@@ -28,7 +28,7 @@ from . import accounts as acc
 from . import depot, rhythm
 from . import prices as pr
 from . import bookings as bk
-from . import importer, panel
+from . import importer, onboarding, panel
 from . import snapshot as snap
 from . import stats
 from .const import DOMAIN, user_allowed
@@ -318,6 +318,9 @@ SCHEMAS = {
     ),
     "delete_rule": vol.Schema({vol.Required("id"): cv.string}),
     "apply_rules": vol.Schema({}),
+    "apply_starter_pack": vol.Schema({vol.Optional("names"): [cv.string]}),
+    "set_demo_data": vol.Schema({vol.Required("enabled"): cv.boolean}),
+    "dismiss_onboarding": vol.Schema({vol.Optional("dismissed", default=True): cv.boolean}),
     "import_bookings": vol.Schema(
         {
             vol.Optional("dry_run", default=True): cv.boolean,
@@ -562,6 +565,23 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         store.save()
         return res
 
+    def apply_starter_pack(call):
+        try:
+            return onboarding.apply_starter(store, call.data.get("names"))
+        except ValueError as err:
+            raise HomeAssistantError(str(err)) from err
+
+    def set_demo_data(call):
+        try:
+            if call.data["enabled"]:
+                return onboarding.apply_demo(store, dt_util.now().date())
+            return onboarding.remove_demo(store)
+        except ValueError as err:
+            raise HomeAssistantError(str(err)) from err
+
+    def dismiss_onboarding(call):
+        onboarding.dismiss(store, call.data["dismissed"])
+
     async def import_bookings(call):
         """Kontoumsätze aus <config>/finanzcheck_import/bookings.json einspielen (Standard: Probelauf)."""
         path = hass.config.path("finanzcheck_import", "bookings.json")
@@ -618,6 +638,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         store.set_pnl_start(call.data["date"])
 
     async def rebuild_statistics(call):
+        if onboarding.demo_active(store):
+            raise HomeAssistantError("Demo-Daten sind aktiv: Die Langzeitstatistik wird erst nach dem Entfernen der Demo-Daten aufgebaut.")
         return {"points": await stats.async_rebuild(hass, store)}
 
     async def refresh_prices(call):
@@ -735,6 +757,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "update_rule": (update_rule, SupportsResponse.NONE),
         "delete_rule": (delete_rule, SupportsResponse.NONE),
         "apply_rules": (apply_rules, SupportsResponse.OPTIONAL),
+        "apply_starter_pack": (apply_starter_pack, SupportsResponse.OPTIONAL),
+        "set_demo_data": (set_demo_data, SupportsResponse.OPTIONAL),
+        "dismiss_onboarding": (dismiss_onboarding, SupportsResponse.NONE),
         "import_bookings": (import_bookings, SupportsResponse.ONLY),
         "post_transfers": (post_transfers, SupportsResponse.ONLY),
         "import_plan": (import_plan, SupportsResponse.ONLY),
@@ -766,6 +791,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     async def _rebuild_stats(_now=None) -> None:
         stats_timer["cancel"] = None
+        if onboarding.demo_active(store):  # erfundene Demo-Daten gehören nicht in die Langzeitstatistik
+            return
         try:
             await stats.async_rebuild(hass, store)
         except Exception as err:  # noqa: BLE001 - Statistik darf die Integration nicht stören

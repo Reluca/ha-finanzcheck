@@ -32,7 +32,7 @@ jobs:
           python-version: "3.13"
       - name: Unit-Tests (reine Logik, ohne Home Assistant)
         run: |
-          for t in rhythm depot prices_accounts series_snapshot importer paneldata bookings csvimport upload_flow; do
+          for t in rhythm depot prices_accounts series_snapshot importer paneldata bookings csvimport upload_flow onboarding; do
             python -X utf8 -I tests/test_$t.py
           done
           python -X utf8 -I tests/test_grafana_sql.py

@@ -27,6 +27,8 @@ const curAmount = (item, ym) => {
 const dueText = (d) => (d === "end" ? "Monatsende" : d ? `${d}.` : "–");
 const dueSort = (d) => (d === "end" ? 99 : Number(d) || 0);
 const cls = (v) => (v > 0 ? "pos" : v < 0 ? "neg" : "");
+const NEW_CAT = "__new__";
+const NEW_CAT_LABEL = "+ Neue Kategorie …";
 
 const rhythmFields = (r = { every: 1 }) => [
   { n: "rtype", l: "Rhythmus", t: "select", v: r.months ? "months" : r.every > 1 ? "every" : "monthly",
@@ -60,8 +62,10 @@ function spark(points) {
   const d = points.map((p, i) => `${i ? "L" : "M"}${(i * 80) / (points.length - 1)},${(20 - ((p.balance - min) / span) * 18).toFixed(1)}`).join(" ");
   return `<svg viewBox="0 0 80 22" width="80" height="22"><path d="${d}" fill="none" stroke="var(--primary-color)" stroke-width="1.5"/></svg>`;
 }
-const table = (cols, rows) =>
-  `<div class="scroll"><table><thead><tr>${cols.map((c) => `<th class="${c[1] || ""}">${esc(c[0])}</th>`).join("")}</tr></thead><tbody>${
+const table = (cols, rows, sort = null) =>
+  `<div class="scroll"><table><thead><tr>${cols.map((c) => c[2] && sort
+    ? `<th class="${c[1] || ""} sortable" data-act="${sort.act}" data-id="${c[2]}" title="Nach dieser Spalte sortieren">${esc(c[0])}${sort.key === c[2] ? (sort.dir === "asc" ? " ▲" : " ▼") : ""}</th>`
+    : `<th class="${c[1] || ""}">${esc(c[0])}</th>`).join("")}</tr></thead><tbody>${
     rows.length ? rows.map((r) => { const cells = Array.isArray(r) ? r : r.cells, tr = Array.isArray(r) ? "" : ` class="${r.cls || ""}" ${r.attr || ""}`;
       return `<tr${tr}>${cells.map((cell, i) => `<td class="${cols[i][1] || ""}">${cell}</td>`).join("")}</tr>`; }).join("")
       : `<tr><td colspan="${cols.length}" class="muted">Keine Einträge</td></tr>`}</tbody></table></div>`;
@@ -80,7 +84,7 @@ h1{font-size:22px;margin:8px 0}h2{font-size:17px;margin:22px 0 8px}h3{font-size:
 .card .k{font-size:12px;color:var(--secondary-text-color)}.card .v{font-size:20px;font-weight:600;margin-top:2px}
 .scroll{overflow-x:auto;background:var(--card-background-color);border-radius:10px;margin:6px 0}
 table{border-collapse:collapse;width:100%;font-size:13px}th,td{padding:7px 10px;text-align:left;border-bottom:1px solid var(--divider-color);white-space:nowrap}
-th{color:var(--secondary-text-color);font-weight:500;font-size:12px}td.r,th.r{text-align:right}td.w{white-space:normal;min-width:180px}
+th{color:var(--secondary-text-color);font-weight:500;font-size:12px}th.sortable{cursor:pointer;user-select:none}th.sortable:hover{color:var(--primary-color)}td.r,th.r{text-align:right}td.w{white-space:normal;min-width:180px}
 tr:last-child td{border-bottom:none}.pos{color:var(--success-color,#2e7d32)}.neg{color:var(--error-color,#c62828)}.muted{color:var(--secondary-text-color);font-size:13px;padding:8px}
 .b{border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);border-radius:8px;padding:5px 10px;margin:2px;cursor:pointer;font-size:12px}
 .b:hover{border-color:var(--primary-color)}.b.p{background:var(--primary-color);color:var(--text-primary-color,#fff);border-color:var(--primary-color)}.b.d{color:var(--error-color,#c62828)}
@@ -94,6 +98,7 @@ td input{width:110px;text-align:right}.chip{display:inline-block;font-size:11px;
 .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--primary-text-color);color:var(--card-background-color);padding:9px 16px;border-radius:8px;z-index:30;font-size:13px;max-width:90%}
 .toast.bad{background:var(--error-color,#c62828);color:#fff}pre{white-space:pre-wrap;font-size:12px}
 tr.sum td{font-weight:700;border-top:2px solid var(--divider-color);background:var(--secondary-background-color,transparent)}
+.banner{margin:8px 0;border-left:4px solid var(--warning-color,#f9a825)}.steps{list-style:none;padding:0;margin:8px 0}.steps li{padding:4px 0;display:flex;align-items:center;gap:8px}.steps .ok{color:var(--success-color,#2e7d32)}.steps .done span{color:var(--secondary-text-color);text-decoration:line-through}
 tr.grp{cursor:pointer;font-weight:600}tr.grp:hover td{background:var(--secondary-background-color,rgba(127,127,127,.12))}
 tr.sub td{color:var(--secondary-text-color);background:var(--secondary-background-color,rgba(127,127,127,.06))}tr.sub td:nth-child(3){padding-left:26px}`;
 
@@ -137,6 +142,7 @@ class FinanzCheckPanel extends HTMLElement {
     return [...(blank ? [["", "–"]] : []), ...Object.entries(this.D.positions).filter(([, p]) => !p.archived)
       .sort((a, b) => this.posLabel(a[0]).localeCompare(this.posLabel(b[0]))).map(([id]) => [id, this.posLabel(id)])];
   }
+  catOptionsNew(blank = "") { return [...(blank ? [["", blank]] : []), ...this.catOptions(), [NEW_CAT, NEW_CAT_LABEL]]; }
   catOptions() { return Object.entries(this.D.categories).filter(([, c]) => !c.archived).sort((a, b) => a[1].name.localeCompare(b[1].name)).map(([id, c]) => [id, `${c.name} (${DIRS[c.direction] || c.direction})`]); }
 
   /* ---------- Rendering ---------- */
@@ -147,7 +153,8 @@ class FinanzCheckPanel extends HTMLElement {
     else if (!this.D) body = '<div class="muted">Lade …</div>';
     else body = this["tab_" + this._tab]();
     const tabs = [["overview", "Übersicht"], ["month", "Monat"], ["bookings", "Umsätze"], ["items", "Posten"], ["depot", "Depot"], ["accounts", "Konten"], ["tools", "Kurse & Import"]];
-    this.shadowRoot.innerHTML = `<style>${CSS}</style><div class="wrap"><h1>FinanzCheck</h1>
+    const demo = this.D?.onboarding?.demo ? `<div class="card banner"><b>Demo-Daten aktiv.</b> Alles hier ist erfunden. Die Langzeitstatistik (Grafana) wird solange nicht beschrieben. ${btn("Demo-Daten entfernen", "demo-off", {}, "d")}</div>` : "";
+    this.shadowRoot.innerHTML = `<style>${CSS}</style><div class="wrap"><h1>FinanzCheck</h1>${demo}
       <div class="tabs">${tabs.map(([k, l]) => `<button class="tab ${this._tab === k ? "on" : ""}" data-act="tab" data-tab="${k}">${l}</button>`).join("")}
       <span style="flex:1"></span>${btn("↻ Neu laden", "reload")}</div>${body}</div>`;
     this.scrollTop = keep;
@@ -159,7 +166,7 @@ class FinanzCheckPanel extends HTMLElement {
     const owners = Object.entries(p.by_owner).map(([o, t]) => [esc(o), eur(t.value), eur(t.cost_basis), `<span class="${cls(t.unrealized)}">${eur(t.unrealized)}</span>`]);
     const depots = Object.entries(p.by_depot).map(([id, t]) => [esc(this.depotName(id)), esc((this.D.depots[id]?.owners || []).join(" + ") || "–"), eur(t.value), eur(t.cost_basis), `<span class="${cls(t.unrealized)}">${eur(t.unrealized)}</span>`]);
     const noPrice = p.positions.filter((x) => x.units > 0 && x.last_price === null);
-    return `<div class="cards">
+    return `${this.onboardingHtml()}<div class="cards">
       ${card("Vermögen gesamt", eur(s.net_worth))}${card("Depotwert", eur(s.portfolio_value))}${card("Kontostände", eur(s.accounts_total))}
       ${card("Einstand Depot", eur(s.portfolio_cost))}${card(`Gewinn/Verlust offen (ab ${dateDe(s.pnl_start)})`, eur(s.portfolio_unrealized), cls(s.portfolio_unrealized))}
       ${card(`Gewinn realisiert (ab ${dateDe(s.pnl_start)})`, eur(s.portfolio_realized), cls(s.portfolio_realized))}
@@ -173,6 +180,38 @@ class FinanzCheckPanel extends HTMLElement {
       ${noPrice.length ? `<h2>Ohne Kurs</h2><div class="muted">${noPrice.map((x) => esc(x.name)).join(", ")} – Kurs unter „Depot“ von Hand setzen.</div>` : ""}
       <div class="muted">Letzter Kurs: ${esc(dateDe(s.price_date))}${s.price_live_count ? ` – ${s.price_live_count} Zwischenstände (live bis ${esc(s.price_live_time)} Uhr), Schlusskurs folgt nach Handelsschluss` : ""}</div>`;
   }
+
+  /* Einrichtungshilfe: Willkommenskarte bei leerer Installation, sonst Checkliste "Erste Schritte" */
+  onboardingHtml() {
+    const o = this.D.onboarding;
+    if (!o || o.demo || o.dismissed) return "";
+    if (o.empty) {
+      return `<div class="card banner"><h2 style="margin-top:0">Willkommen bei FinanzCheck</h2>
+        <div>Es sind noch keine Daten vorhanden. So kommst du am schnellsten los:</div>
+        <ul class="steps"><li><b>1.</b> <span>Starterpaket: ${o.starter_count} gängige Kategorien (Lebensmittel, Energie, Gehalt …) anlegen. Du kannst sie jederzeit ändern, löschen oder eigene ergänzen.</span></li>
+        <li><b>2.</b> <span>Oder erst alles ansehen: Demo-Daten laden (frei erfunden, mit einem Klick wieder entfernbar).</span></li>
+        <li><b>3.</b> <span>Oder ganz von vorn: eigene Kategorien, Konten und Posten selbst anlegen.</span></li></ul>
+        <div class="bar">${btn("Starterpaket anlegen", "starter-pack", {}, "p")}${btn("Demo-Daten laden", "demo-on")}${btn("Selbst anfangen", "onb-dismiss")}</div></div>`;
+    }
+    if (o.steps.every((x) => x.done)) return "";
+    return `<div class="card banner"><h2 style="margin-top:0">Erste Schritte</h2>
+      <ul class="steps">${o.steps.map((x) => `<li class="${x.done ? "done" : ""}"><span class="ok">${x.done ? "✓" : "○"}</span><span>${esc(x.label)}</span>${x.done ? "" : btn("Öffnen", "goto", { id: x.tab })}</li>`).join("")}</ul>
+      <div class="bar">${btn("Ausblenden", "onb-dismiss")}<span class="muted">Unter „Kurse & Import“ → Einrichtung wieder einblendbar.</span></div></div>`;
+  }
+  do_goto(tab) { this._tab = tab; this.render(); }
+  async do_starter_pack() {
+    try { const r = await this.call("apply_starter_pack", {}); this.toast(`${r.angelegt} Kategorien angelegt${r.vorhanden ? `, ${r.vorhanden} waren schon da` : ""}`); this._tab = "items"; this.render(); } catch (e) { /* Toast kam schon */ }
+  }
+  async do_demo_on() {
+    if (!confirm("Erfundene Demo-Daten laden? Sie lassen sich mit einem Klick wieder entfernen (Banner oben). Solange sie aktiv sind, wird die Langzeitstatistik nicht beschrieben.")) return;
+    try { await this.call("set_demo_data", { enabled: true }); this.toast("Demo-Daten geladen"); this._tab = "overview"; this.render(); } catch (e) { /* Toast kam schon */ }
+  }
+  async do_demo_off() {
+    if (!confirm("Alle Demo-Daten entfernen? Eigene Einträge bleiben erhalten.")) return;
+    try { await this.call("set_demo_data", { enabled: false }); this.toast("Demo-Daten entfernt"); } catch (e) { /* Toast kam schon */ }
+  }
+  async do_onb_dismiss() { try { await this.call("dismiss_onboarding", { dismissed: true }); } catch (e) { /* Toast kam schon */ } }
+  async do_onb_show() { try { await this.call("dismiss_onboarding", { dismissed: false }); this._tab = "overview"; this.render(); } catch (e) { /* Toast kam schon */ } }
 
   pager() { return `${btn("◀ Vormonat", "month-prev")}${btn("Aktueller Monat", "month-now")}${btn("Nächster Monat ▶", "month-next")}`; }
   shiftMonth(delta) {
@@ -265,7 +304,7 @@ class FinanzCheckPanel extends HTMLElement {
     const ov = this.D.booking_overview, f = this._bfilter || "all", month = this._month;
     const cats = Object.entries(this.D.categories).filter(([, c]) => !c.archived).sort((a, b) => a[1].name.localeCompare(b[1].name));
     const catName = (id) => this.D.categories[id]?.name || "ohne Kategorie";
-    const opts = (sel) => `<option value="">– keine –</option>` + cats.map(([id, c]) => `<option value="${id}" ${id === sel ? "selected" : ""}>${esc(c.name)}</option>`).join("");
+    const opts = (sel) => `<option value="">– keine –</option>` + cats.map(([id, c]) => `<option value="${id}" ${id === sel ? "selected" : ""}>${esc(c.name)}</option>`).join("") + `<option value="${NEW_CAT}">${NEW_CAT_LABEL}</option>`;
     const open = (b) => !b.category || (!b.locked && b.rule === "keine Regel");
     const filters = {
       all: ["Alle", () => true], open: ["Offen (ohne Zuordnung)", open],
@@ -273,14 +312,22 @@ class FinanzCheckPanel extends HTMLElement {
       transfer: ["Umbuchungen", (b) => b.kind === "transfer"], income: ["Einnahmen", (b) => b.amount > 0 && b.kind !== "transfer"],
       manual: ["Manuell erfasst", (b) => b.source === "manual"],
     };
-    const rows = Object.entries(this.D.bookings).filter(([, b]) => b.date.slice(0, 7) === month && filters[f][1](b)).sort((a, b) => b[1].date.localeCompare(a[1].date));
+    const bs = this._bsort || { key: "date", dir: "desc" };
+    const catOf = (b) => (b.item ? this.D.items[b.item]?.name : this.D.categories[b.category]?.name) || "";
+    const sortVal = {
+      date: (b) => b.date, who: (b) => b.counterparty || "", purpose: (b) => b.purpose || "", amount: (b) => b.amount,
+      cat: catOf, src: (b) => (b.source === "manual" ? "manuell" : "Bank") + (open(b) ? " offen" : ""),
+    }[bs.key];
+    const cmp = (x, y) => (typeof x === "number" ? x - y : String(x).localeCompare(String(y), "de", { sensitivity: "base", numeric: true }));
+    const rows = Object.entries(this.D.bookings).filter(([, b]) => b.date.slice(0, 7) === month && filters[f][1](b))
+      .sort((a, b) => (bs.dir === "asc" ? 1 : -1) * cmp(sortVal(a[1]), sortVal(b[1])) || b[1].date.localeCompare(a[1].date));
     const accName = (id) => this.D.accounts[id]?.name || "Konto";
     const table_rows = rows.map(([id, b]) => [dateDe(b.date),
       `<span title="${esc(b.purpose)}">${esc((b.counterparty || "").slice(0, 38))}</span>${b.note ? `<div class="muted" style="padding:0">${esc(b.note)}</div>` : ""}`,
       `<span class="muted" style="padding:0" title="${esc(b.purpose)}">${esc((b.purpose || "").slice(0, 60))}</span>`,
       `<span class="${cls(b.amount)}">${eur(b.amount)}</span>`,
       b.item ? `${esc(this.D.items[b.item]?.name || "Posten")}<span class="chip">Fixposten</span>`
-        : `<select data-act="bcat" data-id="${id}">${opts(b.category)}</select>`,
+        : `<select data-act="bcat" data-id="${id}" data-prev="${esc(b.category || "")}">${opts(b.category)}</select>`,
       (b.source === "manual" ? '<span class="chip">manuell</span>' : '<span class="chip">Bank</span>')
         + (b.kind === "transfer" ? `<span class="chip">Umbuchung → ${esc(accName(b.account))}${b.posted ? " ✓" : ""}</span>` : "") + (open(b) ? '<span class="chip">offen</span>' : ""),
       (b.counterparty ? btn("Regel", "booking-rule", { id }) : "") + btn("Bearbeiten", "booking-edit", { id }) + btn("Löschen", "booking-del", { id }, "d")]);
@@ -296,10 +343,10 @@ class FinanzCheckPanel extends HTMLElement {
       <h2>Ausgabe oder Einnahme erfassen</h2>
       <div class="bar card" style="padding:10px"><input id="q_desc" placeholder="Beschreibung, z. B. Einkaufen Edeka" style="min-width:240px">
         <input id="q_amount" type="number" step="0.01" placeholder="Betrag" style="width:110px"><input id="q_date" type="date" value="${dflt}">
-        <select id="q_cat">${opts("")}</select><select id="q_dir"><option value="expense">Ausgabe</option><option value="income">Einnahme</option></select>
+        <select id="q_cat" data-prev="">${opts("")}</select><select id="q_dir"><option value="expense">Ausgabe</option><option value="income">Einnahme</option></select>
         ${btn("Hinzufügen", "booking-quick", {}, "p")}</div>
       <h2>Laufende Ausgaben und Einnahmen nach Kategorie</h2>${table([["Kategorie"], ["Anzahl", "r"], ["Summe", "r"]], catRows)}
-      <h2>Umsätze</h2>${table([["Datum"], ["Gegenseite / Beschreibung"], ["Verwendungszweck"], ["Betrag", "r"], ["Kategorie / Posten"], ["Herkunft"], [""]], table_rows)}
+      <h2>Umsätze</h2>${table([["Datum", "", "date"], ["Gegenseite / Beschreibung", "", "who"], ["Verwendungszweck", "", "purpose"], ["Betrag", "r", "amount"], ["Kategorie / Posten", "", "cat"], ["Herkunft", "", "src"], [""]], table_rows, { act: "bsort", key: bs.key, dir: bs.dir })}
       <h2>Kontoauszug und Werkzeuge</h2><div class="bar">${btn("Kontoauszug hochladen (PDF oder CSV)", "upload-pdf", {}, "p")}${btn("Regeln neu anwenden", "rules-apply")}${btn("Umbuchungen auf Konten verbuchen …", "transfers-dry")}
         ${btn("Import der hochgeladenen Datei: Probelauf", "bimport-dry")}<span class="muted">PDF (VR-Bank): streng geprüft, die Salden müssen aufgehen. CSV (jede Bank): Spalten werden erkannt und lassen sich zuordnen. Danach folgt gleich der Probelauf.</span></div>
       <h2>Eigene Regeln</h2>${table([["Wenn der Text enthält"], ["Kategorie"], ["Posten"], ["gilt für"], [""]], ruleRows)}`;
@@ -321,13 +368,15 @@ class FinanzCheckPanel extends HTMLElement {
     const noPrice = this.D.portfolio.positions.filter((x) => x.units > 0 && x.last_price === null).map((x) => esc(x.name));
     return `<h2>Kurse</h2><div class="bar">${btn("Kurse jetzt abrufen", "refresh", {}, "p")}<span class="muted">Automatisch alle 3 Stunden (Aktien und ETFs tagsüber live, Fonds einmal täglich als Schlusskurs). Letzter Kurs: ${esc(dateDe(this.D.snapshot.price_date))}${this.D.snapshot.price_live_count ? `, ${this.D.snapshot.price_live_count} live` : ""}</span></div>
       ${noPrice.length ? `<div class="muted">Ohne Kurs: ${noPrice.join(", ")}</div>` : ""}
+      <h2>Einrichtung</h2><div class="bar">${btn("Starterpaket (Kategorien) anlegen", "starter-pack")}${this.D.onboarding?.demo ? btn("Demo-Daten entfernen", "demo-off", {}, "d") : btn("Demo-Daten laden", "demo-on")}${this.D.onboarding?.dismissed ? btn("Checkliste „Erste Schritte“ einblenden", "onb-show") : ""}
+      <span class="muted">Das Starterpaket legt fehlende Kategorien an und ändert vorhandene nicht. Demo-Daten gehen nur in einer leeren Installation.</span></div>
       <h2>Statistik für Grafana</h2><div class="bar">${btn("Statistik neu aufbauen", "stats")}<span class="muted">Läuft sonst automatisch 60 s nach jeder Änderung.</span></div>
       <h2>Import</h2><div class="bar">${btn("Probelauf", "import-dry")}${btn("Importieren", "import-real", {}, "d")}
       <span class="muted">Liest <code>finanzcheck_import/import_plan.json</code> im HA-Konfigurationsordner. Der Probelauf schreibt nichts.</span></div>`;
   }
 
   /* ---------- Formulare ---------- */
-  openForm({ title, fields, submit = "Speichern", onSubmit, note = "" }) {
+  openForm({ title, fields, submit = "Speichern", onSubmit, note = "", onCancel = null }) {
     const wrap = document.createElement("div"); wrap.className = "overlay";
     const input = (f) => {
       const id = `f_${f.n}`;
@@ -345,7 +394,15 @@ class FinanzCheckPanel extends HTMLElement {
       lb.style.display = el && el.value === val ? "" : "none";
     });
     form.addEventListener("change", refresh); refresh();
-    wrap.addEventListener("click", (e) => { if (e.target === wrap || e.target.hasAttribute("data-close")) wrap.remove(); });
+    wrap.addEventListener("click", (e) => { if (e.target === wrap || e.target.hasAttribute("data-close")) { wrap.remove(); if (onCancel) onCancel(); } });
+    // Auswahlfelder mit "+ Neue Kategorie …": Dialog öffnen, neue Kategorie gleich auswählen
+    form.querySelectorAll("select").forEach((s) => { s.dataset.prev = s.value; });
+    form.addEventListener("change", (e) => {
+      const sel = e.target;
+      if (sel.tagName !== "SELECT") return;
+      if (sel.value === NEW_CAT) this.newCategoryInline(sel, {});
+      else sel.dataset.prev = sel.value;
+    });
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
       const v = {};
@@ -365,11 +422,19 @@ class FinanzCheckPanel extends HTMLElement {
   /* ---------- Ereignisse ---------- */
   _onChange(e) {
     const t = e.target, act = t.dataset?.act;
+    if (t.tagName === "SELECT" && t.value !== NEW_CAT) t.dataset.prev = t.value;
     if (act === "month" && t.value) { this._month = t.value; this.load(); }
     else if (act === "archived") { this._showArchived = t.checked; this.render(); }
     else if (act === "hide-zero") { this._hideZero = t.checked; try { localStorage.setItem("fc_hide_zero", t.checked ? "1" : "0"); } catch (e) { /* ohne Speicher weiter */ } this.render(); }
+    else if (act === "bcat" && t.value === NEW_CAT) {
+      const b = this.D.bookings[t.dataset.id];
+      this.newCategoryInline(t, { direction: b && b.amount > 0 ? "income" : "expense",
+        onDone: (cid) => this.call("update_booking", { id: t.dataset.id, category: cid }).then(() => this.toast("Kategorie gespeichert")) });
+    }
     else if (act === "bcat") {
       this.call("update_booking", { id: t.dataset.id, category: t.value || null }).then(() => this.toast("Kategorie gespeichert")).catch(() => {});
+    } else if (t.id === "q_cat" && t.value === NEW_CAT) {
+      this.newCategoryInline(t, { direction: this.shadowRoot.querySelector("#q_dir")?.value === "income" ? "income" : "expense" });
     } else if (act === "bfilter") { this._bfilter = t.value; this.render(); }
     else if (act === "pnl-start" && t.value) {
       this.call("set_pnl_start", { date: t.value }).then(() => this.toast("Startdatum gespeichert, alles wird neu berechnet")).catch(() => {});
@@ -389,6 +454,11 @@ class FinanzCheckPanel extends HTMLElement {
     else if (this["do_" + act.replace(/-/g, "_")]) this["do_" + act.replace(/-/g, "_")](id);
   }
 
+  do_bsort(key) {
+    const cur = this._bsort || { key: "date", dir: "desc" };
+    this._bsort = cur.key === key ? { key, dir: cur.dir === "asc" ? "desc" : "asc" } : { key, dir: key === "date" || key === "amount" ? "desc" : "asc" };
+    this.render();
+  }
   do_grp_toggle(id) { if (this._openGroups.has(id)) this._openGroups.delete(id); else this._openGroups.add(id); this.render(); }
 
   /* ---------- Aktionen: Posten & Kategorien ---------- */
@@ -399,6 +469,34 @@ class FinanzCheckPanel extends HTMLElement {
       { n: "auto", l: "Beträge gelten ab Fälligkeit automatisch als Ist (Gehalt, Rente, Dauerauftrag)", t: "check", v: false }],
     onSubmit: (v) => this.call("add_category", { name: v.name, direction: v.direction, auto_actual: v.auto, ...(v.icon ? { icon: v.icon } : {}) }) });
   }
+  /* Legt eine Kategorie an, ohne die Ansicht neu zu laden (offene Formulare und Eingaben bleiben erhalten),
+     trägt sie in alle Kategorie-Auswahlfelder ein und wählt sie in `sel` aus. Abbrechen stellt die vorherige Auswahl wieder her. */
+  newCategoryInline(sel, { direction = "", onDone = null } = {}) {
+    const before = sel.dataset.prev ?? "";
+    const back = () => { sel.value = [...sel.options].some((o) => o.value === before) ? before : ""; };
+    this.openForm({ title: "Neue Kategorie", onCancel: back, fields: [
+      { n: "name", l: "Name", r: true }, { n: "direction", l: "Richtung", t: "select", v: direction || "expense", o: Object.entries(DIRS) },
+      { n: "icon", l: "Symbol (z. B. mdi:home)", h: "optional" },
+      { n: "auto", l: "Beträge gelten ab Fälligkeit automatisch als Ist (Gehalt, Rente, Dauerauftrag)", t: "check", v: false }],
+    onSubmit: async (v) => {
+      const data = { name: v.name, direction: v.direction, auto_actual: v.auto, ...(v.icon ? { icon: v.icon } : {}) };
+      let r;
+      try { r = await this._hass.callWS({ type: "finanzcheck/call", service: "add_category", data }); }
+      catch (e) { throw new Error(e.message || JSON.stringify(e)); }
+      const cid = r.id;
+      this.D.categories[cid] = { ...data, archived: false, extra_fields: [] };
+      const short = sel.dataset.act === "bcat" || sel.id === "q_cat";
+      for (const s of this.shadowRoot.querySelectorAll("select")) {
+        const newOpt = [...s.options].find((o) => o.value === NEW_CAT);
+        if (!newOpt) continue;
+        const o = document.createElement("option"); o.value = cid; o.textContent = s.dataset.act === "bcat" || s.id === "q_cat" ? v.name : `${v.name} (${DIRS[v.direction] || v.direction})`;
+        s.insertBefore(o, newOpt);
+      }
+      sel.value = cid; sel.dataset.prev = cid;
+      this.toast(`Kategorie „${v.name}“ angelegt`);
+      if (onDone) await onDone(cid);
+    } });
+  }
   do_cat_edit(id) {
     const c = this.D.categories[id];
     this.openForm({ title: "Kategorie bearbeiten", fields: [{ n: "name", l: "Name", v: c.name }, { n: "icon", l: "Symbol", v: c.icon || "" },
@@ -407,7 +505,7 @@ class FinanzCheckPanel extends HTMLElement {
   }
   itemFields(it, adding) {
     const x = it?.extra || {};
-    return [{ n: "name", l: "Name", v: it?.name, r: true }, { n: "category", l: "Kategorie", t: "select", v: it?.category, o: this.catOptions() },
+    return [{ n: "name", l: "Name", v: it?.name, r: true }, { n: "category", l: "Kategorie", t: "select", v: it?.category, o: this.catOptionsNew() },
       ...(adding ? [{ n: "amount", l: "Betrag pro Fälligkeit (EUR)", t: "number", r: true }, { n: "amount_from", l: "gilt ab Monat", t: "month", v: ymNow() }] : []),
       ...(adding ? [] : [{ n: "start", l: "Gültig ab Monat", t: "month", v: it?.start || "", h: "Vor diesem Monat wird nichts geplant" },
         { n: "end", l: "Gültig bis Monat (leer = unbefristet)", t: "month", v: it?.end || "" }]),
@@ -643,7 +741,7 @@ class FinanzCheckPanel extends HTMLElement {
   }
   itemOptionsAll() { return [["", "– kein Posten –"], ...Object.entries(this.D.items).filter(([, i]) => !i.archived).sort((a, b) => a[1].name.localeCompare(b[1].name)).map(([id, i]) => [id, i.name])]; }
   do_booking_edit(id) {
-    const b = this.D.bookings[id], cats = [["", "– keine –"], ...this.catOptions()];
+    const b = this.D.bookings[id], cats = this.catOptionsNew("– keine –");
     const accs = [["", "– kein Konto –"], ...Object.entries(this.D.accounts).filter(([, a]) => !a.archived).map(([aid, a]) => [aid, a.name])];
     const manual = b.source === "manual";
     this.openForm({ title: "Umsatz bearbeiten", note: manual ? "Manuell erfasster Umsatz" : `Bank-Umsatz vom ${dateDe(b.date)}: ${eur(b.amount)} (nur Zuordnung und Notiz änderbar)`, fields: [
@@ -661,7 +759,7 @@ class FinanzCheckPanel extends HTMLElement {
     const b = this.D.bookings[id], fold = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
     this.openForm({ title: "Regel aus diesem Umsatz", note: "Künftige Umsätze (Import) und „Regeln neu anwenden“ nutzen diese Regel. Deine Regeln haben Vorrang vor den Standardregeln.", fields: [
       { n: "pattern", l: "Wenn Gegenseite/Verwendungszweck enthält", v: fold(b.counterparty).slice(0, 30), r: true, h: "Groß-/Kleinschreibung und Umlaute egal; ein Teil des Namens reicht" },
-      { n: "category", l: "Kategorie", t: "select", v: b.category || "", o: [["", "– keine –"], ...this.catOptions()] },
+      { n: "category", l: "Kategorie", t: "select", v: b.category || "", o: this.catOptionsNew("– keine –") },
       { n: "item", l: "oder Fixposten", t: "select", v: b.item || "", o: this.itemOptionsAll() },
       { n: "sign", l: "gilt für", t: "select", v: b.amount < 0 ? "out" : "in", o: [["out", "nur Ausgaben"], ["in", "nur Einnahmen"], ["", "alle"]] }],
     onSubmit: async (v) => {

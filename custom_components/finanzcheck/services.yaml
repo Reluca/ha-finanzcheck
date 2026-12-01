@@ -240,6 +240,15 @@ delete_rule:
   fields:
     id: {required: true, selector: {text: {}}}
 apply_rules: {}
+apply_starter_pack:
+  fields:
+    names: {example: '["Lebensmittel", "Gehalt"]', selector: {object: {}}}
+set_demo_data:
+  fields:
+    enabled: {required: true, selector: {boolean: {}}}
+dismiss_onboarding:
+  fields:
+    dismissed: {default: true, selector: {boolean: {}}}
 import_bookings:
   fields:
     dry_run: {default: true, selector: {boolean: {}}}
