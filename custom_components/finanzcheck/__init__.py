@@ -28,10 +28,10 @@ from . import accounts as acc
 from . import depot, rhythm
 from . import prices as pr
 from . import bookings as bk
-from . import importer, onboarding, panel
+from . import importer, onboarding, panel, pricecsv
 from . import snapshot as snap
 from . import stats
-from .const import DOMAIN, user_allowed
+from .const import CONF_ALPHAVANTAGE_KEY, DOMAIN, currency, user_allowed
 from .store import FinanzStore
 
 _LOGGER = logging.getLogger(__name__)
@@ -318,6 +318,17 @@ SCHEMAS = {
     ),
     "delete_rule": vol.Schema({vol.Required("id"): cv.string}),
     "apply_rules": vol.Schema({}),
+    "import_prices": vol.Schema(
+        {
+            vol.Required("position"): cv.string,
+            vol.Required("csv"): vol.All(cv.string, vol.Length(max=3_000_000)),
+            vol.Optional("dry_run", default=True): cv.boolean,
+            vol.Optional("date_col"): vol.All(int, vol.Range(min=0, max=50)),
+            vol.Optional("price_col"): vol.All(int, vol.Range(min=0, max=50)),
+            vol.Optional("date_order", default="dmy"): vol.In(["dmy", "mdy"]),
+        }
+    ),
+    "set_default_rules": vol.Schema({vol.Required("enabled"): cv.boolean}),
     "apply_starter_pack": vol.Schema({vol.Optional("names"): [cv.string]}),
     "set_demo_data": vol.Schema({vol.Required("enabled"): cv.boolean}),
     "dismiss_onboarding": vol.Schema({vol.Optional("dismissed", default=True): cv.boolean}),
@@ -450,8 +461,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         return acc.summary(store.accounts, store.balances, call.data.get("upto"))
 
     async def _refresh(only: str | None = None) -> dict[str, str]:
-        """Kurse aller (oder einer) Position(en) von Yahoo holen und speichern."""
-        provider = pr.YahooProvider(async_get_clientsession(hass))
+        """Kurse aller (oder einer) Position(en) von Yahoo holen und speichern; ohne Treffer Alpha Vantage (wenn ein Schlüssel eingetragen ist)."""
+        session = async_get_clientsession(hass)
+        provider = pr.YahooProvider(session)
+        av_key = (entry.options.get(CONF_ALPHAVANTAGE_KEY) or "").strip()
+        av = pr.AlphaVantageProvider(session, av_key) if av_key else None
+        av_blocked = False
         report: dict[str, str] = {}
         for pid, pos in list(store.positions.items()):
             if only and pid != only:
@@ -460,10 +475,27 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 continue
             try:
                 found = await provider.async_find(
-                    pos.get("isin"), pos.get("symbol"), "1mo" if store.prices.get(pid) else "1y"
+                    pos.get("isin"), pos.get("symbol"), "1mo" if store.prices.get(pid) else "1y", currency(hass)
                 )
+                if not found and av and not av_blocked:
+                    try:
+                        alt = await av.async_find(
+                            pos.get("isin"), pos.get("symbol"), pos.get("symbol_alt"), currency(hass), dt_util.now().date().isoformat()
+                        )
+                    except pr.RateLimited as err:
+                        av_blocked = True  # Tageskontingent leer: für diesen Lauf nichts mehr bei Alpha Vantage versuchen
+                        report[pid] = f"Yahoo ohne Treffer, Alpha Vantage: Abruflimit erreicht ({err})"
+                        continue
+                    if alt:
+                        symbol2, hist2 = alt
+                        if symbol2 != pos.get("symbol_alt"):
+                            store.update_position(pid, symbol_alt=symbol2)
+                        live_old = store.price_live.get(pid)
+                        keep = live_old if live_old and live_old.get("day") not in hist2 else None
+                        report[pid] = f"{store.set_prices(pid, hist2, keep)} neue/geänderte Kurse (Alpha Vantage {symbol2})"
+                        continue
                 if not found:
-                    report[pid] = "kein EUR-Kurs gefunden (Kurs manuell mit set_price eintragen)"
+                    report[pid] = f"kein Kurs in {currency(hass)} gefunden (Kurs manuell mit set_price oder per CSV eintragen)"
                     continue
                 symbol, hist, live = found
                 if symbol != pos.get("symbol"):
@@ -564,6 +596,26 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         res = bk.reclassify(store.bookings, store.items, store.accounts, store.rules, store.category_by_name)
         store.save()
         return res
+
+    def import_prices(call):
+        """Kurse einer Position aus CSV-Text übernehmen (Standard: Probelauf, schreibt nichts)."""
+        d = call.data
+        pid = d["position"]
+        if pid not in store.positions:
+            raise KeyError(f"Position {pid} unbekannt")
+        res = pricecsv.parse(d["csv"], d.get("date_col"), d.get("price_col"), d["date_order"])
+        if not res["ok"]:
+            raise HomeAssistantError(" ".join(res["problems"]) or "CSV nicht lesbar")
+        summary = pricecsv.summarize(res, store.prices.get(pid, {}))
+        if d["dry_run"]:
+            return {"dry_run": True, **summary}
+        live = store.price_live.get(pid)
+        store.set_prices(pid, res["prices"], None if (live and live.get("day") in res["prices"]) else live)
+        return {"dry_run": False, **summary}
+
+    def set_default_rules(call):
+        store.settings["default_rules"] = bool(call.data["enabled"])
+        store.save()
 
     def apply_starter_pack(call):
         try:
@@ -757,6 +809,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "update_rule": (update_rule, SupportsResponse.NONE),
         "delete_rule": (delete_rule, SupportsResponse.NONE),
         "apply_rules": (apply_rules, SupportsResponse.OPTIONAL),
+        "import_prices": (import_prices, SupportsResponse.OPTIONAL),
+        "set_default_rules": (set_default_rules, SupportsResponse.NONE),
         "apply_starter_pack": (apply_starter_pack, SupportsResponse.OPTIONAL),
         "set_demo_data": (set_demo_data, SupportsResponse.OPTIONAL),
         "dismiss_onboarding": (dismiss_onboarding, SupportsResponse.NONE),
@@ -805,6 +859,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     def _sync_generic() -> None:
         bk.set_extra_generic(bk.generic_from_data(store.depots, store.accounts, store.settings))
+        bk.set_default_rules_enabled(store.settings.get("default_rules", True))
 
     def _on_change() -> None:
         _sync_generic()

@@ -4,12 +4,21 @@ DOMAIN = "finanzcheck"
 STORAGE_KEY = "finanzcheck.data"
 STORAGE_VERSION = 1
 
+DEFAULT_CURRENCY = "EUR"
+
+
+def currency(hass) -> str:
+    """Währung der Auswertung: die in Home Assistant eingestellte (Einstellungen > System > Allgemein), sonst EUR."""
+    return str(getattr(getattr(hass, "config", None), "currency", None) or DEFAULT_CURRENCY).upper()
+
+
 # Richtungen sind Vorschläge, weitere frei vergebbare Werte sind erlaubt.
 DEFAULT_DIRECTIONS = ("expense", "income", "saving", "provision")
 
 # Version der Panel-JS (bei Änderungen an frontend/panel.js erhöhen, damit der Browser neu lädt)
-PANEL_VERSION = "0.10.0"
+PANEL_VERSION = "0.13.0"
 
+CONF_ALPHAVANTAGE_KEY = "alphavantage_key"
 CONF_ALLOWED_USERS = "allowed_users"
 
 

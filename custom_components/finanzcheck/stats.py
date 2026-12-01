@@ -1,6 +1,6 @@
 """Import der Verlaufsreihen als externe Langzeitstatistik (Quelle für Grafana/Verlaufsdiagramme).
 
-Statistik-IDs: finanzcheck:<schlüssel> (siehe series.STAT_NAMES), Einheit EUR, Mittelwert/Min/Max = Wert.
+Statistik-IDs: finanzcheck:<schlüssel> (siehe series.STAT_NAMES), Einheit = Währung von Home Assistant (Standard EUR), Mittelwert/Min/Max = Wert.
 Erneutes Importieren überschreibt dieselben Zeitpunkte, daher ist ein vollständiger Neuaufbau unkritisch.
 """
 
@@ -12,7 +12,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
 from . import bookings, series
-from .const import DOMAIN
+from .const import DOMAIN, currency
 
 
 async def async_rebuild(hass: HomeAssistant, store: Any) -> dict[str, int]:
@@ -25,6 +25,7 @@ async def async_rebuild(hass: HomeAssistant, store: Any) -> dict[str, int]:
     from homeassistant.components.recorder.statistics import async_add_external_statistics
 
     today = dt_util.now().date()
+    cur = currency(hass)
     cat_month = bookings.spending_by_category_month(store.bookings, store.categories)
     all_series = {
         **series.compute_daily(
@@ -49,7 +50,7 @@ async def async_rebuild(hass: HomeAssistant, store: Any) -> dict[str, int]:
             source=DOMAIN,
             statistic_id=f"{DOMAIN}:{key}",
             unit_class=None,
-            unit_of_measurement="EUR",
+            unit_of_measurement=cur,
         )
         data = [
             StatisticData(start=dt_util.start_of_local_day(day), mean=value, min=value, max=value)

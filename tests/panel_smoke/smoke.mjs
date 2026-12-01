@@ -13,7 +13,7 @@ const shadow = {
 };
 class HTMLElement { attachShadow() { this.shadowRoot = shadow; return shadow; } }
 const ctx = {
-  HTMLElement, customElements: { get: () => undefined, define: (_n, c) => { Cls = c; } }, Intl, console, setTimeout,
+  HTMLElement, customElements: { get: () => undefined, define: (_n, c) => { Cls = c; } }, Intl, console, setTimeout, TextDecoder,
   document: { createElement: () => ({ className: "", appendChild() {}, remove() {}, set innerHTML(v) { this._h = v; }, addEventListener() {}, querySelector() { return null; } }) },
   confirm: () => true, FormData: class { constructor() { this.parts = []; } append(k, v, n) { this.parts.push([k, v, n]); } },
 };
@@ -105,6 +105,18 @@ if (sent.filter((x) => x[0] === "add_booking").length !== 1) { bad++; console.lo
   const addCall = sent.slice(callsBefore).find((m) => m.service === "add_category");
   if (!addCall || addCall.data.name !== "Hobby" || sel.value !== "c_neu" || !data.categories.c_neu || loaded !== 0) { bad++; console.log("Neue Kategorie: nicht angelegt/ausgewählt oder Ansicht unnötig neu geladen"); }
   delete data.categories.c_neu; el._hass.callWS = realWS; el.openForm = keep;
+}
+// Währung und Sprache aus Home Assistant: CHF/englisch, danach zurück auf EUR/deutsch
+{
+  data.currency = "CHF"; el._hass.locale = { language: "en" };
+  await el.load(); el._tab = "overview"; el.render();
+  const hc = shadow.innerHTML;
+  if (!/CHF/.test(hc) || hc.includes("€")) { bad++; console.log("Währung CHF wird nicht angezeigt"); }
+  el._tab = "bookings"; el._month = "2026-11"; el.render();
+  if (!/(0?[1-9]|1[0-2])\/\d\d\/2026/.test(shadow.innerHTML)) { bad++; console.log("Datum folgt nicht der englischen Sprache", (shadow.innerHTML.match(/<td class="">[^<]*<\/td>/g) || []).slice(0, 3), el._month); }
+  if (!el.itemFields(null, true).some((f) => f.l.includes("CHF"))) { bad++; console.log("Formularbeschriftung nennt die Währung nicht"); }
+  data.currency = "EUR"; el._hass.locale = { language: "de" }; await el.load(); el._tab = "overview"; el.render();
+  if (!shadow.innerHTML.includes("€") || shadow.innerHTML.includes("CHF")) { bad++; console.log("Rückkehr zu EUR/deutsch fehlgeschlagen"); }
 }
 // Einrichtungshilfe: Willkommen (leer), Checkliste, Demo-Banner, Aktionen
 {
@@ -217,6 +229,57 @@ if (sent.filter((x) => x[0] === "add_booking").length !== 1) { bad++; console.lo
   forms3.length = 0; D.onboarding = { ...D.onboarding, demo: true }; el.do_wizard();
   if (forms3.length) { bad++; console.log("Assistent darf bei aktiver Demo nicht starten"); }
   D.onboarding = savedOn; el.openForm = keepOpen; el.call = keepCall; el.showInfo = keepInfo; el.do_upload_pdf = keepUp; el.toast = keepToast;
+}
+// Schalter "Standardregeln für deutsche Händler"
+{
+  el._tab = "tools"; data.default_rules = true; el.render();
+  if (!/data-act="default-rules" checked/.test(shadow.innerHTML)) { bad++; console.log("Schalter Standardregeln fehlt oder nicht aktiv"); }
+  data.default_rules = false; el.render();
+  if (/data-act="default-rules" checked/.test(shadow.innerHTML)) { bad++; console.log("Schalter Standardregeln sollte aus sein"); }
+  const sent2 = []; const keepCall2 = el.call; el.call = async (s2, d2) => { sent2.push([s2, d2]); return {}; };
+  el._onChange({ target: { dataset: { act: "default-rules" }, checked: false, tagName: "INPUT", value: "on" } });
+  await new Promise((r) => setTimeout(r, 1));
+  if (JSON.stringify(sent2[0]) !== JSON.stringify(["set_default_rules", { enabled: false }])) { bad++; console.log("Schalter sendet falsch", JSON.stringify(sent2)); }
+  el.call = keepCall2; data.default_rules = true;
+}
+// CSV-Kursimport an der Position: Datei wählen, Probelauf, Spalten prüfen, importieren
+{
+  const forms5 = [], calls5 = [];
+  const keepOpen = el.openForm, keepCall = el.call, keepToast = el.toast, keepCreate = ctx.document.createElement;
+  el.openForm = (f) => forms5.push(f);
+  el.toast = () => {};
+  el.call = async (srv, d) => { calls5.push([srv, d]); return d.dry_run
+    ? { ok: true, headers: ["Datum", "Rücknahmepreis", "Ausgabepreis"], date_col: 0, price_col: 1, count: 3, first: "2026-11-26", last: "2026-11-30", skipped: 1, neu: 2, geaendert: 1, beispiele: [["2026-11-30", 512.34]] }
+    : { neu: 2, geaendert: 1, first: "2026-11-26", last: "2026-11-30" }; };
+  let changeFn = null, clicked = false;
+  ctx.document.createElement = () => ({ type: "", accept: "", files: [], addEventListener: (_e, fn) => { changeFn = fn; }, click: () => { clicked = true; } });
+  const posId = Object.keys(data.positions)[0];
+  el.do_price_csv(posId);
+  if (!clicked || !changeFn) { bad++; console.log("CSV-Kurse: Dateiauswahl wurde nicht geöffnet"); }
+  const bytes = new TextEncoder().encode("Datum;Rücknahmepreis;Ausgabepreis\n30.11.2026;512,34;537,01\n");
+  const file = { name: "kurse.csv", size: bytes.length, arrayBuffer: async () => bytes.buffer };
+  await el.priceCsvFile(posId, file);
+  const dry = calls5[0];
+  if (!dry || dry[0] !== "import_prices" || dry[1].dry_run !== true || dry[1].position !== posId || !dry[1].csv.includes("Rücknahmepreis")) { bad++; console.log("CSV-Kurse: Probelauf falsch", JSON.stringify(dry && [dry[0], { ...dry[1], csv: "…" }])); }
+  const f5 = forms5[0];
+  if (!f5 || !f5.title.startsWith("Kurse importieren") || !f5.note.includes("3 Kurse") || !f5.note.includes("2 neu") || f5.submit !== "Importieren") { bad++; console.log("CSV-Kurse: Dialog falsch", f5 && f5.note); }
+  if (f5 && (f5.fields[0].o.length !== 3 || f5.fields[1].v !== "1")) { bad++; console.log("CSV-Kurse: Spaltenauswahl falsch"); }
+  await f5.onSubmit({ date_col: "0", price_col: "1", date_order: "dmy" });
+  const real = calls5[1];
+  if (!real || real[1].dry_run !== false || real[1].date_col !== 0 || real[1].price_col !== 1 || real[1].date_order !== "dmy") { bad++; console.log("CSV-Kurse: Import falsch", JSON.stringify(real && { ...real[1], csv: "…" })); }
+  // Windows-1252-Datei (ü als Einzelbyte 0xFC) wird richtig gelesen
+  calls5.length = 0; forms5.length = 0;
+  const cp = Uint8Array.from([...new TextEncoder().encode("Datum;R"), 0xfc, ...new TextEncoder().encode("cknahmepreis\n30.11.2026;1,5\n")]);
+  await el.priceCsvFile(posId, { name: "alt.csv", size: cp.length, arrayBuffer: async () => cp.buffer });
+  if (!calls5[0] || !calls5[0][1].csv.includes("Rücknahmepreis")) { bad++; console.log("CSV-Kurse: Windows-Kodierung nicht erkannt"); }
+  // zu große Datei wird abgelehnt, ohne den Server zu belasten
+  calls5.length = 0;
+  await el.priceCsvFile(posId, { name: "gross.csv", size: 9_000_000, arrayBuffer: async () => new ArrayBuffer(0) });
+  if (calls5.length) { bad++; console.log("CSV-Kurse: zu große Datei hätte abgelehnt werden müssen"); }
+  // Button an der Position
+  el._tab = "depot"; el.render();
+  if (!shadow.innerHTML.includes('data-act="price-csv"')) { bad++; console.log("CSV-Kurse: Button an der Position fehlt"); }
+  el.openForm = keepOpen; el.call = keepCall; el.toast = keepToast; ctx.document.createElement = keepCreate;
 }
 // Kontoauszug-Upload (Erfolg und Ablehnung)
 let changeFn = null, clicked = false;

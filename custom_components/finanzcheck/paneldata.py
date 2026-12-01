@@ -24,7 +24,7 @@ def _history(store: Any, today: date) -> dict[str, list[list[Any]]]:
     return {k: [[d.isoformat(), v] for d, v in pts if d.isoformat() >= cutoff] for k, pts in daily.items() if k in keep}
 
 
-def build_data(store: Any, month: str, today: date) -> dict[str, Any]:
+def build_data(store: Any, month: str, today: date, currency: str = "EUR") -> dict[str, Any]:
     snap = snapshot.compute(store, today)
     snap["price_date"] = snap["price_date"].isoformat() if snap["price_date"] else None
     last_prices = {
@@ -41,6 +41,7 @@ def build_data(store: Any, month: str, today: date) -> dict[str, Any]:
         row["price_live"] = v["time"] if v and v.get("day") == row["last_price_date"] else None
     return {
         "today": today.isoformat(),
+        "currency": currency,
         "month": month,
         "categories": store.categories,
         "items": store.items,
@@ -64,6 +65,7 @@ def build_data(store: Any, month: str, today: date) -> dict[str, Any]:
         "account_summary": accounts.summary(store.accounts, store.balances),
         "pnl_start": getattr(store, "pnl_start", None),
         "onboarding": onboarding.status(store),
+        "default_rules": bool((getattr(store, "settings", None) or {}).get("default_rules", True)),
         "portfolio": portfolio,
         "snapshot": snap,
         "history": _history(store, today),

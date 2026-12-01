@@ -240,6 +240,17 @@ delete_rule:
   fields:
     id: {required: true, selector: {text: {}}}
 apply_rules: {}
+import_prices:
+  fields:
+    position: {required: true, selector: {text: {}}}
+    csv: {required: true, selector: {text: {multiline: true}}}
+    dry_run: {default: true, selector: {boolean: {}}}
+    date_col: {selector: {number: {mode: box, min: 0, max: 50}}}
+    price_col: {selector: {number: {mode: box, min: 0, max: 50}}}
+    date_order: {default: dmy, selector: {select: {options: [dmy, mdy]}}}
+set_default_rules:
+  fields:
+    enabled: {required: true, selector: {boolean: {}}}
 apply_starter_pack:
   fields:
     names: {example: '["Lebensmittel", "Gehalt"]', selector: {object: {}}}

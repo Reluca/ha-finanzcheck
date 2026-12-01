@@ -14,7 +14,7 @@ from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity, DataUpdateCoordinator
 
-from .const import DOMAIN
+from .const import DEFAULT_CURRENCY, DOMAIN, currency
 
 
 def _eur(key: str, name: str, icon: str) -> SensorEntityDescription:
@@ -22,7 +22,7 @@ def _eur(key: str, name: str, icon: str) -> SensorEntityDescription:
         key=key,
         name=name,
         icon=icon,
-        native_unit_of_measurement="EUR",
+        native_unit_of_measurement=DEFAULT_CURRENCY,  # wird je Installation durch die HA-Währung ersetzt (FinanzSensor)
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=2,
     )
@@ -76,6 +76,8 @@ class FinanzSensor(CoordinatorEntity[DataUpdateCoordinator], SensorEntity):
         super().__init__(coordinator)
         self.entity_description = description
         self._attr_unique_id = f"{entry.entry_id}_{description.key}"
+        if description.native_unit_of_measurement == DEFAULT_CURRENCY:
+            self._attr_native_unit_of_measurement = currency(coordinator.hass)
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, entry.entry_id)},
             name="FinanzCheck",

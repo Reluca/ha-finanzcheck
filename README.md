@@ -10,6 +10,7 @@ FIFO-Gewinnrechnung und Sparplänen, Konten, Kontoumsätze mit Regelzuordnung, S
 - **Posten und Plan/Ist:** Kategorien und Posten (Ausgabe, Einnahme, Sparen, Vorsorge) mit Rhythmus, Fälligkeit und Betragshistorie.
 - **Depot:** Depots, Positionen, Käufe/Verkäufe, Sparpläne, Kurse per Yahoo (ISIN-Suche) mit OpenFIGI als Rückfall, Gewinn/Verlust nach FIFO ab einem Startdatum.
 - **Konten:** Kontostände mit Verlauf.
+- **Währung und Sprache:** Währung aus Home Assistant, Zahlen- und Datumsformat nach der Sprache des Benutzers; Kurse von Yahoo, optional Alpha Vantage als Rückfall, oder per CSV-Import.
 - **Umsätze:** manuell erfassen oder Kontoauszüge importieren (CSV-Export jeder Bank mit Spaltenzuordnung, zusätzlich PDF-Auszüge der VR-Banken), automatische Zuordnung zu Fixposten, Umbuchungen und Kategorien.
 - **Auswertung:** Sensoren, Langzeitstatistik (`finanzcheck:*`), Dashboard-Karte zum Blättern durch die Monate, Grafana-Dashboard.
 - **Bedienung:** ein eigenes Panel in der Seitenleiste, Pflege ohne YAML. Eine Willkommenskarte mit geführter Einrichtung (Assistent für Kategorien, Konten, Depot mit Anfangsbeständen, Posten und Kontoauszug), Starterpaket, Demo-Daten und der Checkliste „Erste Schritte“ erleichtert den Einstieg.

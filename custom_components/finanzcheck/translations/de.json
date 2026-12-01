@@ -13,10 +13,14 @@
   "options": {
     "step": {
       "init": {
-        "title": "FinanzCheck – freigegebene Benutzer",
-        "description": "Administratoren haben immer Zugriff. Hier legst du zusätzlich fest, welche normalen Benutzer FinanzCheck (Seitenleiste, Dienste, Upload, Monatskarte) mit vollen Rechten nutzen dürfen.",
+        "title": "FinanzCheck – Optionen",
+        "description": "Administratoren haben immer Zugriff. Hier legst du zusätzlich fest, welche normalen Benutzer FinanzCheck (Seitenleiste, Dienste, Upload, Monatskarte) mit vollen Rechten nutzen dürfen, und optional einen API-Schlüssel für die zweite Kursquelle.",
         "data": {
-          "allowed_users": "Freigegebene Benutzer"
+          "allowed_users": "Freigegebene Benutzer",
+          "alphavantage_key": "Alpha-Vantage-API-Schlüssel (optional)"
+        },
+        "data_description": {
+          "alphavantage_key": "Zweite Kursquelle, wenn Yahoo nichts liefert. Kostenloser Schlüssel von alphavantage.co (25 Abrufe pro Tag). Leer lassen, um sie nicht zu nutzen."
         }
       }
     }

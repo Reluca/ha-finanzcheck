@@ -23,7 +23,7 @@ from homeassistant.requirements import async_process_requirements
 from homeassistant.util import dt as dt_util
 
 from . import bankstatement, bookings, csvimport, paneldata
-from .const import DOMAIN, PANEL_VERSION, user_allowed
+from .const import DOMAIN, PANEL_VERSION, currency, user_allowed
 
 PANEL_PATH = "finanzcheck"
 STATIC_URL = "/finanzcheck_static"
@@ -62,7 +62,7 @@ async def ws_data(hass: HomeAssistant, connection: Any, msg: dict[str, Any]) -> 
     runtime = _runtime(hass)
     today = dt_util.now().date()
     month = msg.get("month") or today.strftime("%Y-%m")
-    connection.send_result(msg["id"], paneldata.build_data(runtime.store, month, today))
+    connection.send_result(msg["id"], paneldata.build_data(runtime.store, month, today, currency(hass)))
 
 
 @websocket_api.websocket_command(
@@ -77,7 +77,7 @@ async def ws_month_categories(hass: HomeAssistant, connection: Any, msg: dict[st
     months = bookings.months_with_spending(cm)
     month = msg.get("month") or (months[-1] if months else dt_util.now().strftime("%Y-%m"))
     connection.send_result(
-        msg["id"], {"month": month, "months": months, "categories": bookings.category_values_for_month(cm, month)}
+        msg["id"], {"month": month, "months": months, "currency": currency(hass), "categories": bookings.category_values_for_month(cm, month)}
     )
 
 

@@ -77,6 +77,15 @@ DEFAULT_RULES: list[dict[str, str]] = [
     {"pattern": r"paypal|adyen|nexi|sumup|payone|klarna", "category": "Online-Shopping", "sign": "out"},
 ]
 
+# Die eingebauten Standardregeln (deutsche Händler und Vorgangsarten) lassen sich abschalten (Einstellung "default_rules").
+DEFAULT_RULES_ENABLED = True
+
+
+def set_default_rules_enabled(enabled: bool) -> None:
+    global DEFAULT_RULES_ENABLED
+    DEFAULT_RULES_ENABLED = bool(enabled)
+
+
 GENERIC_WORDS = {
     "gmbh", "versicherung", "versicherungs", "beitragsservice", "service", "aktiengesellschaft", "europe", "germany",
     "deutschland", "datensysteme", "sepa", "lastschrift", "dauerauftrag", "kranken", "telek", "investment", "bank",
@@ -227,7 +236,7 @@ def classify(
     for rid, r in (user_rules or {}).items():
         if not r.get("archived") and r.get("fallback") and _sign_ok(r, b["amount"]) and _rule_hits(r, text):
             return _apply_user_rule(out, r)
-    for r in DEFAULT_RULES:
+    for r in DEFAULT_RULES if DEFAULT_RULES_ENABLED else ():
         if not _sign_ok(r, b["amount"]):
             continue
         if r.get("type") and not re.search(r["type"], typ):

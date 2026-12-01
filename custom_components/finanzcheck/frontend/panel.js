@@ -2,13 +2,24 @@
 
 const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const eurF = new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" });
+/* Zahlen-, Währungs- und Datumsformat richten sich nach der Sprache des angemeldeten Benutzers und der Währung von Home Assistant (setFormat beim Laden). */
+let LOCALE = "de-DE", CUR = "EUR", SYM = "€", eurF = new Intl.NumberFormat(LOCALE, { style: "currency", currency: CUR });
+const setFormat = (lang, cur) => {
+  try { LOCALE = new Intl.NumberFormat(lang || "de").resolvedOptions().locale; } catch (e) { LOCALE = "de-DE"; }
+  try { eurF = new Intl.NumberFormat(LOCALE, { style: "currency", currency: cur || "EUR" }); CUR = cur || "EUR"; }
+  catch (e) { eurF = new Intl.NumberFormat(LOCALE, { style: "currency", currency: "EUR" }); CUR = "EUR"; }
+  SYM = eurF.formatToParts(0).find((x) => x.type === "currency")?.value || CUR;
+};
 const eur = (v) => (v === null || v === undefined ? "–" : eurF.format(v));
-const numF = (v, d = 3) => (v === null || v === undefined ? "–" : new Intl.NumberFormat("de-DE", { maximumFractionDigits: d }).format(v));
+const numF = (v, d = 3) => (v === null || v === undefined ? "–" : new Intl.NumberFormat(LOCALE, { maximumFractionDigits: d }).format(v));
 const pad = (n) => String(n).padStart(2, "0");
 const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
 const ymNow = () => todayIso().slice(0, 7);
-const dateDe = (iso) => (iso ? iso.split("-").reverse().join(".") : "–");
+const dateDe = (iso) => {
+  if (!iso) return "–";
+  const [y, m, d] = iso.split("-").map(Number);
+  return y && m && d ? new Date(y, m - 1, d).toLocaleDateString(LOCALE, { day: "2-digit", month: "2-digit", year: "numeric" }) : iso;
+};
 const DIRS = { expense: "Ausgabe", income: "Einnahme", saving: "Sparen", provision: "Vorsorge" };
 const SIDES = { buy: "Kauf", sell: "Verkauf" };
 const KINDS = { buy: "Kauf", sell: "Verkauf", switch: "Umschichtung" };
@@ -118,7 +129,10 @@ class FinanzCheckPanel extends HTMLElement {
   set narrow(_v) {} set route(_v) {} set panel(_v) {}
 
   async load() {
-    try { this._data = await this._hass.callWS({ type: "finanzcheck/data", month: this._month }); this._error = null; }
+    try {
+      this._data = await this._hass.callWS({ type: "finanzcheck/data", month: this._month }); this._error = null;
+      setFormat(this._hass.locale?.language || this._hass.language, this._data.currency);
+    }
     catch (e) { this._error = e.message || JSON.stringify(e); }
     this.render();
   }
@@ -239,7 +253,7 @@ class FinanzCheckPanel extends HTMLElement {
       again: "Danach noch ein Konto anlegen",
       fields: [{ n: "name", l: "Bezeichnung", r: true }, { n: "kind", l: "Art", t: "select", v: "Girokonto", o: ["Girokonto", "Tagesgeld", "Festgeld / Kündigungsgeld", "Sparkonto", "Bausparvertrag", "Vorsorge / Rente", "Bargeld", "Sonstiges"].map((x) => [x, x]) },
         { n: "bank", l: "Bank" }, { n: "owner", l: "Inhaber" }, { n: "number", l: "Kontonummer / IBAN", h: "optional" },
-        { n: "balance", l: "Stand (EUR)", t: "number", r: true }, { n: "date", l: "Stand vom", t: "date", v: todayIso() }],
+        { n: "balance", l: `Stand (${CUR})`, t: "number", r: true }, { n: "date", l: "Stand vom", t: "date", v: todayIso() }],
       onSubmit: (v) => { if (!v.name) throw new Error("Bitte eine Bezeichnung eintragen"); const balance = this.wizNum(v.balance, "den Stand");
         return this.call("add_account", { name: v.name, kind: v.kind, ...(v.bank ? { bank: v.bank } : {}), ...(v.owner ? { owner: v.owner } : {}), ...(v.number ? { number: v.number } : {}),
         balance, date: v.date }); } });
@@ -256,8 +270,8 @@ class FinanzCheckPanel extends HTMLElement {
     this.wizForm("positions", { again: "Danach noch eine Position anlegen",
       note: "Trage den Bestand von heute ein. Der Einstandskurs ist der Kurs pro Stück, ab dem die Gewinnrechnung zählt: nimm den heutigen Kurs, dann beginnt sie bei null (früheres Ergebnis unten als historischen Gewinn/Verlust eintragen). Mit ISIN holt FinanzCheck den Kursverlauf automatisch.",
       fields: [{ n: "depot", l: "Depot", t: "select", v: dep, o: this.depotOptions(false) }, { n: "name", l: "Name der Position", r: true }, { n: "isin", l: "ISIN", h: "für die automatische Kursabfrage (optional)" },
-        { n: "units", l: "Stück", t: "number", r: true }, { n: "price", l: "Einstandskurs pro Stück (EUR)", t: "number", r: true }, { n: "date", l: "Stichtag", t: "date", v: todayIso() },
-        { n: "hist_pnl", l: "Gewinn/Verlust bis zum Stichtag (EUR, optional)", t: "number", h: "Verlust mit Minus; leer = kein Wert" }],
+        { n: "units", l: "Stück", t: "number", r: true }, { n: "price", l: `Einstandskurs pro Stück (${CUR})`, t: "number", r: true }, { n: "date", l: "Stichtag", t: "date", v: todayIso() },
+        { n: "hist_pnl", l: `Gewinn/Verlust bis zum Stichtag (${CUR}, optional)`, t: "number", h: "Verlust mit Minus; leer = kein Wert" }],
       onSubmit: async (v) => {
         if (!v.name) throw new Error("Bitte den Namen der Position eintragen");
         const units = this.wizNum(v.units, "die Stückzahl", { min: 0 }), price = this.wizNum(v.price, "den Einstandskurs", { min: 0 });
@@ -274,7 +288,7 @@ class FinanzCheckPanel extends HTMLElement {
     this.wizForm("items", { again: "Danach noch einen Posten anlegen",
       note: "Feste Posten sind regelmäßige Einnahmen und Ausgaben (Miete, Gehalt, Versicherung …). Sie bilden den Plan; die Kategorie bestimmt, ob es eine Einnahme oder Ausgabe ist.",
       fields: [{ n: "name", l: "Name", r: true }, { n: "category", l: "Kategorie", t: "select", v: "", o: this.catOptionsNew("– bitte wählen –") },
-        { n: "amount", l: "Betrag pro Fälligkeit (EUR)", t: "number", r: true }, { n: "amount_from", l: "gilt ab Monat", t: "month", v: ymNow() },
+        { n: "amount", l: `Betrag pro Fälligkeit (${CUR})`, t: "number", r: true }, { n: "amount_from", l: "gilt ab Monat", t: "month", v: ymNow() },
         { n: "due_day", l: "Fälligkeitstag im Monat", v: "1", h: "1–31 oder „end“ für Monatsende" }, ...rhythmFields({ every: 1 })],
       onSubmit: (v) => {
         if (!v.name) throw new Error("Bitte einen Namen eintragen");
@@ -359,7 +373,7 @@ class FinanzCheckPanel extends HTMLElement {
     const posCells = (x) => [esc(this.depotName(x.depot)), esc(x.ud && x.ud !== "-" ? x.ud : ""), `<span title="${esc(x.name)}">${esc(x.name.slice(0, 44))}</span>${x.group ? `<span class="chip">${esc(x.group)}</span>` : ""}`,
         esc(x.isin || ""), numF(x.units), x.last_price === null ? "–" : `${numF(x.last_price, 4)} <span class="muted">${x.price_live ? `live ${esc(x.price_live)}` : esc(dateDe(x.last_price_date))}</span>`,
         eur(x.value), gv(x.unrealized), x.hist_pnl ? gv(x.hist_pnl) : "", gv(x.gain_total),
-        btn("Kurs", "price-set", { id: x.id }) + btn("Buchung", "tx-new", { id: x.id }) + btn("Buchungen", "tx-filter", { id: x.id }) + btn("Bearbeiten", "pos-edit", { id: x.id })];
+        btn("Kurs", "price-set", { id: x.id }) + btn("Kurse (CSV)", "price-csv", { id: x.id }) + btn("Buchung", "tx-new", { id: x.id }) + btn("Buchungen", "tx-filter", { id: x.id }) + btn("Bearbeiten", "pos-edit", { id: x.id })];
     const grpKey = (x) => `${x.depot}|${x.ud}|${x.group}`;
     const posRows = [], seenGrp = new Set();
     for (const x of sortedPos) {
@@ -381,7 +395,7 @@ class FinanzCheckPanel extends HTMLElement {
     const txRows = txs.map(([id, t]) => [dateDe(t.date), esc(this.posLabel(t.position)), SIDES[t.side] || t.side, numF(t.units), numF(t.price, 4), eur(t.fees || 0), t.tax != null ? eur(t.tax) : "", esc(t.status), esc(t.note || ""),
       btn("Korrigieren", "tx-edit", { id }) + btn("Löschen", "tx-del", { id }, "d")]);
     const planRows = Object.entries(this.D.plans).filter(([, pl]) => this._showArchived || !pl.archived).map(([id, pl]) => [KINDS[pl.kind] || pl.kind, esc(this.posLabel(pl.position)) + (pl.to_position ? " → " + esc(this.posLabel(pl.to_position)) : ""),
-      esc(Object.entries(pl.size).map(([k, v]) => `${v}${k === "percent" ? " %" : k === "amount" ? " €" : " Stk"}`).join("")),
+      esc(Object.entries(pl.size).map(([k, v]) => `${v}${k === "percent" ? " %" : k === "amount" ? ` ${SYM}` : " Stk"}`).join("")),
       esc(pl.date ? "einmalig " + dateDe(pl.date) : `${rhythmText(pl.rhythm)}, Tag ${pl.day || 1}, ab ${dateDe(pl.start)}${pl.end ? " bis " + dateDe(pl.end) : ""}`), esc(MODES[pl.price_mode || "close_same_day"]) + (pl.archived ? '<span class="chip">archiviert</span>' : ""),
       btn("Bearbeiten", "plan-edit", { id }) + btn(pl.archived ? "Aktivieren" : "Archivieren", "plan-arch", { id }, pl.archived ? "" : "d")]);
     return `<div class="bar">${btn("+ Neue Position", "pos-new", {}, "p")}${btn("+ Neue Buchung", "tx-new")}${btn("+ Neues Depot", "depot-new")}${btn("+ Neuer Plan", "plan-new")}
@@ -463,9 +477,10 @@ class FinanzCheckPanel extends HTMLElement {
 
   tab_tools() {
     const noPrice = this.D.portfolio.positions.filter((x) => x.units > 0 && x.last_price === null).map((x) => esc(x.name));
-    return `<h2>Kurse</h2><div class="bar">${btn("Kurse jetzt abrufen", "refresh", {}, "p")}<span class="muted">Automatisch alle 3 Stunden (Aktien und ETFs tagsüber live, Fonds einmal täglich als Schlusskurs). Letzter Kurs: ${esc(dateDe(this.D.snapshot.price_date))}${this.D.snapshot.price_live_count ? `, ${this.D.snapshot.price_live_count} live` : ""}</span></div>
+    return `<h2>Kurse</h2><div class="bar">${btn("Kurse jetzt abrufen", "refresh", {}, "p")}<span class="muted">Automatisch alle 3 Stunden (Aktien und ETFs tagsüber live, Fonds einmal täglich als Schlusskurs). Zweite Quelle: Alpha-Vantage-Schlüssel in den Optionen der Integration. Fonds ohne Online-Kurs: im Reiter Depot „Kurse (CSV)“ an der Position. Letzter Kurs: ${esc(dateDe(this.D.snapshot.price_date))}${this.D.snapshot.price_live_count ? `, ${this.D.snapshot.price_live_count} live` : ""}</span></div>
       ${noPrice.length ? `<div class="muted">Ohne Kurs: ${noPrice.join(", ")}</div>` : ""}
       <h2>Einrichtung</h2><div class="bar">${btn("Geführte Einrichtung", "wizard", {}, "p")}${btn("Starterpaket (Kategorien) anlegen", "starter-pack")}${this.D.onboarding?.demo ? btn("Demo-Daten entfernen", "demo-off", {}, "d") : btn("Demo-Daten laden", "demo-on")}${this.D.onboarding?.dismissed ? btn("Checkliste „Erste Schritte“ einblenden", "onb-show") : ""}
+      <label style="margin-left:12px"><input type="checkbox" data-act="default-rules" ${this.D.default_rules !== false ? "checked" : ""}> Standardregeln für deutsche Händler verwenden</label>
       <span class="muted">Das Starterpaket legt fehlende Kategorien an und ändert vorhandene nicht. Demo-Daten gehen nur in einer leeren Installation.</span></div>
       <h2>Statistik für Grafana</h2><div class="bar">${btn("Statistik neu aufbauen", "stats")}<span class="muted">Läuft sonst automatisch 60 s nach jeder Änderung.</span></div>
       <h2>Import</h2><div class="bar">${btn("Probelauf", "import-dry")}${btn("Importieren", "import-real", {}, "d")}
@@ -536,6 +551,9 @@ class FinanzCheckPanel extends HTMLElement {
     } else if (t.id === "q_cat" && t.value === NEW_CAT) {
       this.newCategoryInline(t, { direction: this.shadowRoot.querySelector("#q_dir")?.value === "income" ? "income" : "expense" });
     } else if (act === "bfilter") { this._bfilter = t.value; this.render(); }
+    else if (act === "default-rules") {
+      this.call("set_default_rules", { enabled: t.checked }).then(() => this.toast("Gespeichert. Mit „Regeln neu anwenden“ (Reiter Umsätze) auch für vorhandene Umsätze übernehmen.")).catch(() => {});
+    }
     else if (act === "pnl-start" && t.value) {
       this.call("set_pnl_start", { date: t.value }).then(() => this.toast("Startdatum gespeichert, alles wird neu berechnet")).catch(() => {});
     }
@@ -606,7 +624,7 @@ class FinanzCheckPanel extends HTMLElement {
   itemFields(it, adding) {
     const x = it?.extra || {};
     return [{ n: "name", l: "Name", v: it?.name, r: true }, { n: "category", l: "Kategorie", t: "select", v: it?.category, o: this.catOptionsNew() },
-      ...(adding ? [{ n: "amount", l: "Betrag pro Fälligkeit (EUR)", t: "number", r: true }, { n: "amount_from", l: "gilt ab Monat", t: "month", v: ymNow() }] : []),
+      ...(adding ? [{ n: "amount", l: `Betrag pro Fälligkeit (${CUR})`, t: "number", r: true }, { n: "amount_from", l: "gilt ab Monat", t: "month", v: ymNow() }] : []),
       ...(adding ? [] : [{ n: "start", l: "Gültig ab Monat", t: "month", v: it?.start || "", h: "Vor diesem Monat wird nichts geplant" },
         { n: "end", l: "Gültig bis Monat (leer = unbefristet)", t: "month", v: it?.end || "" }]),
       ...rhythmFields(it?.rhythm || { every: 1 }),
@@ -631,7 +649,7 @@ class FinanzCheckPanel extends HTMLElement {
   do_item_amount(id) {
     const it = this.D.items[id];
     this.openForm({ title: `Betrag ändern: ${it.name}`, note: `Aktuell ${eur(curAmount(it, ymNow()))}. Frühere Monate bleiben unverändert.`, fields: [
-      { n: "amount_from", l: "Neuer Betrag gilt ab Monat", t: "month", v: ymNow() }, { n: "amount", l: "Neuer Betrag (EUR)", t: "number", r: true }],
+      { n: "amount_from", l: "Neuer Betrag gilt ab Monat", t: "month", v: ymNow() }, { n: "amount", l: `Neuer Betrag (${CUR})`, t: "number", r: true }],
     onSubmit: (v) => this.call("set_amount", { id, amount_from: v.amount_from, amount: Number(v.amount) }) });
   }
   do_item_arch(id) { const it = this.D.items[id]; this.call("update_item", { id, archived: !it.archived }).catch(() => {}); }
@@ -655,7 +673,7 @@ class FinanzCheckPanel extends HTMLElement {
     this.openForm({ title: p ? "Position bearbeiten" : "Neue Position", fields: [
       { n: "name", l: "Name", v: p?.name, r: true }, { n: "isin", l: "ISIN", v: p?.isin || "", h: "Für die automatische Kursabfrage" },
       { n: "depot", l: "Depot", t: "select", v: p?.depot || "", o: this.depotOptions() }, { n: "ud", l: "Unterdepot", v: p?.ud || "" }, { n: "group", l: "Gruppe (z. B. VermögenPlus)", v: p?.group || "" },
-      { n: "hist_pnl", l: "Gewinn/Verlust bis Startdatum (€, historisch)", t: "number", v: p?.hist_pnl ?? "", h: "Gesamt seit Kauf bis zum Tag vor dem Startdatum der Gewinnrechnung (Verlust mit Minus). Leer = kein Wert." },
+      { n: "hist_pnl", l: `Gewinn/Verlust bis Startdatum (${CUR}, historisch)`, t: "number", v: p?.hist_pnl ?? "", h: "Gesamt seit Kauf bis zum Tag vor dem Startdatum der Gewinnrechnung (Verlust mit Minus). Leer = kein Wert." },
       ...(p ? [{ n: "symbol", l: "Kurssymbol (leer = neu suchen)", v: p.symbol || "" }, { n: "archived", l: "Archiviert", t: "check", v: p.archived }] : [])],
     onSubmit: (v) => this.call(p ? "update_position" : "add_position", { ...(p ? { id, symbol: v.symbol, archived: v.archived } : {}), name: v.name,
       ...(v.isin ? { isin: v.isin } : {}), ...(v.depot ? { depot: v.depot } : {}), ...(v.ud ? { ud: v.ud } : {}), ...(v.group ? { group: v.group } : {}),
@@ -664,22 +682,51 @@ class FinanzCheckPanel extends HTMLElement {
   do_price_set(id) {
     const p = this.D.positions[id], last = this.D.last_prices[id];
     this.openForm({ title: `Kurs setzen: ${p.name}`, note: last ? `Letzter Kurs: ${numF(last.price, 4)} vom ${dateDe(last.date)}` : "Noch kein Kurs vorhanden.", fields: [
-      { n: "date", l: "Datum", t: "date", v: todayIso() }, { n: "price", l: "Kurs (EUR)", t: "number", r: true }],
+      { n: "date", l: "Datum", t: "date", v: todayIso() }, { n: "price", l: `Kurs (${CUR})`, t: "number", r: true }],
     onSubmit: (v) => this.call("set_price", { position: id, date: v.date, price: Number(v.price) }) });
+  }
+  /* Kurse aus einer CSV-Datei (Rücknahmepreise einer Fondsgesellschaft, Börsen-/Portal-Export): Datei wählen, Probelauf, Spalten prüfen, importieren */
+  do_price_csv(id) {
+    const inp = document.createElement("input");
+    inp.type = "file"; inp.accept = ".csv,.txt,text/csv,text/plain";
+    inp.addEventListener("change", () => this.priceCsvFile(id, (inp.files || [])[0]));
+    inp.click();
+  }
+  async readTextFile(file) {
+    const buf = await file.arrayBuffer();
+    try { return new TextDecoder("utf-8", { fatal: true }).decode(buf); } catch (e) { return new TextDecoder("windows-1252").decode(buf); }  // Excel/Windows-Export
+  }
+  async priceCsvFile(id, file) {
+    if (!file) return;
+    if (file.size > 2_500_000) { this.toast("Datei zu groß (höchstens 2,5 MB)", true); return; }
+    const pos = this.D.positions[id];
+    let text, r;
+    try { text = await this.readTextFile(file); r = await this.call("import_prices", { position: id, csv: text, dry_run: true }); } catch (e) { return; }
+    const colOpts = (r.headers || []).map((h, i) => [String(i), `${i + 1}: ${h || "(ohne Name)"}`]);
+    const sample = (r.beispiele || []).map(([d, v]) => `${dateDe(d)} ${numF(v, 4)}`).join(" · ");
+    this.openForm({ title: `Kurse importieren: ${pos?.name || ""}`, submit: "Importieren", modal: true,
+      note: `${r.count} Kurse vom ${dateDe(r.first)} bis ${dateDe(r.last)} gefunden (${r.neu} neu, ${r.geaendert} ändern vorhandene Kurse${r.skipped ? `, ${r.skipped} Zeilen übersprungen` : ""}). Zuletzt: ${sample}`,
+      fields: [{ n: "date_col", l: "Spalte mit dem Datum", t: "select", v: String(r.date_col), o: colOpts },
+        { n: "price_col", l: "Spalte mit dem Kurs", t: "select", v: String(r.price_col), o: colOpts },
+        { n: "date_order", l: "Datumsformat", t: "select", v: "dmy", o: [["dmy", "Tag.Monat.Jahr (31.01.2026)"], ["mdy", "Monat/Tag/Jahr (01/31/2026)"]] }],
+      onSubmit: async (v) => {
+        const res = await this.call("import_prices", { position: id, csv: text, dry_run: false, date_col: Number(v.date_col), price_col: Number(v.price_col), date_order: v.date_order });
+        this.toast(`${res.neu} neue und ${res.geaendert} geänderte Kurse übernommen (${dateDe(res.first)} bis ${dateDe(res.last)})`);
+      } });
   }
   do_tx_new(id) {
     this.openForm({ title: "Neue Buchung", note: "Nur ein Eintrag in FinanzCheck, es wird keine Order ausgelöst.", fields: [
       { n: "position", l: "Position", t: "select", v: id || "", o: this.posOptions() }, { n: "date", l: "Datum", t: "date", v: todayIso() },
       { n: "side", l: "Art", t: "select", v: "buy", o: Object.entries(SIDES) }, { n: "units", l: "Stück / Anteile", t: "number", r: true },
-      { n: "price", l: "Kurs (EUR)", t: "number", r: true }, { n: "fees", l: "Gebühren (EUR)", t: "number", v: 0 }, { n: "tax", l: "Steuern (EUR, nur Info)", t: "number" }, { n: "note", l: "Notiz" }],
+      { n: "price", l: `Kurs (${CUR})`, t: "number", r: true }, { n: "fees", l: `Gebühren (${CUR})`, t: "number", v: 0 }, { n: "tax", l: `Steuern (${CUR}, nur Info)`, t: "number" }, { n: "note", l: "Notiz" }],
     onSubmit: (v) => this.call("add_transaction", { position: v.position, date: v.date, side: v.side, units: Number(v.units), price: Number(v.price),
       fees: Number(v.fees || 0), ...(v.tax !== "" ? { tax: Number(v.tax) } : {}), note: v.note }) });
   }
   do_tx_edit(id) {
     const t = this.D.transactions[id];
     this.openForm({ title: "Buchung korrigieren", note: `${this.posLabel(t.position)} · ${SIDES[t.side]} · Status ${t.status}. Nach der Korrektur gilt sie als bestätigt.`, fields: [
-      { n: "date", l: "Datum", t: "date", v: t.date }, { n: "units", l: "Stück / Anteile", t: "number", v: t.units }, { n: "price", l: "Kurs (EUR)", t: "number", v: t.price },
-      { n: "fees", l: "Gebühren (EUR)", t: "number", v: t.fees || 0 }, { n: "note", l: "Notiz", v: t.note || "" },
+      { n: "date", l: "Datum", t: "date", v: t.date }, { n: "units", l: "Stück / Anteile", t: "number", v: t.units }, { n: "price", l: `Kurs (${CUR})`, t: "number", v: t.price },
+      { n: "fees", l: `Gebühren (${CUR})`, t: "number", v: t.fees || 0 }, { n: "note", l: "Notiz", v: t.note || "" },
       ...(t.side === "sell" && t.slot ? [{ n: "pair", l: "Kaufteil der Umschichtung neu berechnen (wenn nicht bestätigt)", t: "check", v: true }] : [])],
     onSubmit: (v) => this.call("update_transaction", { id, date: v.date, units: Number(v.units), price: Number(v.price), fees: Number(v.fees || 0), note: v.note, recompute_pair: v.pair !== false }) });
   }
@@ -688,11 +735,11 @@ class FinanzCheckPanel extends HTMLElement {
     this.openForm({ title: "Neuer Plan", note: "Bucht am Fälligkeitstag automatisch mit dem Kurs nach Einstellung (nur Eintrag in FinanzCheck).", fields: [
       { n: "kind", l: "Art", t: "select", v: "buy", o: Object.entries(KINDS) }, { n: "position", l: "Position (Kauf/Verkauf bzw. Quelle)", t: "select", o: this.posOptions() },
       { n: "to_position", l: "Ziel-Position (nur Umschichtung)", t: "select", o: this.posOptions(true) },
-      { n: "size_type", l: "Menge als", t: "select", v: "amount", o: [["amount", "Betrag (EUR)"], ["units", "Stückzahl"], ["percent", "Prozent des Bestands"]] }, { n: "size_val", l: "Menge", t: "number", r: true },
+      { n: "size_type", l: "Menge als", t: "select", v: "amount", o: [["amount", `Betrag (${CUR})`], ["units", "Stückzahl"], ["percent", "Prozent des Bestands"]] }, { n: "size_val", l: "Menge", t: "number", r: true },
       { n: "mode", l: "Termin", t: "select", v: "recurring", o: [["once", "einmalig"], ["recurring", "wiederkehrend"]] },
       { n: "date", l: "Datum (nur einmalig)", t: "date", v: todayIso() }, { n: "start", l: "Start (nur wiederkehrend)", t: "date", v: todayIso() },
       { n: "every", l: "alle N Monate (nur wiederkehrend)", t: "number", v: 1 }, { n: "day", l: "Tag im Monat", t: "number", v: 1 }, { n: "end", l: "Ende (optional)", t: "date" },
-      { n: "price_mode", l: "Kurs", t: "select", v: "close_same_day", o: Object.entries(MODES) }, { n: "fees", l: "Gebühren je Buchung (EUR)", t: "number", v: 0 }],
+      { n: "price_mode", l: "Kurs", t: "select", v: "close_same_day", o: Object.entries(MODES) }, { n: "fees", l: `Gebühren je Buchung (${CUR})`, t: "number", v: 0 }],
     onSubmit: (v) => {
       const d = { kind: v.kind, position: v.position, size: { [v.size_type]: Number(v.size_val) }, price_mode: v.price_mode, fees: Number(v.fees || 0) };
       if (v.kind === "switch") d.to_position = v.to_position;
@@ -703,7 +750,7 @@ class FinanzCheckPanel extends HTMLElement {
   do_plan_edit(id) {
     const p = this.D.plans[id];
     this.openForm({ title: "Plan bearbeiten", note: "Bereits gebuchte Termine bleiben unverändert.", fields: [
-      { n: "size_type", l: "Menge als", t: "select", v: Object.keys(p.size)[0], o: [["amount", "Betrag (EUR)"], ["units", "Stückzahl"], ["percent", "Prozent"]] }, { n: "size_val", l: "Menge", t: "number", v: Object.values(p.size)[0] },
+      { n: "size_type", l: "Menge als", t: "select", v: Object.keys(p.size)[0], o: [["amount", `Betrag (${CUR})`], ["units", "Stückzahl"], ["percent", "Prozent"]] }, { n: "size_val", l: "Menge", t: "number", v: Object.values(p.size)[0] },
       { n: "price_mode", l: "Kurs", t: "select", v: p.price_mode || "close_same_day", o: Object.entries(MODES) },
       { n: "overrides", l: "Einzeltermine (JSON)", t: "area", v: JSON.stringify(p.overrides || {}), h: 'z. B. {"2026-12-01": {"amount": 300}, "2027-01-01": null} – null überspringt den Termin' }],
     onSubmit: (v) => { let ov; try { ov = JSON.parse(v.overrides || "{}"); } catch (e) { throw new Error("Einzeltermine: kein gültiges JSON"); }
@@ -719,7 +766,7 @@ class FinanzCheckPanel extends HTMLElement {
     this.openForm({ title: a ? "Konto bearbeiten" : "Neues Konto", fields: [
       { n: "name", l: "Bezeichnung", v: a?.name, r: true }, { n: "bank", l: "Bank", v: a?.bank || "" }, { n: "number", l: "Kontonummer / IBAN", v: a?.number || "" },
       { n: "owner", l: "Inhaber", v: a?.owner || "" }, { n: "kind", l: "Art (z. B. Sparkonto)", v: a?.kind || "" },
-      ...(a ? [] : [{ n: "balance", l: "Aktueller Stand (EUR)", t: "number" }, { n: "date", l: "Stand vom", t: "date", v: todayIso() }])],
+      ...(a ? [] : [{ n: "balance", l: `Aktueller Stand (${CUR})`, t: "number" }, { n: "date", l: "Stand vom", t: "date", v: todayIso() }])],
     onSubmit: (v) => this.call(a ? "update_account" : "add_account", { ...(a ? { id } : {}), name: v.name, ...(v.bank ? { bank: v.bank } : {}), ...(v.number ? { number: v.number } : {}),
       ...(v.owner ? { owner: v.owner } : {}), ...(v.kind ? { kind: v.kind } : {}), ...(!a && v.balance !== "" ? { balance: Number(v.balance), date: v.date } : {}) }) });
   }
@@ -727,7 +774,7 @@ class FinanzCheckPanel extends HTMLElement {
   do_bal_new(id) {
     const a = this.D.account_summary.accounts.find((x) => x.id === id);
     this.openForm({ title: `Neuer Stand: ${a.name}`, note: `Bisher ${eur(a.balance)} vom ${dateDe(a.balance_date)}. Der alte Stand bleibt im Verlauf erhalten.`, fields: [
-      { n: "date", l: "Stand vom", t: "date", v: todayIso() }, { n: "balance", l: "Kontostand (EUR)", t: "number", r: true }],
+      { n: "date", l: "Stand vom", t: "date", v: todayIso() }, { n: "balance", l: `Kontostand (${CUR})`, t: "number", r: true }],
     onSubmit: (v) => this.call("set_balance", { account: id, date: v.date, balance: Number(v.balance) }) });
   }
   do_bal_hist(id) {

@@ -9,11 +9,16 @@
  * Die Daten kommen über den Websocket-Befehl "finanzcheck/month_categories" (nur für Admins).
  */
 const fold = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").trim();
-const eurFmt = new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" });
+let LOCALE = "de-DE", eurFmt = new Intl.NumberFormat(LOCALE, { style: "currency", currency: "EUR" });
+const setFormat = (lang, cur) => {  // Sprache des Benutzers, Währung von Home Assistant
+  try { LOCALE = new Intl.NumberFormat(lang || "de").resolvedOptions().locale; } catch (e) { LOCALE = "de-DE"; }
+  try { eurFmt = new Intl.NumberFormat(LOCALE, { style: "currency", currency: cur || "EUR" }); }
+  catch (e) { eurFmt = new Intl.NumberFormat(LOCALE, { style: "currency", currency: "EUR" }); }
+};
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const pad = (n) => String(n).padStart(2, "0");
 const ymNow = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; };
-const monthLabel = (ym) => { const [y, m] = ym.split("-").map(Number); return new Date(y, m - 1, 1).toLocaleDateString("de-DE", { month: "long", year: "numeric" }); };
+const monthLabel = (ym) => { const [y, m] = ym.split("-").map(Number); return new Date(y, m - 1, 1).toLocaleDateString(LOCALE, { month: "long", year: "numeric" }); };
 const shift = (ym, delta) => { const [y, m] = ym.split("-").map(Number); const t = new Date(y, m - 1 + delta, 1); return `${t.getFullYear()}-${pad(t.getMonth() + 1)}`; };
 
 const CSS = `
@@ -62,6 +67,7 @@ class FinanzCheckMonthCard extends HTMLElement {
     try {
       const res = await this._hass.callWS({ type: "finanzcheck/month_categories", ...(month ? { month } : {}) });
       this._data = res; this._month = res.month;
+      setFormat(this._hass.locale?.language || this._hass.language, res.currency);
     } catch (e) {
       this._error = e && (e.message || e.code) ? (e.code === "unauthorized" ? "Für dich nicht freigegeben" : e.message || e.code) : "Daten konnten nicht geladen werden";
     }

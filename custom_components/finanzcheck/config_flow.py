@@ -7,7 +7,7 @@ from homeassistant.core import callback
 from homeassistant.helpers import selector
 import voluptuous as vol
 
-from .const import CONF_ALLOWED_USERS, DOMAIN, allowed_user_ids
+from .const import CONF_ALLOWED_USERS, CONF_ALPHAVANTAGE_KEY, DOMAIN, allowed_user_ids
 
 
 class FinanzCheckConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -31,7 +31,12 @@ class FinanzCheckOptionsFlow(OptionsFlow):
 
     async def async_step_init(self, user_input=None) -> ConfigFlowResult:
         if user_input is not None:
-            return self.async_create_entry(data={CONF_ALLOWED_USERS: sorted(user_input[CONF_ALLOWED_USERS])})
+            return self.async_create_entry(
+                data={
+                    CONF_ALLOWED_USERS: sorted(user_input[CONF_ALLOWED_USERS]),
+                    CONF_ALPHAVANTAGE_KEY: (user_input.get(CONF_ALPHAVANTAGE_KEY) or "").strip(),
+                }
+            )
         users = [
             u for u in await self.hass.auth.async_get_users() if u.is_active and not u.system_generated and not u.is_admin
         ]
@@ -42,7 +47,10 @@ class FinanzCheckOptionsFlow(OptionsFlow):
             {
                 vol.Required(CONF_ALLOWED_USERS, default=current): selector.SelectSelector(
                     selector.SelectSelectorConfig(options=options, multiple=True, mode=selector.SelectSelectorMode.LIST)
-                )
+                ),
+                vol.Optional(
+                    CONF_ALPHAVANTAGE_KEY, description={"suggested_value": self.config_entry.options.get(CONF_ALPHAVANTAGE_KEY, "")}
+                ): selector.TextSelector(selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)),
             }
         )
         return self.async_show_form(step_id="init", data_schema=schema)

@@ -389,5 +389,20 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(by["t3"]["action"], "uebersprungen")      # kein Stand vorhanden
 
 
+class DefaultRulesSwitchTests(unittest.TestCase):
+    def test_default_rules_can_be_switched_off(self):
+        b = bk_(counterparty="EDEKA Markt", amount=-20.0)
+        try:
+            self.assertEqual(bk.classify(b, {}, {}, {})["category_name"], "Lebensmittel")
+            bk.set_default_rules_enabled(False)
+            res = bk.classify(b, {}, {}, {})
+            self.assertEqual((res["category_name"], res["rule"]), ("Sonstige Ausgaben", "keine Regel"))
+            rules = {"r": {"pattern": "edeka", "category": "c_x", "sign": "out", "archived": False}}  # eigene Regeln gelten weiter
+            self.assertEqual(bk.classify(b, {}, {}, rules)["rule"] != "keine Regel", True)
+        finally:
+            bk.set_default_rules_enabled(True)
+        self.assertEqual(bk.classify(b, {}, {}, {})["category_name"], "Lebensmittel")
+
+
 if __name__ == "__main__":
     unittest.main()
