@@ -188,15 +188,112 @@ class FinanzCheckPanel extends HTMLElement {
     if (o.empty) {
       return `<div class="card banner"><h2 style="margin-top:0">Willkommen bei FinanzCheck</h2>
         <div>Es sind noch keine Daten vorhanden. So kommst du am schnellsten los:</div>
-        <ul class="steps"><li><b>1.</b> <span>Starterpaket: ${o.starter_count} gängige Kategorien (Lebensmittel, Energie, Gehalt …) anlegen. Du kannst sie jederzeit ändern, löschen oder eigene ergänzen.</span></li>
+        <ul class="steps"><li><b>0.</b> <span>Geführte Einrichtung: der Assistent fragt Schritt für Schritt nach Kategorien, Konten samt Stand, Depot mit Anfangsbeständen, festen Posten und den Kontoumsätzen. Jeder Schritt lässt sich überspringen.</span></li><li><b>1.</b> <span>Starterpaket: ${o.starter_count} gängige Kategorien (Lebensmittel, Energie, Gehalt …) anlegen. Du kannst sie jederzeit ändern, löschen oder eigene ergänzen.</span></li>
         <li><b>2.</b> <span>Oder erst alles ansehen: Demo-Daten laden (frei erfunden, mit einem Klick wieder entfernbar).</span></li>
         <li><b>3.</b> <span>Oder ganz von vorn: eigene Kategorien, Konten und Posten selbst anlegen.</span></li></ul>
-        <div class="bar">${btn("Starterpaket anlegen", "starter-pack", {}, "p")}${btn("Demo-Daten laden", "demo-on")}${btn("Selbst anfangen", "onb-dismiss")}</div></div>`;
+        <div class="bar">${btn("Geführte Einrichtung starten", "wizard", {}, "p")}${btn("Starterpaket anlegen", "starter-pack")}${btn("Demo-Daten laden", "demo-on")}${btn("Selbst anfangen", "onb-dismiss")}</div></div>`;
     }
     if (o.steps.every((x) => x.done)) return "";
     return `<div class="card banner"><h2 style="margin-top:0">Erste Schritte</h2>
       <ul class="steps">${o.steps.map((x) => `<li class="${x.done ? "done" : ""}"><span class="ok">${x.done ? "✓" : "○"}</span><span>${esc(x.label)}</span>${x.done ? "" : btn("Öffnen", "goto", { id: x.tab })}</li>`).join("")}</ul>
-      <div class="bar">${btn("Ausblenden", "onb-dismiss")}<span class="muted">Unter „Kurse & Import“ → Einrichtung wieder einblendbar.</span></div></div>`;
+      <div class="bar">${btn("Assistent starten", "wizard", {}, "p")}${btn("Ausblenden", "onb-dismiss")}<span class="muted">Unter „Kurse & Import“ → Einrichtung wieder einblendbar.</span></div></div>`;
+  }
+  /* ---------- Geführte Einrichtung ---------- */
+  static WIZ = [["categories", "Kategorien"], ["accounts", "Konten"], ["depot", "Depot"], ["positions", "Positionen und Anfangsbestände"], ["items", "Feste Posten"], ["bookings", "Kontoumsätze"]];
+  do_wizard() {
+    if (this.D.onboarding?.demo) { this.toast("Bitte zuerst die Demo-Daten entfernen (Banner oben).", true); return; }
+    this._wiz = { depot: null, made: [] };
+    this.wizStep("categories");
+  }
+  wizStep(step) {
+    if (!step || !FinanzCheckPanel.WIZ.some(([k]) => k === step)) { this.wizDone(); return; }
+    this["wiz_" + step]();
+  }
+  wizNext(step) {
+    const i = FinanzCheckPanel.WIZ.findIndex(([k]) => k === step);
+    const nxt = FinanzCheckPanel.WIZ[i + 1];
+    if (nxt) this.wizStep(nxt[0]); else this.wizDone();
+  }
+  /* Ein Schritt = ein Formular: "Überspringen" geht zum nächsten Schritt, "Speichern" legt an und fragt (je nach Haken) noch einmal oder geht weiter. */
+  wizForm(step, { fields, note = "", onSubmit, again = "", submit = "Speichern und weiter" }) {
+    const n = FinanzCheckPanel.WIZ.findIndex(([k]) => k === step), total = FinanzCheckPanel.WIZ.length;
+    this.openForm({ title: `Einrichtung, Schritt ${n + 1} von ${total}: ${FinanzCheckPanel.WIZ[n][1]}`, note, submit, modal: true, cancelLabel: "Überspringen",
+      onCancel: () => this.wizNext(step), extra: [{ label: "Assistent beenden", fn: () => this.wizDone(true) }],
+      fields: [...fields, ...(again ? [{ n: "more", l: again, t: "check", v: false }] : [])],
+      onSubmit: async (v) => { const r = await onSubmit(v); if (v.more) this.wizStep(step); else this.wizNext(step); return r; } });
+  }
+  wizNum(v, label, { min = null } = {}) {
+    const x = Number(String(v).replace(",", "."));
+    if (String(v).trim() === "" || !Number.isFinite(x) || (min !== null && x <= min)) throw new Error(`Bitte ${label} als Zahl eintragen${min !== null ? " (größer als " + min + ")" : ""}`);
+    return x;
+  }
+  wiz_categories() {
+    if (Object.keys(this.D.categories).length) { this.wizNext("categories"); return; }
+    const n = this.D.onboarding?.starter_count ?? 0;
+    this.wizForm("categories", { note: "Kategorien sortieren Posten und Umsätze (Lebensmittel, Energie, Gehalt …). Das Starterpaket legt gängige an; du kannst sie später ändern, löschen oder eigene ergänzen.",
+      fields: [{ n: "starter", l: `Starterpaket anlegen (${n} Kategorien)`, t: "check", v: true }],
+      onSubmit: async (v) => { if (v.starter) { const r = await this.call("apply_starter_pack", {}); this.toast(`${r.angelegt} Kategorien angelegt`); } } });
+  }
+  wiz_accounts() {
+    this.wizForm("accounts", { note: "Girokonto, Tagesgeld, Sparkonto … Der Stand von heute ist der Anfangsbestand; spätere Stände trägst du im Reiter Konten ein, der Verlauf bleibt erhalten.",
+      again: "Danach noch ein Konto anlegen",
+      fields: [{ n: "name", l: "Bezeichnung", r: true }, { n: "kind", l: "Art", t: "select", v: "Girokonto", o: ["Girokonto", "Tagesgeld", "Festgeld / Kündigungsgeld", "Sparkonto", "Bausparvertrag", "Vorsorge / Rente", "Bargeld", "Sonstiges"].map((x) => [x, x]) },
+        { n: "bank", l: "Bank" }, { n: "owner", l: "Inhaber" }, { n: "number", l: "Kontonummer / IBAN", h: "optional" },
+        { n: "balance", l: "Stand (EUR)", t: "number", r: true }, { n: "date", l: "Stand vom", t: "date", v: todayIso() }],
+      onSubmit: (v) => { if (!v.name) throw new Error("Bitte eine Bezeichnung eintragen"); const balance = this.wizNum(v.balance, "den Stand");
+        return this.call("add_account", { name: v.name, kind: v.kind, ...(v.bank ? { bank: v.bank } : {}), ...(v.owner ? { owner: v.owner } : {}), ...(v.number ? { number: v.number } : {}),
+        balance, date: v.date }); } });
+  }
+  wiz_depot() {
+    this.wizForm("depot", { note: "Hast du ein Wertpapierdepot? Sonst überspringen. Positionen (Fonds, ETFs, Aktien) folgen im nächsten Schritt.", again: "Danach noch ein Depot anlegen",
+      fields: [{ n: "name", l: "Name", r: true }, { n: "owners", l: "Inhaber (mit Komma trennen)", r: true }, { n: "bank", l: "Bank" }, { n: "number", l: "Depotnummer", h: "optional" }],
+      onSubmit: async (v) => { if (!v.name || !v.owners) throw new Error("Bitte Name und Inhaber eintragen"); const r = await this.call("add_depot", { name: v.name, owners: v.owners.split(",").map((x) => x.trim()).filter(Boolean),
+        ...(v.bank ? { bank: v.bank } : {}), ...(v.number ? { number: v.number } : {}) }); this._wiz.depot = r.id; } });
+  }
+  wiz_positions() {
+    if (!Object.keys(this.D.depots).length) { this.wizNext("positions"); return; }
+    const dep = this._wiz.depot && this.D.depots[this._wiz.depot] ? this._wiz.depot : "";
+    this.wizForm("positions", { again: "Danach noch eine Position anlegen",
+      note: "Trage den Bestand von heute ein. Der Einstandskurs ist der Kurs pro Stück, ab dem die Gewinnrechnung zählt: nimm den heutigen Kurs, dann beginnt sie bei null (früheres Ergebnis unten als historischen Gewinn/Verlust eintragen). Mit ISIN holt FinanzCheck den Kursverlauf automatisch.",
+      fields: [{ n: "depot", l: "Depot", t: "select", v: dep, o: this.depotOptions(false) }, { n: "name", l: "Name der Position", r: true }, { n: "isin", l: "ISIN", h: "für die automatische Kursabfrage (optional)" },
+        { n: "units", l: "Stück", t: "number", r: true }, { n: "price", l: "Einstandskurs pro Stück (EUR)", t: "number", r: true }, { n: "date", l: "Stichtag", t: "date", v: todayIso() },
+        { n: "hist_pnl", l: "Gewinn/Verlust bis zum Stichtag (EUR, optional)", t: "number", h: "Verlust mit Minus; leer = kein Wert" }],
+      onSubmit: async (v) => {
+        if (!v.name) throw new Error("Bitte den Namen der Position eintragen");
+        const units = this.wizNum(v.units, "die Stückzahl", { min: 0 }), price = this.wizNum(v.price, "den Einstandskurs", { min: 0 });
+        const hist = v.hist_pnl === "" ? null : this.wizNum(v.hist_pnl, "den historischen Gewinn/Verlust");
+        const pos = await this.call("add_position", { name: v.name, depot: v.depot, ...(v.isin ? { isin: v.isin } : {}), ...(hist !== null ? { hist_pnl: hist } : {}) });
+        await this.call("add_transaction", { position: pos.id, date: v.date, side: "buy", units, price });
+        await this.call("set_price", { position: pos.id, date: v.date, price });
+        if (v.isin) {
+          try { const r = await this.call("refresh_prices", { position: pos.id }); this.toast(Object.values(r.report || {})[0] || "Kurse abgerufen"); } catch (e) { /* Kurs später oder von Hand */ }
+        }
+      } });
+  }
+  wiz_items() {
+    this.wizForm("items", { again: "Danach noch einen Posten anlegen",
+      note: "Feste Posten sind regelmäßige Einnahmen und Ausgaben (Miete, Gehalt, Versicherung …). Sie bilden den Plan; die Kategorie bestimmt, ob es eine Einnahme oder Ausgabe ist.",
+      fields: [{ n: "name", l: "Name", r: true }, { n: "category", l: "Kategorie", t: "select", v: "", o: this.catOptionsNew("– bitte wählen –") },
+        { n: "amount", l: "Betrag pro Fälligkeit (EUR)", t: "number", r: true }, { n: "amount_from", l: "gilt ab Monat", t: "month", v: ymNow() },
+        { n: "due_day", l: "Fälligkeitstag im Monat", v: "1", h: "1–31 oder „end“ für Monatsende" }, ...rhythmFields({ every: 1 })],
+      onSubmit: (v) => {
+        if (!v.name) throw new Error("Bitte einen Namen eintragen");
+        if (!v.category) throw new Error("Bitte eine Kategorie wählen (oder „+ Neue Kategorie …“)");
+        return this.call("add_item", { name: v.name, category: v.category, amount: this.wizNum(v.amount, "den Betrag"), amount_from: v.amount_from, rhythm: readRhythm(v), ...(parseDue(v.due_day) ? { due_day: parseDue(v.due_day) } : {}) });
+      } });
+  }
+  wiz_bookings() {
+    this.wizForm("bookings", { submit: "Kontoauszug jetzt hochladen",
+      note: "Lade einen Kontoauszug (PDF der VR-Bank) oder eine CSV-Datei deiner Bank hoch. Du siehst zuerst einen Probelauf; erst danach wird importiert. Doppelte Umsätze erkennt FinanzCheck selbst, du kannst später jederzeit weitere Auszüge laden.",
+      fields: [], onSubmit: async () => { this._wiz.upload = true; } });
+  }
+  wizDone(early = false) {
+    const wiz = this._wiz; this._wiz = null;
+    if (wiz?.upload) { this.do_upload_pdf(); return; }  // der Upload führt mit seinen eigenen Dialogen weiter
+    const o = this.D?.onboarding;
+    this._tab = "overview"; this.render();  // zuerst neu zeichnen, sonst verschwindet das Fenster gleich wieder
+    this.showInfo(early ? "Assistent beendet" : "Einrichtung abgeschlossen", `<ul class="steps">${(o?.steps || []).map((x) => `<li class="${x.done ? "done" : ""}"><span class="ok">${x.done ? "✓" : "○"}</span><span>${esc(x.label)}</span></li>`).join("")}</ul>
+      <div class="muted">Offene Punkte findest du jederzeit in der Checkliste „Erste Schritte“ auf der Übersicht. Den Assistenten kannst du unter „Kurse & Import“ → Einrichtung erneut starten; er legt nur neue Einträge an und ändert nichts Vorhandenes.</div>`);
   }
   do_goto(tab) { this._tab = tab; this.render(); }
   async do_starter_pack() {
@@ -368,7 +465,7 @@ class FinanzCheckPanel extends HTMLElement {
     const noPrice = this.D.portfolio.positions.filter((x) => x.units > 0 && x.last_price === null).map((x) => esc(x.name));
     return `<h2>Kurse</h2><div class="bar">${btn("Kurse jetzt abrufen", "refresh", {}, "p")}<span class="muted">Automatisch alle 3 Stunden (Aktien und ETFs tagsüber live, Fonds einmal täglich als Schlusskurs). Letzter Kurs: ${esc(dateDe(this.D.snapshot.price_date))}${this.D.snapshot.price_live_count ? `, ${this.D.snapshot.price_live_count} live` : ""}</span></div>
       ${noPrice.length ? `<div class="muted">Ohne Kurs: ${noPrice.join(", ")}</div>` : ""}
-      <h2>Einrichtung</h2><div class="bar">${btn("Starterpaket (Kategorien) anlegen", "starter-pack")}${this.D.onboarding?.demo ? btn("Demo-Daten entfernen", "demo-off", {}, "d") : btn("Demo-Daten laden", "demo-on")}${this.D.onboarding?.dismissed ? btn("Checkliste „Erste Schritte“ einblenden", "onb-show") : ""}
+      <h2>Einrichtung</h2><div class="bar">${btn("Geführte Einrichtung", "wizard", {}, "p")}${btn("Starterpaket (Kategorien) anlegen", "starter-pack")}${this.D.onboarding?.demo ? btn("Demo-Daten entfernen", "demo-off", {}, "d") : btn("Demo-Daten laden", "demo-on")}${this.D.onboarding?.dismissed ? btn("Checkliste „Erste Schritte“ einblenden", "onb-show") : ""}
       <span class="muted">Das Starterpaket legt fehlende Kategorien an und ändert vorhandene nicht. Demo-Daten gehen nur in einer leeren Installation.</span></div>
       <h2>Statistik für Grafana</h2><div class="bar">${btn("Statistik neu aufbauen", "stats")}<span class="muted">Läuft sonst automatisch 60 s nach jeder Änderung.</span></div>
       <h2>Import</h2><div class="bar">${btn("Probelauf", "import-dry")}${btn("Importieren", "import-real", {}, "d")}
@@ -376,7 +473,7 @@ class FinanzCheckPanel extends HTMLElement {
   }
 
   /* ---------- Formulare ---------- */
-  openForm({ title, fields, submit = "Speichern", onSubmit, note = "", onCancel = null }) {
+  openForm({ title, fields, submit = "Speichern", onSubmit, note = "", onCancel = null, cancelLabel = "Abbrechen", extra = [], modal = false }) {
     const wrap = document.createElement("div"); wrap.className = "overlay";
     const input = (f) => {
       const id = `f_${f.n}`;
@@ -386,7 +483,7 @@ class FinanzCheckPanel extends HTMLElement {
       return `<input id="${id}" type="${f.t === "number" ? "number" : f.t || "text"}" ${f.t === "number" ? 'step="any"' : ""} value="${esc(f.v ?? "")}">`;
     };
     wrap.innerHTML = `<form class="modal"><h3>${esc(title)}</h3>${note ? `<div class="hint">${esc(note)}</div>` : ""}${fields.map((f) => `<label${f.w ? ` data-when="${esc(f.w[0])}:${esc(f.w[1])}"` : ""}>${esc(f.l)}${f.r ? " *" : ""}${input(f)}${f.h ? `<span class="hint">${esc(f.h)}</span>` : ""}</label>`).join("")}
-      <div class="err" hidden></div><div class="bar" style="margin-top:14px"><button class="b p" type="submit">${esc(submit)}</button><button class="b" type="button" data-close>Abbrechen</button></div></form>`;
+      <div class="err" hidden></div><div class="bar" style="margin-top:14px"><button class="b p" type="submit">${esc(submit)}</button><button class="b" type="button" data-close>${esc(cancelLabel)}</button>${extra.map((x, i) => `<button class="b" type="button" data-extra="${i}">${esc(x.label)}</button>`).join("")}</div></form>`;
     const form = wrap.querySelector("form"), err = wrap.querySelector(".err");
     // Felder, die nur zu einer bestimmten Auswahl gehören (w: [Feldname, Wert]), ein-/ausblenden
     const refresh = () => form.querySelectorAll("label[data-when]").forEach((lb) => {
@@ -394,7 +491,10 @@ class FinanzCheckPanel extends HTMLElement {
       lb.style.display = el && el.value === val ? "" : "none";
     });
     form.addEventListener("change", refresh); refresh();
-    wrap.addEventListener("click", (e) => { if (e.target === wrap || e.target.hasAttribute("data-close")) { wrap.remove(); if (onCancel) onCancel(); } });
+    wrap.addEventListener("click", (e) => {
+      if (e.target.dataset?.extra !== undefined) { wrap.remove(); extra[Number(e.target.dataset.extra)].fn(); return; }
+      if ((e.target === wrap && !modal) || e.target.hasAttribute("data-close")) { wrap.remove(); if (onCancel) onCancel(); }
+    });
     // Auswahlfelder mit "+ Neue Kategorie …": Dialog öffnen, neue Kategorie gleich auswählen
     form.querySelectorAll("select").forEach((s) => { s.dataset.prev = s.value; });
     form.addEventListener("change", (e) => {

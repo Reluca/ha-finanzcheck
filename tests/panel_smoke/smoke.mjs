@@ -148,6 +148,76 @@ if (sent.filter((x) => x[0] === "add_booking").length !== 1) { bad++; console.lo
     el._data = keepData; el._tab = "overview"; el.render();
   } else console.log("(ohne Datei für leere Installation)");
 }
+// Geführte Einrichtung: kompletter Durchlauf, Überspringen, Abbruch, ungültige Eingaben
+{
+  const forms3 = []; const keepOpen = el.openForm, keepCall = el.call, keepInfo = el.showInfo, keepUp = el.do_upload_pdf, keepToast = el.toast;
+  const calls = []; let infoShown = null, uploaded = 0, id = 0;
+  el.openForm = (f) => forms3.push(f);
+  el.call = async (srv, d) => { calls.push([srv, d]); return { id: "new" + (++id), report: { x: "3 neue Kurse" }, angelegt: 2 }; };
+  el.showInfo = (t, h) => { infoShown = [t, h]; }; el.do_upload_pdf = () => { uploaded++; }; el.toast = () => {};
+  const titles = () => forms3.map((f) => f.title.replace(/^Einrichtung, /, ""));
+  const D = el._data; const savedOn = D.onboarding;
+  D.onboarding = { empty: false, demo: false, dismissed: false, steps: [{ key: "a", label: "Konten", done: true, tab: "accounts" }], starter_count: 25 };
+  el.do_wizard();
+  // Kategorien existieren: Schritt 1 wird übersprungen, es beginnt bei den Konten
+  if (!forms3[0] || !forms3[0].title.includes("Schritt 2 von 6: Konten")) { bad++; console.log("Assistent: Start bei Konten erwartet, ist", titles()); }
+  const f = () => forms3[forms3.length - 1];
+  // Konto: ungültiger Stand wird vor dem Dienstaufruf abgelehnt
+  let err = null; try { await f().onSubmit({ name: "Giro", kind: "Girokonto", bank: "", owner: "", number: "", balance: "", date: "2026-11-30" }); } catch (e) { err = e; }
+  if (!err || calls.length) { bad++; console.log("Assistent: leerer Stand hätte abgelehnt werden müssen"); }
+  // Konto mit "noch eins": dasselbe Formular erscheint erneut
+  await f().onSubmit({ name: "Giro", kind: "Girokonto", bank: "B", owner: "A", number: "", balance: "1234,5".replace(",", "."), date: "2026-11-30", more: true });
+  const acc = calls.find((c) => c[0] === "add_account");
+  if (!acc || acc[1].balance !== 1234.5 || acc[1].name !== "Giro" || "number" in acc[1]) { bad++; console.log("Assistent: add_account falsch", JSON.stringify(acc)); }
+  if (!f().title.includes("Schritt 2 von 6")) { bad++; console.log("Assistent: 'noch ein Konto' zeigt nicht wieder Konten:", f().title); }
+  // Konten fertig -> Depot
+  await f().onSubmit({ name: "Tagesgeld", kind: "Tagesgeld", bank: "", owner: "", number: "", balance: "500", date: "2026-11-30" });
+  if (!f().title.includes("Schritt 3 von 6: Depot")) { bad++; console.log("Assistent: nach Konten sollte Depot folgen:", f().title); }
+  // Depot überspringen, solange kein Depot da ist -> Positionen werden übersprungen; hier gibt es Demo-Depot d1, also Positionen
+  const depotForm = f();
+  await depotForm.onSubmit({ name: "Depot A", owners: "Anna, Ben", bank: "", number: "" });
+  const dep = calls.find((c) => c[0] === "add_depot");
+  if (!dep || JSON.stringify(dep[1].owners) !== '["Anna","Ben"]') { bad++; console.log("Assistent: add_depot falsch", JSON.stringify(dep)); }
+  if (!f().title.includes("Schritt 4 von 6")) { bad++; console.log("Assistent: nach Depot sollten Positionen folgen:", f().title); }
+  // Position: ungültige Stückzahl, dann gültig mit ISIN -> Position, Kauf, Kurs, Kursabruf
+  calls.length = 0; err = null;
+  try { await f().onSubmit({ depot: "d1", name: "Welt-ETF", isin: "", units: "0", price: "10", date: "2026-11-30", hist_pnl: "" }); } catch (e) { err = e; }
+  if (!err || calls.length) { bad++; console.log("Assistent: Stückzahl 0 hätte abgelehnt werden müssen"); }
+  await f().onSubmit({ depot: "d1", name: "Welt-ETF", isin: "IE0000000001", units: "12.5", price: "88.1", date: "2026-11-30", hist_pnl: "-40" });
+  const names = calls.map((c) => c[0]).join(",");
+  if (names !== "add_position,add_transaction,set_price,refresh_prices") { bad++; console.log("Assistent: Reihenfolge der Dienste falsch:", names); }
+  const tx = calls.find((c) => c[0] === "add_transaction")[1];
+  if (tx.position !== "new" + (id - 3) || tx.side !== "buy" || tx.units !== 12.5 || tx.price !== 88.1 || calls[0][1].hist_pnl !== -40 || calls[0][1].isin !== "IE0000000001") { bad++; console.log("Assistent: Position/Kauf falsch", JSON.stringify(calls.slice(0, 2))); }
+  // Positionen weiter -> Posten; Posten ohne Kategorie abgelehnt, mit Kategorie angelegt
+  if (!f().title.includes("Schritt 5 von 6: Feste Posten")) { bad++; console.log("Assistent: nach Positionen sollten Posten folgen:", f().title); }
+  calls.length = 0; err = null;
+  try { await f().onSubmit({ name: "Miete", category: "", amount: "800", amount_from: "2026-11", due_day: "1", rtype: "monthly" }); } catch (e) { err = e; }
+  if (!err || calls.length) { bad++; console.log("Assistent: Posten ohne Kategorie hätte abgelehnt werden müssen"); }
+  await f().onSubmit({ name: "Miete", category: "c_food", amount: "800", amount_from: "2026-11", due_day: "1", rtype: "monthly" });
+  const itm = calls.find((c) => c[0] === "add_item");
+  if (!itm || itm[1].amount !== 800 || itm[1].due_day !== 1 || JSON.stringify(itm[1].rhythm) !== '{"every":1}') { bad++; console.log("Assistent: add_item falsch", JSON.stringify(itm)); }
+  // Umsätze: Hochladen startet den Upload (kein Abschlussfenster davor)
+  if (!f().title.includes("Schritt 6 von 6: Kontoumsätze")) { bad++; console.log("Assistent: letzter Schritt sollten Umsätze sein:", f().title); }
+  await f().onSubmit({}); 
+  if (uploaded !== 1 || infoShown) { bad++; console.log("Assistent: Upload erwartet, statt dessen", uploaded, infoShown && infoShown[0]); }
+  // Überspringen führt weiter, Beenden zeigt die Zusammenfassung
+  forms3.length = 0; el.do_wizard();
+  f().onCancel();   // Konten überspringen
+  if (!f().title.includes("Schritt 3 von 6")) { bad++; console.log("Assistent: Überspringen sollte zum nächsten Schritt führen:", f().title); }
+  f().extra[0].fn();
+  if (!infoShown || infoShown[0] !== "Assistent beendet") { bad++; console.log("Assistent: 'beenden' zeigt keine Zusammenfassung"); }
+  if (!f().modal || f().cancelLabel !== "Überspringen") { bad++; console.log("Assistent: Formular muss modal sein und 'Überspringen' heißen"); }
+  // Leere Kategorien: Schritt 1 fragt nach dem Starterpaket
+  forms3.length = 0; const cats = D.categories; D.categories = {}; calls.length = 0; el.do_wizard();
+  if (!f().title.includes("Schritt 1 von 6: Kategorien")) { bad++; console.log("Assistent: ohne Kategorien sollte Schritt 1 erscheinen:", f().title); }
+  await f().onSubmit({ starter: true });
+  if (calls[0]?.[0] !== "apply_starter_pack") { bad++; console.log("Assistent: Starterpaket nicht angefordert"); }
+  D.categories = cats;
+  // Mit aktiver Demo startet der Assistent nicht
+  forms3.length = 0; D.onboarding = { ...D.onboarding, demo: true }; el.do_wizard();
+  if (forms3.length) { bad++; console.log("Assistent darf bei aktiver Demo nicht starten"); }
+  D.onboarding = savedOn; el.openForm = keepOpen; el.call = keepCall; el.showInfo = keepInfo; el.do_upload_pdf = keepUp; el.toast = keepToast;
+}
 // Kontoauszug-Upload (Erfolg und Ablehnung)
 let changeFn = null, clicked = false;
 ctx.document.createElement = () => ({ type: "", accept: "", multiple: false, files: [], addEventListener: (_e, fn) => { changeFn = fn; }, click: () => { clicked = true; } });
