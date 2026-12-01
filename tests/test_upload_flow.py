@@ -1,0 +1,199 @@
+"""Test des Upload-Endpunkts (CSV und PDF-Weiche) mit Attrappen für Home Assistant und aiohttp.
+
+Start: python -X utf8 -I tests/test_upload_flow.py
+Prüft den Server-Teil von panel.py (UploadView.post) ohne echtes Home Assistant: Vorschau schreibt nichts, Import schreibt die
+Datei und merkt das Profil, gemischte Auswahl, Zugriffsrechte, ungültige Zuordnung.
+"""
+
+import asyncio
+import importlib.util
+import json
+import pathlib
+import sys
+import tempfile
+import types
+import unittest
+from unittest.mock import MagicMock
+
+base = pathlib.Path(__file__).parent.parent / "custom_components" / "finanzcheck"
+
+
+class _Stub(types.ModuleType):
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        value = MagicMock(name=f"{self.__name__}.{name}")
+        setattr(self, name, value)
+        return value
+
+
+class _Finder:
+    def find_spec(self, name, path=None, target=None):
+        if name.split(".")[0] in ("homeassistant", "voluptuous", "aiohttp"):
+            return importlib.util.spec_from_loader(name, self)
+        return None
+
+    def create_module(self, spec):
+        m = _Stub(spec.name)
+        m.__path__ = []
+        return m
+
+    def exec_module(self, module):
+        pass
+
+
+sys.meta_path.insert(0, _Finder())
+http_mod = importlib.import_module("homeassistant.helpers.http")
+http_mod.HomeAssistantView = type("HomeAssistantView", (), {"json": lambda self, data, status=200: (data, int(status))})
+http_mod.KEY_HASS = "hass"
+importlib.import_module("homeassistant.exceptions").Unauthorized = type("Unauthorized", (Exception,), {})
+importlib.import_module("homeassistant.exceptions").HomeAssistantError = type("HomeAssistantError", (Exception,), {})
+core = importlib.import_module("homeassistant.core")
+core.HomeAssistant = object
+
+pkg = types.ModuleType("fcu")
+pkg.__path__ = [str(base)]
+sys.modules["fcu"] = pkg
+for name in ("const", "rhythm", "bankstatement", "csvimport", "bookings", "paneldata", "panel"):
+    spec = importlib.util.spec_from_file_location(f"fcu.{name}", base / f"{name}.py")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[f"fcu.{name}"] = mod
+    spec.loader.exec_module(mod)
+panel = sys.modules["fcu.panel"]
+
+CSV = ("Buchungstag;Betrag;Verwendungszweck;Name\n02.01.2026;-13,70;Einkauf;Laden\n15.01.2026;3.000,00;Gehalt;Firma\n").encode("utf-8")
+PDF = b"%PDF-1.7 fake"
+
+
+class FakePart:
+    def __init__(self, name, filename=None, data=b""):
+        self.name, self.filename, self._data = name, filename, data
+
+    async def read(self, decode=False):
+        return self._data
+
+    async def text(self):
+        return self._data.decode("utf-8")
+
+
+class FakeReader:
+    def __init__(self, parts):
+        self._parts = list(parts)
+
+    async def next(self):
+        return self._parts.pop(0) if self._parts else None
+
+
+class FakeRequest:
+    def __init__(self, hass, user, parts):
+        self.app = {"hass": hass}
+        self._user, self._parts = user, parts
+
+    def get(self, key):
+        return self._user if key == "hass_user" else None
+
+    async def multipart(self):
+        return FakeReader(self._parts)
+
+
+class FakeStore:
+    def __init__(self):
+        self.csv_profiles, self.saved, self.last_statement = [], [], None
+
+    def save_csv_profile(self, header, fields, options):
+        self.saved.append((header, fields, options))
+        self.csv_profiles = [{"header": header, "fields": fields, "options": options}]
+
+
+class FakeHass:
+    def __init__(self, tmp, options=None):
+        self.tmp = tmp
+        store = FakeStore()
+        self.store = store
+        entry = types.SimpleNamespace(options=options or {}, runtime_data=types.SimpleNamespace(store=store))
+        self.config_entries = types.SimpleNamespace(async_entries=lambda domain: [entry])
+        self.config = types.SimpleNamespace(path=lambda *p: str(pathlib.Path(tmp, *p)))
+
+    async def async_add_executor_job(self, fn, *args):
+        return fn(*args)
+
+
+ADMIN = types.SimpleNamespace(is_admin=True, id="adm")
+OTHER = types.SimpleNamespace(is_admin=False, id="other")
+
+
+def post(hass, user, parts):
+    return asyncio.run(panel.UploadView().post(FakeRequest(hass, user, parts)))
+
+
+def file_part(name, data):
+    return FakePart("file", name, data)
+
+
+class UploadFlow(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = self._tmp.name
+        self.hass = FakeHass(self.tmp)
+        self.path = pathlib.Path(self.tmp, "finanzcheck_import", "bookings.json")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_vorschau_schreibt_nichts(self):
+        data, status = post(self.hass, ADMIN, [file_part("a.csv", CSV), FakePart("preview", data=b"1")])
+        self.assertEqual(status, 200)
+        self.assertTrue(data["ok"] and data["preview"] and not data["written"])
+        self.assertFalse(self.path.exists())
+        self.assertEqual(data["analysis"]["count"], 2)
+        self.assertEqual(data["analysis"]["fields"]["amount"], 1)
+        self.assertIn("amount", data["field_labels"])
+        self.assertEqual(self.hass.store.saved, [])
+
+    def test_import_schreibt_datei_und_merkt_profil(self):
+        mapping = json.dumps({"fields": {"date": 0, "amount": 1, "purpose": 2, "counterparty": 3}, "options": {"invert": False}}).encode()
+        data, status = post(self.hass, ADMIN, [file_part("a.csv", CSV), FakePart("mapping", data=mapping)])
+        self.assertEqual((status, data["ok"], data["written"]), (200, True, True))
+        payload = json.loads(self.path.read_text(encoding="utf-8"))
+        self.assertEqual([b["amount"] for b in payload["bookings"]], [-13.7, 3000.0])
+        self.assertEqual(payload["statements"][0]["saldo_ok"], None)
+        self.assertEqual(len(self.hass.store.saved), 1)
+
+    def test_ungueltige_zuordnung_und_probleme(self):
+        data, status = post(self.hass, ADMIN, [file_part("a.csv", CSV), FakePart("mapping", data=b"{kaputt")])
+        self.assertEqual(status, 400)
+        data, status = post(self.hass, ADMIN, [file_part("a.csv", CSV), FakePart("mapping", data=b'{"fields": {"date": 0}}')])
+        self.assertEqual((status, data["ok"]), (422, False))
+        self.assertFalse(self.path.exists())
+        self.assertTrue(any("Betrag" in p for p in data["problems"]))
+
+    def test_gemischt_und_leer(self):
+        data, status = post(self.hass, ADMIN, [file_part("a.csv", CSV), file_part("b.pdf", PDF)])
+        self.assertEqual(status, 400)
+        self.assertIn("entweder", data["error"])
+        data, status = post(self.hass, ADMIN, [])
+        self.assertEqual(status, 400)
+
+    def test_zugriff(self):
+        data, status = post(self.hass, OTHER, [file_part("a.csv", CSV)])
+        self.assertEqual(status, 403)
+        allowed = FakeHass(self.tmp, {"allowed_users": ["other"]})
+        data, status = post(allowed, OTHER, [file_part("a.csv", CSV), FakePart("preview", data=b"1")])
+        self.assertEqual(status, 200)
+
+    def test_zu_gross(self):
+        big = b"a;b\n" + b"x" * (10 * 1024 * 1024 + 1)
+        data, status = post(self.hass, ADMIN, [file_part("big.csv", big)])
+        self.assertEqual(status, 400)
+
+    def test_ergaenzt_vorhandene_importdatei(self):
+        post(self.hass, ADMIN, [file_part("a.csv", CSV)])
+        csv2 = CSV.replace(b"02.01.2026", b"03.01.2026")
+        post(self.hass, ADMIN, [file_part("b.csv", csv2)])
+        payload = json.loads(self.path.read_text(encoding="utf-8"))
+        self.assertEqual(len(payload["bookings"]), 3)  # die Gehaltszeile ist identisch und wird nicht doppelt
+        self.assertEqual(len(payload["statements"]), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

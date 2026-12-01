@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+*.bak*
+.venv/
+.idea/
+.vscode/
+# Echte Daten gehören nie ins Repository
+bookings.json
+finanzcheck.data*
+Input/

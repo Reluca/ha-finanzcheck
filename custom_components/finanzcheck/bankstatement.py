@@ -1,0 +1,231 @@
+"""Kontoauszug-Text (VR-Bank, als Rohtext aus dem PDF) in Umsätze umwandeln. Ohne Home-Assistant-Abhängigkeit.
+
+Eingabe ist der Text von `pdftotext -raw` (Reihenfolge des Inhalts im PDF). Pro Buchung steht dort eine Kopfzeile
+    "<Bu-Tag> <Wert> <Vorgang> <Betrag> <S|H>"
+gefolgt von Empfänger/Auftraggeber und Verwendungszweck. S = Soll (Ausgabe), H = Haben (Einnahme).
+Gebucht wird im Format {"date", "valuta", "amount" (negativ = Ausgabe), "type", "counterparty", "purpose", "iban"}.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from dataclasses import dataclass, field
+from datetime import date
+from typing import Any
+
+HEAD = re.compile(r"^(\d{2})\.(\d{2})\. (\d{2})\.(\d{2})\. (.+?) ([\d.]+,\d{2}) ([SH])$")
+BALANCE_OLD = re.compile(r"alter Kontostand vom (\d{2})\.(\d{2})\.(\d{4})")
+BALANCE_NEW = re.compile(r"neuer Kontostand vom (\d{2})\.(\d{2})\.(\d{4}) ([\d.]+,\d{2}) ([SH])")
+AMOUNT_LINE = re.compile(r"^([\d.]+,\d{2}) ([SH])$")
+PAGE_BREAK = re.compile(r"^(Übertrag auf Blatt|Übertrag von Blatt)")
+RULE = re.compile(r"^─{10,}$")
+# Seitenkopf/-fuß des PDFs (gehört nicht zum Verwendungszweck, taucht je nach Leseprogramm an anderer Stelle auf)
+NOISE_START = re.compile(r"^(erstellt am|Bitte beachten Sie die Hinweise|Kontonummer\b|Bu-Tag$)")
+IBAN_LEN = {"DE": 22, "AT": 20, "LU": 20, "FR": 27, "NL": 18, "IE": 22, "ES": 24, "IT": 27, "CH": 21, "BE": 16, "GB": 22, "PL": 28, "CZ": 24, "HR": 21}
+MERCHANT_SKIP = re.compile(r"payment gmbh|payone|sg-vr|vr payment", re.I)
+
+
+def money(text: str, sign: str) -> float:
+    value = float(text.replace(".", "").replace(",", "."))
+    return round(-value if sign == "S" else value, 2)
+
+
+@dataclass
+class Statement:
+    number: str = ""
+    opening_date: str = ""
+    opening: float = 0.0
+    closing_date: str = ""
+    closing: float = 0.0
+    bookings: list[dict[str, Any]] = field(default_factory=list)
+
+    def check(self) -> float:
+        """Abweichung zwischen Endsaldo und Anfangssaldo + Summe der Buchungen (soll 0 sein)."""
+        return round(self.opening + sum(b["amount"] for b in self.bookings) - self.closing, 2)
+
+
+def _clean_type(v: str) -> str:
+    return re.sub(r"\s*PN:\d+", "", v).strip()
+
+
+def _split_counterparty(lines: list[str]) -> tuple[str, str]:
+    """Empfänger/Auftraggeber (bei Kartenzahlung der Händler) und Verwendungszweck."""
+    if not lines:
+        return "", ""
+    idx = 0
+    if len(lines) > 1 and MERCHANT_SKIP.search(lines[0]):
+        idx = 1
+    counterparty = lines[idx].strip()
+    purpose = " ".join(l.strip() for i, l in enumerate(lines) if i != idx)
+    return counterparty, re.sub(r"\s+", " ", purpose).strip()
+
+
+def _iban(lines: list[str]) -> str | None:
+    """IBAN der Gegenseite. Im PDF ist sie oft mitten in der Nummer umgebrochen (auch mit Leerzeichen)."""
+    text = " ".join(l.strip() for l in lines)
+    for m in re.finditer(r"IBAN:\s*([A-Z]{2})", text):
+        tail = text[m.start() + 5 :]
+        tail = tail.split("BIC:")[0] if "BIC:" in tail else tail[:60]
+        compact = re.sub(r"\s+", "", tail)
+        country = compact[:2]
+        size = IBAN_LEN.get(country)
+        if size and re.fullmatch(r"[A-Z]{2}\d{2}[A-Z0-9]+", compact[:size]) and len(compact[:size]) == size:
+            return compact[:size]
+    return None
+
+
+def booking_key(b: dict[str, Any]) -> str:
+    """Stabiler Schlüssel einer Buchung (Datum, Betrag, Art, Empfänger, Zweck) für den Duplikat-Abgleich."""
+    raw = f'{b["date"]}|{b["amount"]:.2f}|{b["type"]}|{b["counterparty"]}|{b["purpose"]}'
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def parse_statement(text: str) -> Statement:
+    st = Statement()
+    lines = [l.rstrip() for l in text.splitlines()]
+    m = re.search(r"Nr\.\s*\n?(\d+)/(\d{4})", text)
+    for i, l in enumerate(lines):
+        mo = BALANCE_OLD.search(l)
+        if mo:
+            st.opening_date = f"{mo.group(3)}-{mo.group(2)}-{mo.group(1)}"
+            for nxt in lines[i + 1 : i + 8]:
+                am = AMOUNT_LINE.match(nxt.strip())
+                if am:
+                    st.opening = money(am.group(1), am.group(2))
+                    break
+        mn = BALANCE_NEW.search(l)
+        if mn:
+            st.closing_date = f"{mn.group(3)}-{mn.group(2)}-{mn.group(1)}"
+            st.closing = money(mn.group(4), mn.group(5))
+    closing_year = int(st.closing_date[:4]) if st.closing_date else date.today().year
+    closing_month = int(st.closing_date[5:7]) if st.closing_date else 12
+
+    cur: dict[str, Any] | None = None
+    block: list[str] = []
+    in_entries = False
+
+    def flush() -> None:
+        nonlocal cur, block
+        if cur is None:
+            return
+        counterparty, purpose = _split_counterparty(block)
+        cur.update({"counterparty": counterparty, "purpose": purpose, "iban": _iban(block)})
+        cur["key"] = booking_key(cur)
+        st.bookings.append(cur)
+        cur, block = None, []
+
+    for line in lines:
+        s = line.strip()
+        if BALANCE_OLD.search(s):
+            in_entries = True
+            continue
+        if not in_entries:
+            continue
+        if BALANCE_NEW.search(s) or RULE.match(s):
+            flush()
+            if BALANCE_NEW.search(s):
+                break
+            continue
+        if PAGE_BREAK.match(s):
+            flush()
+            continue
+        hm = HEAD.match(s)
+        if hm:
+            flush()
+            d, mth, vd, vm, vorgang, amt, sign = hm.groups()
+            year = closing_year - 1 if int(mth) > closing_month else closing_year
+            vyear = closing_year - 1 if int(vm) > closing_month else closing_year
+            cur = {
+                "date": f"{year}-{mth}-{d}",
+                "valuta": f"{vyear}-{vm}-{vd}",
+                "amount": money(amt, sign),
+                "type": _clean_type(vorgang),
+            }
+            block = []
+        elif NOISE_START.match(s):
+            flush()
+        elif cur is not None and s:
+            block.append(s)
+    flush()
+    mnr = re.search(r"Nr\.\s*(\d+)/(\d{4})", text)
+    st.number = f"{mnr.group(1)}/{mnr.group(2)}" if mnr else ""
+    return st
+
+
+def assign_unique_keys(bookings: list[dict[str, Any]]) -> None:
+    """Identische Umsätze (gleicher Schlüssel) bekommen eine laufende Nummer, damit jeder Schlüssel eindeutig bleibt."""
+    seen: dict[str, int] = {}
+    for b in bookings:
+        n = seen.get(b["key"], 0) + 1
+        seen[b["key"]] = n
+        if n > 1:
+            b["key"] = f'{b["key"]}-{n}'
+
+
+def pdf_text(data: bytes) -> str:
+    """Text eines Kontoauszug-PDFs (pypdf; die PDFs der Bank sind AES-verschlüsselt, daher wird `cryptography` gebraucht)."""
+    import io
+
+    from pypdf import PdfReader
+
+    reader = PdfReader(io.BytesIO(data))
+    if reader.is_encrypted:
+        reader.decrypt("")
+    return "\n".join((p.extract_text() or "") for p in reader.pages)
+
+
+def build_import(
+    files: list[tuple[str, str]],
+    existing: dict[str, Any] | None = None,
+    last: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Auszüge (Name, Text) prüfen und zu einer Importdatei zusammenführen.
+
+    Streng: Jeder Auszug muss auf den Cent aufgehen, mehrere müssen lückenlos aufeinander folgen. Bei Problemen wird
+    nichts zusammengeführt (payload None). `last` ({"date", "closing"}) ist der zuletzt importierte Auszug und erzeugt
+    nur Hinweise (Lücke bei einem fehlenden Monat). `existing` ist eine noch nicht importierte Importdatei und wird ergänzt.
+    """
+    problems: list[str] = []
+    hinweise: list[str] = []
+    parsed: list[tuple[str, Statement]] = []
+    for name, text in files:
+        st = parse_statement(text)
+        if not st.bookings or not st.opening_date or not st.closing_date:
+            problems.append(f"{name}: kein VR-Bank-Kontoauszug erkannt (keine Umsätze oder Salden gefunden)")
+            continue
+        parsed.append((name, st))
+    parsed.sort(key=lambda x: x[1].opening_date)
+    reports: list[dict[str, Any]] = []
+    bookings: list[dict[str, Any]] = []
+    prev: Statement | None = None
+    for name, st in parsed:
+        diff = st.check()
+        ok = abs(diff) < 0.005
+        chain = prev is None or abs(prev.closing - st.opening) < 0.005
+        if not ok:
+            problems.append(f"{name}: Saldo weicht um {diff:+.2f} EUR ab")
+        if not chain:
+            problems.append(f"{name}: schließt nicht am vorherigen Auszug an")
+        if prev is None and last:
+            if st.opening_date == last.get("date") and abs(last.get("closing", 0) - st.opening) >= 0.005:
+                hinweise.append(f"{name}: Anfangssaldo passt nicht zum Endsaldo des zuletzt importierten Auszugs ({last['date']})")
+            elif st.opening_date > last.get("date", ""):
+                hinweise.append(f"{name}: Zwischen dem zuletzt importierten Auszug (bis {last['date']}) und diesem (ab {st.opening_date}) fehlt vermutlich ein Auszug")
+        reports.append({"datei": name, "von": st.opening_date, "bis": st.closing_date, "anzahl": len(st.bookings),
+                        "anfangssaldo": st.opening, "endsaldo": st.closing, "saldo_ok": ok, "anschluss_ok": chain})
+        bookings.extend(st.bookings)
+        prev = st
+    assign_unique_keys(bookings)
+    payload = None
+    if not problems:
+        old_bookings = list((existing or {}).get("bookings", []))
+        old_statements = list((existing or {}).get("statements", []))
+        have = {b["key"] for b in bookings}
+        known = {r["datei"] for r in reports}
+        payload = {
+            "erstellt": date.today().isoformat(),
+            "statements": [r for r in old_statements if r.get("datei") not in known] + reports,
+            "bookings": [b for b in old_bookings if b["key"] not in have] + bookings,
+        }
+    return {"statements": reports, "problems": problems, "hinweise": hinweise, "new": len(bookings), "payload": payload}

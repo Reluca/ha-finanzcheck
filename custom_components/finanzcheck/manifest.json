@@ -1,0 +1,24 @@
+{
+  "domain": "finanzcheck",
+  "name": "FinanzCheck",
+  "after_dependencies": [
+    "recorder"
+  ],
+  "codeowners": [
+    "@Reluca"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "http",
+    "frontend",
+    "panel_custom",
+    "websocket_api"
+  ],
+  "documentation": "https://github.com/Reluca/ha-finanzcheck",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/Reluca/ha-finanzcheck/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.10.1"
+}

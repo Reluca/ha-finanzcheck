@@ -1,0 +1,720 @@
+/* FinanzCheck – Admin-Panel (nur für Admins, Daten kommen per Websocket "finanzcheck/data" und "finanzcheck/call"). */
+
+const esc = (s) =>
+  String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const eurF = new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" });
+const eur = (v) => (v === null || v === undefined ? "–" : eurF.format(v));
+const numF = (v, d = 3) => (v === null || v === undefined ? "–" : new Intl.NumberFormat("de-DE", { maximumFractionDigits: d }).format(v));
+const pad = (n) => String(n).padStart(2, "0");
+const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+const ymNow = () => todayIso().slice(0, 7);
+const dateDe = (iso) => (iso ? iso.split("-").reverse().join(".") : "–");
+const DIRS = { expense: "Ausgabe", income: "Einnahme", saving: "Sparen", provision: "Vorsorge" };
+const SIDES = { buy: "Kauf", sell: "Verkauf" };
+const KINDS = { buy: "Kauf", sell: "Verkauf", switch: "Umschichtung" };
+const MODES = { close_same_day: "Schlusskurs gleicher Tag", close_prev_day: "Schlusskurs Vortag", current: "letzter bekannter Kurs" };
+
+const rhythmText = (r) => {
+  if (!r) return "–";
+  if (r.months) return "Monate " + r.months.join(", ");
+  if (!r.every || r.every === 1) return "monatlich";
+  return `alle ${r.every} Monate ab ${r.from || "?"}`;
+};
+const curAmount = (item, ym) => {
+  const v = (item.amounts || []).filter((a) => a.from <= ym);
+  return v.length ? v.reduce((a, b) => (a.from > b.from ? a : b)).amount : null;
+};
+const dueText = (d) => (d === "end" ? "Monatsende" : d ? `${d}.` : "–");
+const dueSort = (d) => (d === "end" ? 99 : Number(d) || 0);
+const cls = (v) => (v > 0 ? "pos" : v < 0 ? "neg" : "");
+
+const rhythmFields = (r = { every: 1 }) => [
+  { n: "rtype", l: "Rhythmus", t: "select", v: r.months ? "months" : r.every > 1 ? "every" : "monthly",
+    o: [["monthly", "monatlich"], ["every", "alle N Monate"], ["months", "feste Monate"]] },
+  { n: "rn", l: "Alle wie viele Monate?", t: "number", v: r.every > 1 ? r.every : 3, w: ["rtype", "every"] },
+  { n: "rfrom", l: "Erste Fälligkeit im Monat", t: "month", v: r.from || ymNow(), w: ["rtype", "every"] },
+  { n: "rmonths", l: "Monate, z. B. 2,5,8,11", t: "text", v: (r.months || []).join(","), w: ["rtype", "months"] },
+];
+const readRhythm = (v) =>
+  v.rtype === "monthly" ? { every: 1 }
+    : v.rtype === "every" ? { every: Number(v.rn), from: v.rfrom }
+    : { months: String(v.rmonths || "").split(/[,\s]+/).filter(Boolean).map(Number) };
+const parseDue = (s) => (!s ? undefined : /^(end|ende)$/i.test(String(s).trim()) ? "end" : Number(s));
+
+function lineChart(points, w = 760, h = 170) {
+  if (!points || points.length < 2) return '<div class="muted">Noch zu wenige Daten für einen Verlauf.</div>';
+  const vals = points.map((p) => p[1]);
+  const min = Math.min(...vals), max = Math.max(...vals), span = max - min || 1;
+  const x = (i) => 8 + (i * (w - 16)) / (points.length - 1);
+  const y = (v) => h - 22 - ((v - min) / span) * (h - 40);
+  const d = points.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(p[1]).toFixed(1)}`).join(" ");
+  return `<svg viewBox="0 0 ${w} ${h}" class="chart" role="img" aria-label="Verlauf">
+    <path d="${d}" fill="none" stroke="var(--primary-color)" stroke-width="2"/>
+    <text x="8" y="12" class="axis">${esc(eur(max))}</text><text x="8" y="${h - 4}" class="axis">${esc(eur(min))}</text>
+    <text x="${w - 8}" y="${h - 4}" text-anchor="end" class="axis">${esc(dateDe(points[points.length - 1][0]))}</text>
+    <text x="${w / 2}" y="${h - 4}" text-anchor="middle" class="axis">${esc(dateDe(points[0][0]))} – </text></svg>`;
+}
+function spark(points) {
+  if (!points || points.length < 2) return "";
+  const vals = points.map((p) => p.balance), min = Math.min(...vals), max = Math.max(...vals), span = max - min || 1;
+  const d = points.map((p, i) => `${i ? "L" : "M"}${(i * 80) / (points.length - 1)},${(20 - ((p.balance - min) / span) * 18).toFixed(1)}`).join(" ");
+  return `<svg viewBox="0 0 80 22" width="80" height="22"><path d="${d}" fill="none" stroke="var(--primary-color)" stroke-width="1.5"/></svg>`;
+}
+const table = (cols, rows) =>
+  `<div class="scroll"><table><thead><tr>${cols.map((c) => `<th class="${c[1] || ""}">${esc(c[0])}</th>`).join("")}</tr></thead><tbody>${
+    rows.length ? rows.map((r) => { const cells = Array.isArray(r) ? r : r.cells, tr = Array.isArray(r) ? "" : ` class="${r.cls || ""}" ${r.attr || ""}`;
+      return `<tr${tr}>${cells.map((cell, i) => `<td class="${cols[i][1] || ""}">${cell}</td>`).join("")}</tr>`; }).join("")
+      : `<tr><td colspan="${cols.length}" class="muted">Keine Einträge</td></tr>`}</tbody></table></div>`;
+const btn = (label, act, data = {}, extra = "") =>
+  `<button class="b ${extra}" data-act="${act}" ${Object.entries(data).map(([k, v]) => `data-${k}="${esc(v)}"`).join(" ")}>${esc(label)}</button>`;
+
+const CSS = `
+:host{display:block;height:100%;overflow:auto;background:var(--primary-background-color);color:var(--primary-text-color);font-family:var(--paper-font-body1_-_font-family,Roboto,sans-serif)}
+.wrap{max-width:1200px;margin:0 auto;padding:12px 16px 48px}
+h1{font-size:22px;margin:8px 0}h2{font-size:17px;margin:22px 0 8px}h3{font-size:15px;margin:14px 0 6px}
+.tabs{display:flex;flex-wrap:wrap;gap:4px;border-bottom:1px solid var(--divider-color);margin:8px 0 12px}
+.tab{padding:8px 14px;cursor:pointer;border:none;background:none;color:var(--secondary-text-color);font-size:14px;border-bottom:3px solid transparent}
+.tab.on{color:var(--primary-color);border-bottom-color:var(--primary-color);font-weight:600}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px}
+.card{background:var(--card-background-color);border-radius:10px;padding:12px 14px;box-shadow:var(--ha-card-box-shadow,0 1px 3px rgba(0,0,0,.15))}
+.card .k{font-size:12px;color:var(--secondary-text-color)}.card .v{font-size:20px;font-weight:600;margin-top:2px}
+.scroll{overflow-x:auto;background:var(--card-background-color);border-radius:10px;margin:6px 0}
+table{border-collapse:collapse;width:100%;font-size:13px}th,td{padding:7px 10px;text-align:left;border-bottom:1px solid var(--divider-color);white-space:nowrap}
+th{color:var(--secondary-text-color);font-weight:500;font-size:12px}td.r,th.r{text-align:right}td.w{white-space:normal;min-width:180px}
+tr:last-child td{border-bottom:none}.pos{color:var(--success-color,#2e7d32)}.neg{color:var(--error-color,#c62828)}.muted{color:var(--secondary-text-color);font-size:13px;padding:8px}
+.b{border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);border-radius:8px;padding:5px 10px;margin:2px;cursor:pointer;font-size:12px}
+.b:hover{border-color:var(--primary-color)}.b.p{background:var(--primary-color);color:var(--text-primary-color,#fff);border-color:var(--primary-color)}.b.d{color:var(--error-color,#c62828)}
+.bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0}input,select,textarea{font:inherit;color:var(--primary-text-color);background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:6px;padding:6px 8px}
+td input{width:110px;text-align:right}.chip{display:inline-block;font-size:11px;padding:1px 8px;border-radius:10px;background:var(--divider-color);color:var(--secondary-text-color);margin-left:6px}
+.chart{width:100%;max-width:760px;background:var(--card-background-color);border-radius:10px}.axis{font-size:10px;fill:var(--secondary-text-color)}
+.overlay{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:flex-start;justify-content:center;overflow:auto;z-index:20;padding:24px 8px}
+.modal{background:var(--card-background-color);border-radius:12px;padding:16px 18px;width:min(560px,100%)}
+.modal label{display:block;font-size:12px;color:var(--secondary-text-color);margin-top:10px}.modal input:not([type=checkbox]),.modal select,.modal textarea{width:100%;box-sizing:border-box;margin-top:3px}
+.modal .hint{font-size:11px;color:var(--secondary-text-color)}.err{color:var(--error-color,#c62828);font-size:13px;margin-top:8px}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--primary-text-color);color:var(--card-background-color);padding:9px 16px;border-radius:8px;z-index:30;font-size:13px;max-width:90%}
+.toast.bad{background:var(--error-color,#c62828);color:#fff}pre{white-space:pre-wrap;font-size:12px}
+tr.sum td{font-weight:700;border-top:2px solid var(--divider-color);background:var(--secondary-background-color,transparent)}
+tr.grp{cursor:pointer;font-weight:600}tr.grp:hover td{background:var(--secondary-background-color,rgba(127,127,127,.12))}
+tr.sub td{color:var(--secondary-text-color);background:var(--secondary-background-color,rgba(127,127,127,.06))}tr.sub td:nth-child(3){padding-left:26px}`;
+
+class FinanzCheckPanel extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._tab = "overview"; this._month = ymNow(); this._data = null; this._error = null;
+    this._showArchived = false; this._posFilter = ""; this._allTx = false;
+    this._hideZero = (() => { try { return localStorage.getItem("fc_hide_zero") === "1"; } catch (e) { return false; } })();
+    this._openGroups = new Set();
+    this.shadowRoot.addEventListener("click", (e) => this._onClick(e));
+    this.shadowRoot.addEventListener("change", (e) => this._onChange(e));
+    this.shadowRoot.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.id && e.target.id.startsWith("q_")) this.do_booking_quick(); });
+  }
+  set hass(h) { const first = !this._hass; this._hass = h; if (first) this.load(); }
+  set narrow(_v) {} set route(_v) {} set panel(_v) {}
+
+  async load() {
+    try { this._data = await this._hass.callWS({ type: "finanzcheck/data", month: this._month }); this._error = null; }
+    catch (e) { this._error = e.message || JSON.stringify(e); }
+    this.render();
+  }
+  async call(service, data = {}) {
+    try { const r = await this._hass.callWS({ type: "finanzcheck/call", service, data }); await this.load(); return r; }
+    catch (e) { const m = e.message || JSON.stringify(e); this.toast(m, true); throw new Error(m); }
+  }
+  toast(msg, bad = false) {
+    const t = document.createElement("div"); t.className = "toast" + (bad ? " bad" : ""); t.textContent = msg;
+    this.shadowRoot.appendChild(t); setTimeout(() => t.remove(), bad ? 7000 : 3500);
+  }
+
+  /* ---------- Daten-Helfer ---------- */
+  get D() { return this._data; }
+  depotName(id) { const d = this.D.depots[id]; return d ? d.name.replace(/\s…\d+$/, "") + (d.number ? " …" + String(d.number).slice(-4) : "") : "ohne Depot"; }
+  posLabel(id) { const p = this.D.positions[id]; return p ? `${p.name} (${this.depotName(p.depot)}${p.ud && p.ud !== "-" ? " UD" + p.ud : ""})` : id; }
+  isAuto(it) { return it.auto_actual ?? this.D.categories[it.category]?.auto_actual ?? false; }
+  catName(id) { return this.D.categories[id]?.name || "?"; }
+  depotOptions(blank = true) { return [...(blank ? [["", "– kein Depot –"]] : []), ...Object.entries(this.D.depots).filter(([, d]) => !d.archived).map(([id]) => [id, this.depotName(id)])]; }
+  posOptions(blank = false) {
+    return [...(blank ? [["", "–"]] : []), ...Object.entries(this.D.positions).filter(([, p]) => !p.archived)
+      .sort((a, b) => this.posLabel(a[0]).localeCompare(this.posLabel(b[0]))).map(([id]) => [id, this.posLabel(id)])];
+  }
+  catOptions() { return Object.entries(this.D.categories).filter(([, c]) => !c.archived).sort((a, b) => a[1].name.localeCompare(b[1].name)).map(([id, c]) => [id, `${c.name} (${DIRS[c.direction] || c.direction})`]); }
+
+  /* ---------- Rendering ---------- */
+  render() {
+    const keep = this.scrollTop;
+    let body;
+    if (this._error) body = `<div class="card"><b>Fehler beim Laden:</b> ${esc(this._error)}<br>${btn("Neu laden", "reload", {}, "p")}</div>`;
+    else if (!this.D) body = '<div class="muted">Lade …</div>';
+    else body = this["tab_" + this._tab]();
+    const tabs = [["overview", "Übersicht"], ["month", "Monat"], ["bookings", "Umsätze"], ["items", "Posten"], ["depot", "Depot"], ["accounts", "Konten"], ["tools", "Kurse & Import"]];
+    this.shadowRoot.innerHTML = `<style>${CSS}</style><div class="wrap"><h1>FinanzCheck</h1>
+      <div class="tabs">${tabs.map(([k, l]) => `<button class="tab ${this._tab === k ? "on" : ""}" data-act="tab" data-tab="${k}">${l}</button>`).join("")}
+      <span style="flex:1"></span>${btn("↻ Neu laden", "reload")}</div>${body}</div>`;
+    this.scrollTop = keep;
+  }
+
+  tab_overview() {
+    const s = this.D.snapshot, p = this.D.portfolio;
+    const card = (k, v, c = "") => `<div class="card"><div class="k">${esc(k)}</div><div class="v ${c}">${v}</div></div>`;
+    const owners = Object.entries(p.by_owner).map(([o, t]) => [esc(o), eur(t.value), eur(t.cost_basis), `<span class="${cls(t.unrealized)}">${eur(t.unrealized)}</span>`]);
+    const depots = Object.entries(p.by_depot).map(([id, t]) => [esc(this.depotName(id)), esc((this.D.depots[id]?.owners || []).join(" + ") || "–"), eur(t.value), eur(t.cost_basis), `<span class="${cls(t.unrealized)}">${eur(t.unrealized)}</span>`]);
+    const noPrice = p.positions.filter((x) => x.units > 0 && x.last_price === null);
+    return `<div class="cards">
+      ${card("Vermögen gesamt", eur(s.net_worth))}${card("Depotwert", eur(s.portfolio_value))}${card("Kontostände", eur(s.accounts_total))}
+      ${card("Einstand Depot", eur(s.portfolio_cost))}${card(`Gewinn/Verlust offen (ab ${dateDe(s.pnl_start)})`, eur(s.portfolio_unrealized), cls(s.portfolio_unrealized))}
+      ${card(`Gewinn realisiert (ab ${dateDe(s.pnl_start)})`, eur(s.portfolio_realized), cls(s.portfolio_realized))}
+      ${card(`G/V historisch (bis ${dateDe(s.pnl_start)})`, eur(s.portfolio_hist), cls(s.portfolio_hist))}${card("G/V seit Kauf gesamt", eur(s.portfolio_gain_all), cls(s.portfolio_gain_all))}
+      ${card("Ausgaben Plan (Monat)", eur(s.plan_expense))}${card("Ausgaben Ist (Monat)", eur(s.actual_expense))}
+      ${card("Einnahmen Plan (Monat)", eur(s.plan_income))}${card("Saldo Plan (Monat)", eur(s.plan_balance), cls(s.plan_balance))}
+      ${card("Sparen/Vorsorge Plan", eur(s.plan_provision))}${card("Laufende Ausgaben (Monat)", eur(s.variable_expense))}${card("Zu bestätigende Buchungen", s.pending_confirm)}</div>
+      <h2>Vermögensverlauf</h2>${lineChart(this.D.history.net_worth)}
+      <h2>Depot nach Inhaber</h2>${table([["Inhaber"], ["Wert", "r"], ["Einstand", "r"], ["Gewinn/Verlust", "r"]], owners)}
+      <h2>Depot nach Depot</h2>${table([["Depot"], ["Inhaber"], ["Wert", "r"], ["Einstand", "r"], ["Gewinn/Verlust", "r"]], depots)}
+      ${noPrice.length ? `<h2>Ohne Kurs</h2><div class="muted">${noPrice.map((x) => esc(x.name)).join(", ")} – Kurs unter „Depot“ von Hand setzen.</div>` : ""}
+      <div class="muted">Letzter Kurs: ${esc(dateDe(s.price_date))}${s.price_live_count ? ` – ${s.price_live_count} Zwischenstände (live bis ${esc(s.price_live_time)} Uhr), Schlusskurs folgt nach Handelsschluss` : ""}</div>`;
+  }
+
+  pager() { return `${btn("◀ Vormonat", "month-prev")}${btn("Aktueller Monat", "month-now")}${btn("Nächster Monat ▶", "month-next")}`; }
+  shiftMonth(delta) {
+    const [y, m] = this._month.split("-").map(Number), t = new Date(y, m - 1 + delta, 1);
+    this._month = `${t.getFullYear()}-${pad(t.getMonth() + 1)}`;
+    return this.load();
+  }
+  do_month_prev() { return this.shiftMonth(-1); }
+  do_month_next() { return this.shiftMonth(1); }
+  do_month_now() { this._month = ymNow(); return this.load(); }
+
+  tab_month() {
+    const ms = this.D.month_summary, rows = [...ms.items].sort((a, b) => dueSort(a.due_day) - dueSort(b.due_day) || a.name.localeCompare(b.name));
+    const tot = Object.entries(ms.totals).map(([d, t]) => [esc(DIRS[d] || d), eur(t.plan), eur(t.actual)]);
+    return `<div class="bar">${this.pager()}<label>Monat <input type="month" data-act="month" value="${esc(this._month)}"></label>
+      <span class="muted">Ist-Beträge eintragen und mit Enter/Tab speichern. „Bank“ = aus zugeordneten Kontoumsätzen, „automatisch“ = gilt ab Fälligkeit als Ist. Ein eigener Wert hat immer Vorrang. Leer speichern löscht den eigenen Wert.</span></div>
+      ${table([["Richtung"], ["Plan", "r"], ["Ist (erfasst)", "r"]], tot)}
+      ${table([["Fällig"], ["Posten"], ["Kategorie"], ["Plan", "r"], ["Ist", "r"]],
+        rows.map((r) => [dueText(r.due_day), esc(r.name), esc(this.catName(r.category)), eur(r.plan),
+          `<input type="number" step="0.01" data-act="actual" data-id="${r.id}" value="${r.actual_source === "manual" ? r.actual : ""}" placeholder="${r.actual_source ? r.actual : r.plan}">${r.actual_source === "auto" ? '<span class="chip">automatisch</span>' : r.actual_source === "bank" ? '<span class="chip">Bank</span>' : ""}`]))}`;
+  }
+
+  tab_items() {
+    const ym = ymNow(), byCat = {};
+    for (const [id, it] of Object.entries(this.D.items)) if (this._showArchived || !it.archived) (byCat[it.category] ||= []).push([id, it]);
+    const cats = Object.entries(this.D.categories).filter(([id, c]) => (this._showArchived || !c.archived) && (byCat[id] || !c.archived)).sort((a, b) => a[1].name.localeCompare(b[1].name));
+    let out = `<div class="bar">${btn("+ Neuer Posten", "item-new", {}, "p")}${btn("+ Neue Kategorie", "cat-new")}
+      <label><input type="checkbox" data-act="archived" ${this._showArchived ? "checked" : ""}> Archivierte zeigen</label></div>`;
+    for (const [cid, c] of cats) {
+      const list = (byCat[cid] || []).sort((a, b) => a[1].name.localeCompare(b[1].name));
+      out += `<h2>${esc(c.name)}<span class="chip">${esc(DIRS[c.direction] || c.direction)}</span>${c.archived ? '<span class="chip">archiviert</span>' : ""}${c.auto_actual ? '<span class="chip">Ist automatisch</span>' : ""} ${btn("Kategorie bearbeiten", "cat-edit", { id: cid })}</h2>`;
+      out += table([["Posten"], ["Betrag", "r"], ["Rhythmus"], ["Fällig"], ["Wer / Vertrag", "w"], [""]],
+        list.map(([id, it]) => [esc(it.name) + (it.archived ? '<span class="chip">archiviert</span>' : "") + (this.isAuto(it) ? '<span class="chip">automatisch</span>' : ""), eur(curAmount(it, ym)), esc(rhythmText(it.rhythm)), dueText(it.due_day),
+          esc([it.extra?.Wer, it.extra?.Vertragsnummer].filter(Boolean).join(" · ")),
+          btn("Bearbeiten", "item-edit", { id }) + btn("Betrag ändern", "item-amount", { id }) + btn(it.archived ? "Aktivieren" : "Archivieren", "item-arch", { id }, it.archived ? "" : "d")]));
+    }
+    return out;
+  }
+
+  tab_depot() {
+    const p = this.D.portfolio, ds = Object.entries(this.D.depots).filter(([, d]) => this._showArchived || !d.archived);
+    const gv = (v) => `<span class="${cls(v)}">${eur(v)}</span>`;
+    const depRows = ds.map(([id, d]) => { const t = p.by_depot[id] || {}; return [esc(d.name) + (d.archived ? '<span class="chip">archiviert</span>' : ""), esc((d.owners || []).join(" + ")), esc(d.number || "–"), eur(t.value), eur(t.unrealized), gv(t.gain_total), btn("Bearbeiten", "depot-edit", { id })]; });
+    const sumOf = (arr) => { const v = arr.filter((n) => n !== null && n !== undefined); return v.length ? v.reduce((a, b) => a + b, 0) : null; };
+    const depSum = { cells: ["Summe", "", "", eur(sumOf(ds.map(([id]) => (p.by_depot[id] || {}).value))), eur(sumOf(ds.map(([id]) => (p.by_depot[id] || {}).unrealized))), gv(sumOf(ds.map(([id]) => (p.by_depot[id] || {}).gain_total))), ""], cls: "sum" };
+    const sortedPos = [...p.positions].filter((x) => !(this._hideZero && Math.abs(x.units || 0) < 1e-9))
+      .sort((a, b) => this.depotName(a.depot).localeCompare(this.depotName(b.depot)) || String(a.ud).localeCompare(String(b.ud)) || a.name.localeCompare(b.name));
+    const posCells = (x) => [esc(this.depotName(x.depot)), esc(x.ud && x.ud !== "-" ? x.ud : ""), `<span title="${esc(x.name)}">${esc(x.name.slice(0, 44))}</span>${x.group ? `<span class="chip">${esc(x.group)}</span>` : ""}`,
+        esc(x.isin || ""), numF(x.units), x.last_price === null ? "–" : `${numF(x.last_price, 4)} <span class="muted">${x.price_live ? `live ${esc(x.price_live)}` : esc(dateDe(x.last_price_date))}</span>`,
+        eur(x.value), gv(x.unrealized), x.hist_pnl ? gv(x.hist_pnl) : "", gv(x.gain_total),
+        btn("Kurs", "price-set", { id: x.id }) + btn("Buchung", "tx-new", { id: x.id }) + btn("Buchungen", "tx-filter", { id: x.id }) + btn("Bearbeiten", "pos-edit", { id: x.id })];
+    const grpKey = (x) => `${x.depot}|${x.ud}|${x.group}`;
+    const posRows = [], seenGrp = new Set();
+    for (const x of sortedPos) {
+      if (!x.group) { posRows.push({ cells: posCells(x) }); continue; }
+      const k = grpKey(x); if (seenGrp.has(k)) continue; seenGrp.add(k);
+      const members = sortedPos.filter((m) => m.group && grpKey(m) === k), open = this._openGroups.has(k);
+      posRows.push({ cls: "grp", attr: `data-act="grp-toggle" data-id="${esc(k)}" title="Klicken für Details"`,
+        cells: [esc(this.depotName(x.depot)), esc(x.ud && x.ud !== "-" ? x.ud : ""), `${open ? "▾" : "▸"} ${esc(x.group)}<span class="chip">Gruppe · ${members.length} Positionen</span>`,
+          "", "", "", eur(sumOf(members.map((m) => m.value))), gv(sumOf(members.map((m) => m.unrealized))),
+          gv(sumOf(members.map((m) => m.hist_pnl || 0))), gv(sumOf(members.map((m) => m.gain_total))), ""] });
+      if (open) for (const m of members) posRows.push({ cls: "sub", cells: posCells(m) });
+    }
+    const visGes = sumOf(sortedPos.map((m) => m.gain_total)) || 0, allGes = p.totals.gain_total || 0;
+    if (sortedPos.length) posRows.push({ cls: "sum", cells: ["Summe", "", "", "", "", "", eur(sumOf(sortedPos.map((m) => m.value))), gv(sumOf(sortedPos.map((m) => m.unrealized))),
+      gv(p.totals.hist_pnl || 0), gv(allGes), ""] });
+    const hiddenNote = Math.abs(allGes - visGes) > 0.005 ? `<div class="muted">G/V historisch und G/V gesamt in der Summenzeile enthalten auch ausgeblendete oder archivierte Positionen (${eur(allGes - visGes)}).</div>` : "";
+    let txs = Object.entries(this.D.transactions).filter(([, t]) => !this._posFilter || t.position === this._posFilter).sort((a, b) => b[1].date.localeCompare(a[1].date));
+    const more = txs.length > 60 && !this._allTx; if (more) txs = txs.slice(0, 60);
+    const txRows = txs.map(([id, t]) => [dateDe(t.date), esc(this.posLabel(t.position)), SIDES[t.side] || t.side, numF(t.units), numF(t.price, 4), eur(t.fees || 0), t.tax != null ? eur(t.tax) : "", esc(t.status), esc(t.note || ""),
+      btn("Korrigieren", "tx-edit", { id }) + btn("Löschen", "tx-del", { id }, "d")]);
+    const planRows = Object.entries(this.D.plans).filter(([, pl]) => this._showArchived || !pl.archived).map(([id, pl]) => [KINDS[pl.kind] || pl.kind, esc(this.posLabel(pl.position)) + (pl.to_position ? " → " + esc(this.posLabel(pl.to_position)) : ""),
+      esc(Object.entries(pl.size).map(([k, v]) => `${v}${k === "percent" ? " %" : k === "amount" ? " €" : " Stk"}`).join("")),
+      esc(pl.date ? "einmalig " + dateDe(pl.date) : `${rhythmText(pl.rhythm)}, Tag ${pl.day || 1}, ab ${dateDe(pl.start)}${pl.end ? " bis " + dateDe(pl.end) : ""}`), esc(MODES[pl.price_mode || "close_same_day"]) + (pl.archived ? '<span class="chip">archiviert</span>' : ""),
+      btn("Bearbeiten", "plan-edit", { id }) + btn(pl.archived ? "Aktivieren" : "Archivieren", "plan-arch", { id }, pl.archived ? "" : "d")]);
+    return `<div class="bar">${btn("+ Neue Position", "pos-new", {}, "p")}${btn("+ Neue Buchung", "tx-new")}${btn("+ Neues Depot", "depot-new")}${btn("+ Neuer Plan", "plan-new")}
+      <label><input type="checkbox" data-act="archived" ${this._showArchived ? "checked" : ""}> Archivierte zeigen</label>
+      <label><input type="checkbox" data-act="hide-zero" ${this._hideZero ? "checked" : ""}> Positionen mit 0 Stück ausblenden</label>
+      <label>Gewinnrechnung ab <input type="date" data-act="pnl-start" value="${esc(this.D.pnl_start || "")}"></label>
+      <span class="muted">Bestand zu diesem Tag = Einstand (neutral); davor zählt nichts. Änderung rechnet alles neu.</span></div>
+      <h2>Depots</h2>${table([["Depot"], ["Inhaber"], ["Nummer"], ["Wert", "r"], ["G/V offen", "r"], ["G/V gesamt", "r"], [""]], depRows.length ? [...depRows, depSum] : depRows)}
+      <h2>Positionen</h2>${table([["Depot"], ["UD"], ["Name"], ["ISIN"], ["Stück", "r"], ["Kurs", "r"], ["Wert", "r"], ["G/V offen", "r"], ["G/V historisch", "r"], ["G/V gesamt", "r"], [""]], posRows)}${hiddenNote}
+      <h2>Buchungen ${this._posFilter ? `<span class="chip">${esc(this.posLabel(this._posFilter))}</span> ${btn("Filter aufheben", "tx-filter", { id: "" })}` : ""}</h2>
+      ${table([["Datum"], ["Position"], ["Art"], ["Stück", "r"], ["Kurs", "r"], ["Gebühr", "r"], ["Steuer", "r"], ["Status"], ["Notiz"], [""]], txRows)}
+      ${more ? btn("Alle Buchungen zeigen", "tx-all") : ""}
+      <h2>Pläne (Sparpläne, Umschichtungen)</h2>${table([["Art"], ["Position"], ["Menge"], ["Termin"], ["Kurs"], [""]], planRows)}`;
+  }
+
+  tab_bookings() {
+    const ov = this.D.booking_overview, f = this._bfilter || "all", month = this._month;
+    const cats = Object.entries(this.D.categories).filter(([, c]) => !c.archived).sort((a, b) => a[1].name.localeCompare(b[1].name));
+    const catName = (id) => this.D.categories[id]?.name || "ohne Kategorie";
+    const opts = (sel) => `<option value="">– keine –</option>` + cats.map(([id, c]) => `<option value="${id}" ${id === sel ? "selected" : ""}>${esc(c.name)}</option>`).join("");
+    const open = (b) => !b.category || (!b.locked && b.rule === "keine Regel");
+    const filters = {
+      all: ["Alle", () => true], open: ["Offen (ohne Zuordnung)", open],
+      variable: ["Laufende Ausgaben", (b) => !b.item && b.kind !== "transfer" && b.amount < 0], fixed: ["Fixposten", (b) => !!b.item],
+      transfer: ["Umbuchungen", (b) => b.kind === "transfer"], income: ["Einnahmen", (b) => b.amount > 0 && b.kind !== "transfer"],
+      manual: ["Manuell erfasst", (b) => b.source === "manual"],
+    };
+    const rows = Object.entries(this.D.bookings).filter(([, b]) => b.date.slice(0, 7) === month && filters[f][1](b)).sort((a, b) => b[1].date.localeCompare(a[1].date));
+    const accName = (id) => this.D.accounts[id]?.name || "Konto";
+    const table_rows = rows.map(([id, b]) => [dateDe(b.date),
+      `<span title="${esc(b.purpose)}">${esc((b.counterparty || "").slice(0, 38))}</span>${b.note ? `<div class="muted" style="padding:0">${esc(b.note)}</div>` : ""}`,
+      `<span class="muted" style="padding:0" title="${esc(b.purpose)}">${esc((b.purpose || "").slice(0, 60))}</span>`,
+      `<span class="${cls(b.amount)}">${eur(b.amount)}</span>`,
+      b.item ? `${esc(this.D.items[b.item]?.name || "Posten")}<span class="chip">Fixposten</span>`
+        : `<select data-act="bcat" data-id="${id}">${opts(b.category)}</select>`,
+      (b.source === "manual" ? '<span class="chip">manuell</span>' : '<span class="chip">Bank</span>')
+        + (b.kind === "transfer" ? `<span class="chip">Umbuchung → ${esc(accName(b.account))}${b.posted ? " ✓" : ""}</span>` : "") + (open(b) ? '<span class="chip">offen</span>' : ""),
+      (b.counterparty ? btn("Regel", "booking-rule", { id }) : "") + btn("Bearbeiten", "booking-edit", { id }) + btn("Löschen", "booking-del", { id }, "d")]);
+    const card = (k, v) => `<div class="card"><div class="k">${esc(k)}</div><div class="v">${v}</div></div>`;
+    const catRows = Object.entries(ov.by_category).sort((a, b) => b[1].sum - a[1].sum).map(([id, c]) => [esc(id === "-" ? "ohne Kategorie" : catName(id)), String(c.count), eur(c.sum)]);
+    const ruleRows = Object.entries(this.D.rules).map(([id, r]) => [esc(r.pattern), esc(r.category ? catName(r.category) : ""), esc(r.item ? (this.D.items[r.item]?.name || "") : ""),
+      esc(r.sign === "out" ? "Ausgaben" : r.sign === "in" ? "Einnahmen" : "alle"), btn("Löschen", "rule-del", { id }, "d")]);
+    const dflt = month === ymNow() ? todayIso() : month + "-01";
+    return `<div class="bar">${this.pager()}<label>Monat <input type="month" data-act="month" value="${esc(month)}"></label>
+      <label>Anzeige <select data-act="bfilter">${Object.entries(filters).map(([k, v]) => `<option value="${k}" ${k === f ? "selected" : ""}>${esc(v[0])}</option>`).join("")}</select></label>
+      <span class="muted">${ov.count} Umsätze im Monat</span></div>
+      <div class="cards">${card("Laufende Ausgaben", eur(ov.variable_expense))}${card("Fixposten (Bank)", eur(ov.fixed_expense))}${card("Umbuchungen (abgehend)", eur(ov.transfers_out))}${card("Sonstige Einnahmen", eur(ov.other_income))}${card("Offen", String(ov.unassigned))}</div>
+      <h2>Ausgabe oder Einnahme erfassen</h2>
+      <div class="bar card" style="padding:10px"><input id="q_desc" placeholder="Beschreibung, z. B. Einkaufen Edeka" style="min-width:240px">
+        <input id="q_amount" type="number" step="0.01" placeholder="Betrag" style="width:110px"><input id="q_date" type="date" value="${dflt}">
+        <select id="q_cat">${opts("")}</select><select id="q_dir"><option value="expense">Ausgabe</option><option value="income">Einnahme</option></select>
+        ${btn("Hinzufügen", "booking-quick", {}, "p")}</div>
+      <h2>Laufende Ausgaben und Einnahmen nach Kategorie</h2>${table([["Kategorie"], ["Anzahl", "r"], ["Summe", "r"]], catRows)}
+      <h2>Umsätze</h2>${table([["Datum"], ["Gegenseite / Beschreibung"], ["Verwendungszweck"], ["Betrag", "r"], ["Kategorie / Posten"], ["Herkunft"], [""]], table_rows)}
+      <h2>Kontoauszug und Werkzeuge</h2><div class="bar">${btn("Kontoauszug hochladen (PDF oder CSV)", "upload-pdf", {}, "p")}${btn("Regeln neu anwenden", "rules-apply")}${btn("Umbuchungen auf Konten verbuchen …", "transfers-dry")}
+        ${btn("Import der hochgeladenen Datei: Probelauf", "bimport-dry")}<span class="muted">PDF (VR-Bank): streng geprüft, die Salden müssen aufgehen. CSV (jede Bank): Spalten werden erkannt und lassen sich zuordnen. Danach folgt gleich der Probelauf.</span></div>
+      <h2>Eigene Regeln</h2>${table([["Wenn der Text enthält"], ["Kategorie"], ["Posten"], ["gilt für"], [""]], ruleRows)}`;
+  }
+
+  tab_accounts() {
+    const sm = this.D.account_summary, rows = sm.accounts.filter((a) => this._showArchived || !this.D.accounts[a.id]?.archived).map((a) => {
+      const raw = this.D.accounts[a.id] || {};
+      return [esc(a.name), esc(a.bank || ""), esc(raw.owner || ""), esc(a.kind || ""), esc(raw.number || ""), eur(a.balance), esc(dateDe(a.balance_date)),
+        a.change === null ? "" : `<span class="${cls(a.change)}">${eur(a.change)}</span>`, spark(a.history),
+        btn("Neuer Stand", "bal-new", { id: a.id }, "p") + btn("Verlauf", "bal-hist", { id: a.id }) + btn("Bearbeiten", "acc-edit", { id: a.id }) + btn("Archivieren", "acc-arch", { id: a.id }, "d")];
+    });
+    return `<div class="bar">${btn("+ Neues Konto", "acc-new", {}, "p")}<label><input type="checkbox" data-act="archived" ${this._showArchived ? "checked" : ""}> Archivierte zeigen</label>
+      <b style="margin-left:auto">Summe: ${eur(sm.total)}</b></div>
+      ${table([["Konto"], ["Bank"], ["Inhaber"], ["Art"], ["Nummer"], ["Stand", "r"], ["Stand vom"], ["Änderung", "r"], ["Verlauf"], [""]], rows)}`;
+  }
+
+  tab_tools() {
+    const noPrice = this.D.portfolio.positions.filter((x) => x.units > 0 && x.last_price === null).map((x) => esc(x.name));
+    return `<h2>Kurse</h2><div class="bar">${btn("Kurse jetzt abrufen", "refresh", {}, "p")}<span class="muted">Automatisch alle 3 Stunden (Aktien und ETFs tagsüber live, Fonds einmal täglich als Schlusskurs). Letzter Kurs: ${esc(dateDe(this.D.snapshot.price_date))}${this.D.snapshot.price_live_count ? `, ${this.D.snapshot.price_live_count} live` : ""}</span></div>
+      ${noPrice.length ? `<div class="muted">Ohne Kurs: ${noPrice.join(", ")}</div>` : ""}
+      <h2>Statistik für Grafana</h2><div class="bar">${btn("Statistik neu aufbauen", "stats")}<span class="muted">Läuft sonst automatisch 60 s nach jeder Änderung.</span></div>
+      <h2>Import</h2><div class="bar">${btn("Probelauf", "import-dry")}${btn("Importieren", "import-real", {}, "d")}
+      <span class="muted">Liest <code>finanzcheck_import/import_plan.json</code> im HA-Konfigurationsordner. Der Probelauf schreibt nichts.</span></div>`;
+  }
+
+  /* ---------- Formulare ---------- */
+  openForm({ title, fields, submit = "Speichern", onSubmit, note = "" }) {
+    const wrap = document.createElement("div"); wrap.className = "overlay";
+    const input = (f) => {
+      const id = `f_${f.n}`;
+      if (f.t === "select") return `<select id="${id}">${f.o.map(([v, l]) => `<option value="${esc(v)}" ${String(v) === String(f.v ?? "") ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
+      if (f.t === "check") return `<input type="checkbox" id="${id}" ${f.v ? "checked" : ""}>`;
+      if (f.t === "area") return `<textarea id="${id}" rows="4">${esc(f.v ?? "")}</textarea>`;
+      return `<input id="${id}" type="${f.t === "number" ? "number" : f.t || "text"}" ${f.t === "number" ? 'step="any"' : ""} value="${esc(f.v ?? "")}">`;
+    };
+    wrap.innerHTML = `<form class="modal"><h3>${esc(title)}</h3>${note ? `<div class="hint">${esc(note)}</div>` : ""}${fields.map((f) => `<label${f.w ? ` data-when="${esc(f.w[0])}:${esc(f.w[1])}"` : ""}>${esc(f.l)}${f.r ? " *" : ""}${input(f)}${f.h ? `<span class="hint">${esc(f.h)}</span>` : ""}</label>`).join("")}
+      <div class="err" hidden></div><div class="bar" style="margin-top:14px"><button class="b p" type="submit">${esc(submit)}</button><button class="b" type="button" data-close>Abbrechen</button></div></form>`;
+    const form = wrap.querySelector("form"), err = wrap.querySelector(".err");
+    // Felder, die nur zu einer bestimmten Auswahl gehören (w: [Feldname, Wert]), ein-/ausblenden
+    const refresh = () => form.querySelectorAll("label[data-when]").forEach((lb) => {
+      const [n, val] = lb.dataset.when.split(":"); const el = form.querySelector(`#f_${n}`);
+      lb.style.display = el && el.value === val ? "" : "none";
+    });
+    form.addEventListener("change", refresh); refresh();
+    wrap.addEventListener("click", (e) => { if (e.target === wrap || e.target.hasAttribute("data-close")) wrap.remove(); });
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const v = {};
+      for (const f of fields) { const el = form.querySelector(`#f_${f.n}`); v[f.n] = f.t === "check" ? el.checked : el.value.trim(); }
+      try { await onSubmit(v); wrap.remove(); } catch (ex) { err.hidden = false; err.textContent = ex.message || String(ex); }
+    });
+    this.shadowRoot.appendChild(wrap);
+    wrap.querySelector("input,select,textarea")?.focus();
+  }
+  showInfo(title, html) {
+    const wrap = document.createElement("div"); wrap.className = "overlay";
+    wrap.innerHTML = `<div class="modal"><h3>${esc(title)}</h3>${html}<div class="bar"><button class="b p" data-close>Schließen</button></div></div>`;
+    wrap.addEventListener("click", (e) => { if (e.target === wrap || e.target.hasAttribute("data-close")) wrap.remove(); });
+    this.shadowRoot.appendChild(wrap);
+  }
+
+  /* ---------- Ereignisse ---------- */
+  _onChange(e) {
+    const t = e.target, act = t.dataset?.act;
+    if (act === "month" && t.value) { this._month = t.value; this.load(); }
+    else if (act === "archived") { this._showArchived = t.checked; this.render(); }
+    else if (act === "hide-zero") { this._hideZero = t.checked; try { localStorage.setItem("fc_hide_zero", t.checked ? "1" : "0"); } catch (e) { /* ohne Speicher weiter */ } this.render(); }
+    else if (act === "bcat") {
+      this.call("update_booking", { id: t.dataset.id, category: t.value || null }).then(() => this.toast("Kategorie gespeichert")).catch(() => {});
+    } else if (act === "bfilter") { this._bfilter = t.value; this.render(); }
+    else if (act === "pnl-start" && t.value) {
+      this.call("set_pnl_start", { date: t.value }).then(() => this.toast("Startdatum gespeichert, alles wird neu berechnet")).catch(() => {});
+    }
+    else if (act === "actual") {
+      const data = { id: t.dataset.id, month: this._month }; if (t.value !== "") data.amount = Number(t.value);
+      this.call("set_actual", data).then(() => this.toast("Ist-Betrag gespeichert")).catch(() => {});
+    }
+  }
+  _onClick(e) {
+    const el = e.target.closest("[data-act]"); if (!el || el.tagName === "INPUT" || el.tagName === "SELECT") return;
+    const act = el.dataset.act, id = el.dataset.id;
+    if (act === "tab") { this._tab = el.dataset.tab; this.render(); }
+    else if (act === "reload") this.load();
+    else if (act === "tx-filter") { this._posFilter = id || ""; this._tab = "depot"; this.render(); }
+    else if (act === "tx-all") { this._allTx = true; this.render(); }
+    else if (this["do_" + act.replace(/-/g, "_")]) this["do_" + act.replace(/-/g, "_")](id);
+  }
+
+  do_grp_toggle(id) { if (this._openGroups.has(id)) this._openGroups.delete(id); else this._openGroups.add(id); this.render(); }
+
+  /* ---------- Aktionen: Posten & Kategorien ---------- */
+  do_cat_new() {
+    this.openForm({ title: "Neue Kategorie", fields: [
+      { n: "name", l: "Name", r: true }, { n: "direction", l: "Richtung", t: "select", v: "expense", o: Object.entries(DIRS) },
+      { n: "icon", l: "Symbol (z. B. mdi:home)", h: "optional" },
+      { n: "auto", l: "Beträge gelten ab Fälligkeit automatisch als Ist (Gehalt, Rente, Dauerauftrag)", t: "check", v: false }],
+    onSubmit: (v) => this.call("add_category", { name: v.name, direction: v.direction, auto_actual: v.auto, ...(v.icon ? { icon: v.icon } : {}) }) });
+  }
+  do_cat_edit(id) {
+    const c = this.D.categories[id];
+    this.openForm({ title: "Kategorie bearbeiten", fields: [{ n: "name", l: "Name", v: c.name }, { n: "icon", l: "Symbol", v: c.icon || "" },
+      { n: "auto", l: "Beträge gelten ab Fälligkeit automatisch als Ist", t: "check", v: !!c.auto_actual }, { n: "archived", l: "Archiviert", t: "check", v: c.archived }],
+      onSubmit: (v) => this.call("update_category", { id, name: v.name, ...(v.icon ? { icon: v.icon } : {}), auto_actual: v.auto, archived: v.archived }) });
+  }
+  itemFields(it, adding) {
+    const x = it?.extra || {};
+    return [{ n: "name", l: "Name", v: it?.name, r: true }, { n: "category", l: "Kategorie", t: "select", v: it?.category, o: this.catOptions() },
+      ...(adding ? [{ n: "amount", l: "Betrag pro Fälligkeit (EUR)", t: "number", r: true }, { n: "amount_from", l: "gilt ab Monat", t: "month", v: ymNow() }] : []),
+      ...(adding ? [] : [{ n: "start", l: "Gültig ab Monat", t: "month", v: it?.start || "", h: "Vor diesem Monat wird nichts geplant" },
+        { n: "end", l: "Gültig bis Monat (leer = unbefristet)", t: "month", v: it?.end || "" }]),
+      ...rhythmFields(it?.rhythm || { every: 1 }),
+      { n: "due_day", l: "Fälligkeitstag im Monat", v: it?.due_day ?? 1, h: "1–31 oder „end“ für Monatsende" },
+      { n: "auto", l: "Ist automatisch (Gehalt, Dauerauftrag …)", t: "select", v: it?.auto_actual == null ? "" : it.auto_actual ? "yes" : "no",
+        o: [["", "wie Kategorie"], ["yes", "ja – gilt ab Fälligkeit als Ist"], ["no", "nein – Ist selbst eintragen"]] },
+      { n: "wer", l: "Wer (Anna / Ben …)", v: x.Wer || "" }, { n: "nr", l: "Vertragsnummer", v: x.Vertragsnummer || "" }, { n: "note", l: "Notiz", v: it?.note || "" }];
+  }
+  autoValue(v) { return v === "yes" ? true : v === "no" ? false : null; }
+  itemExtra(v, old = {}) { const e = { ...old }; for (const [k, val] of [["Wer", v.wer], ["Vertragsnummer", v.nr]]) { if (val) e[k] = val; else delete e[k]; } return e; }
+  do_item_new() {
+    this.openForm({ title: "Neuer Posten", fields: this.itemFields(null, true), onSubmit: (v) => this.call("add_item", {
+      name: v.name, category: v.category, amount: Number(v.amount), amount_from: v.amount_from, rhythm: readRhythm(v),
+      ...(parseDue(v.due_day) ? { due_day: parseDue(v.due_day) } : {}), auto_actual: this.autoValue(v.auto), extra: this.itemExtra(v), ...(v.note ? { note: v.note } : {}) }) });
+  }
+  do_item_edit(id) {
+    const it = this.D.items[id];
+    this.openForm({ title: "Posten bearbeiten", fields: this.itemFields(it, false), onSubmit: (v) => this.call("update_item", {
+      id, name: v.name, category: v.category, rhythm: readRhythm(v), ...(v.start ? { start: v.start } : {}), end: v.end || null, ...(parseDue(v.due_day) ? { due_day: parseDue(v.due_day) } : {}),
+      auto_actual: this.autoValue(v.auto), extra: this.itemExtra(v, it.extra), note: v.note }) });
+  }
+  do_item_amount(id) {
+    const it = this.D.items[id];
+    this.openForm({ title: `Betrag ändern: ${it.name}`, note: `Aktuell ${eur(curAmount(it, ymNow()))}. Frühere Monate bleiben unverändert.`, fields: [
+      { n: "amount_from", l: "Neuer Betrag gilt ab Monat", t: "month", v: ymNow() }, { n: "amount", l: "Neuer Betrag (EUR)", t: "number", r: true }],
+    onSubmit: (v) => this.call("set_amount", { id, amount_from: v.amount_from, amount: Number(v.amount) }) });
+  }
+  do_item_arch(id) { const it = this.D.items[id]; this.call("update_item", { id, archived: !it.archived }).catch(() => {}); }
+
+  /* ---------- Aktionen: Depot ---------- */
+  do_depot_new() { this.depotForm(null); }
+  do_depot_edit(id) { this.depotForm(id); }
+  depotForm(id) {
+    const d = id ? this.D.depots[id] : null;
+    this.openForm({ title: d ? "Depot bearbeiten" : "Neues Depot", fields: [
+      { n: "name", l: "Name", v: d?.name, r: true }, { n: "owners", l: "Inhaber (mit Komma trennen)", v: (d?.owners || []).join(", "), r: true },
+      { n: "number", l: "Depotnummer", v: d?.number || "" }, { n: "bank", l: "Bank", v: d?.bank || "" }, { n: "kind", l: "Art", v: d?.kind || "" },
+      ...(d ? [{ n: "archived", l: "Archiviert", t: "check", v: d.archived }] : [])],
+    onSubmit: (v) => this.call(d ? "update_depot" : "add_depot", { ...(d ? { id, archived: v.archived } : {}), name: v.name,
+      owners: v.owners.split(",").map((s) => s.trim()).filter(Boolean), ...(v.number ? { number: v.number } : {}), ...(v.bank ? { bank: v.bank } : {}), ...(v.kind ? { kind: v.kind } : {}) }) });
+  }
+  do_pos_new() { this.posForm(null); }
+  do_pos_edit(id) { this.posForm(id); }
+  posForm(id) {
+    const p = id ? this.D.positions[id] : null;
+    this.openForm({ title: p ? "Position bearbeiten" : "Neue Position", fields: [
+      { n: "name", l: "Name", v: p?.name, r: true }, { n: "isin", l: "ISIN", v: p?.isin || "", h: "Für die automatische Kursabfrage" },
+      { n: "depot", l: "Depot", t: "select", v: p?.depot || "", o: this.depotOptions() }, { n: "ud", l: "Unterdepot", v: p?.ud || "" }, { n: "group", l: "Gruppe (z. B. VermögenPlus)", v: p?.group || "" },
+      { n: "hist_pnl", l: "Gewinn/Verlust bis Startdatum (€, historisch)", t: "number", v: p?.hist_pnl ?? "", h: "Gesamt seit Kauf bis zum Tag vor dem Startdatum der Gewinnrechnung (Verlust mit Minus). Leer = kein Wert." },
+      ...(p ? [{ n: "symbol", l: "Kurssymbol (leer = neu suchen)", v: p.symbol || "" }, { n: "archived", l: "Archiviert", t: "check", v: p.archived }] : [])],
+    onSubmit: (v) => this.call(p ? "update_position" : "add_position", { ...(p ? { id, symbol: v.symbol, archived: v.archived } : {}), name: v.name,
+      ...(v.isin ? { isin: v.isin } : {}), ...(v.depot ? { depot: v.depot } : {}), ...(v.ud ? { ud: v.ud } : {}), ...(v.group ? { group: v.group } : {}),
+      ...(v.hist_pnl !== "" && v.hist_pnl !== undefined ? { hist_pnl: Number(v.hist_pnl) } : p ? { hist_pnl: null } : {}) }) });
+  }
+  do_price_set(id) {
+    const p = this.D.positions[id], last = this.D.last_prices[id];
+    this.openForm({ title: `Kurs setzen: ${p.name}`, note: last ? `Letzter Kurs: ${numF(last.price, 4)} vom ${dateDe(last.date)}` : "Noch kein Kurs vorhanden.", fields: [
+      { n: "date", l: "Datum", t: "date", v: todayIso() }, { n: "price", l: "Kurs (EUR)", t: "number", r: true }],
+    onSubmit: (v) => this.call("set_price", { position: id, date: v.date, price: Number(v.price) }) });
+  }
+  do_tx_new(id) {
+    this.openForm({ title: "Neue Buchung", note: "Nur ein Eintrag in FinanzCheck, es wird keine Order ausgelöst.", fields: [
+      { n: "position", l: "Position", t: "select", v: id || "", o: this.posOptions() }, { n: "date", l: "Datum", t: "date", v: todayIso() },
+      { n: "side", l: "Art", t: "select", v: "buy", o: Object.entries(SIDES) }, { n: "units", l: "Stück / Anteile", t: "number", r: true },
+      { n: "price", l: "Kurs (EUR)", t: "number", r: true }, { n: "fees", l: "Gebühren (EUR)", t: "number", v: 0 }, { n: "tax", l: "Steuern (EUR, nur Info)", t: "number" }, { n: "note", l: "Notiz" }],
+    onSubmit: (v) => this.call("add_transaction", { position: v.position, date: v.date, side: v.side, units: Number(v.units), price: Number(v.price),
+      fees: Number(v.fees || 0), ...(v.tax !== "" ? { tax: Number(v.tax) } : {}), note: v.note }) });
+  }
+  do_tx_edit(id) {
+    const t = this.D.transactions[id];
+    this.openForm({ title: "Buchung korrigieren", note: `${this.posLabel(t.position)} · ${SIDES[t.side]} · Status ${t.status}. Nach der Korrektur gilt sie als bestätigt.`, fields: [
+      { n: "date", l: "Datum", t: "date", v: t.date }, { n: "units", l: "Stück / Anteile", t: "number", v: t.units }, { n: "price", l: "Kurs (EUR)", t: "number", v: t.price },
+      { n: "fees", l: "Gebühren (EUR)", t: "number", v: t.fees || 0 }, { n: "note", l: "Notiz", v: t.note || "" },
+      ...(t.side === "sell" && t.slot ? [{ n: "pair", l: "Kaufteil der Umschichtung neu berechnen (wenn nicht bestätigt)", t: "check", v: true }] : [])],
+    onSubmit: (v) => this.call("update_transaction", { id, date: v.date, units: Number(v.units), price: Number(v.price), fees: Number(v.fees || 0), note: v.note, recompute_pair: v.pair !== false }) });
+  }
+  do_tx_del(id) { if (confirm("Diese Buchung wirklich löschen?")) this.call("delete_transaction", { id }).catch(() => {}); }
+  do_plan_new() {
+    this.openForm({ title: "Neuer Plan", note: "Bucht am Fälligkeitstag automatisch mit dem Kurs nach Einstellung (nur Eintrag in FinanzCheck).", fields: [
+      { n: "kind", l: "Art", t: "select", v: "buy", o: Object.entries(KINDS) }, { n: "position", l: "Position (Kauf/Verkauf bzw. Quelle)", t: "select", o: this.posOptions() },
+      { n: "to_position", l: "Ziel-Position (nur Umschichtung)", t: "select", o: this.posOptions(true) },
+      { n: "size_type", l: "Menge als", t: "select", v: "amount", o: [["amount", "Betrag (EUR)"], ["units", "Stückzahl"], ["percent", "Prozent des Bestands"]] }, { n: "size_val", l: "Menge", t: "number", r: true },
+      { n: "mode", l: "Termin", t: "select", v: "recurring", o: [["once", "einmalig"], ["recurring", "wiederkehrend"]] },
+      { n: "date", l: "Datum (nur einmalig)", t: "date", v: todayIso() }, { n: "start", l: "Start (nur wiederkehrend)", t: "date", v: todayIso() },
+      { n: "every", l: "alle N Monate (nur wiederkehrend)", t: "number", v: 1 }, { n: "day", l: "Tag im Monat", t: "number", v: 1 }, { n: "end", l: "Ende (optional)", t: "date" },
+      { n: "price_mode", l: "Kurs", t: "select", v: "close_same_day", o: Object.entries(MODES) }, { n: "fees", l: "Gebühren je Buchung (EUR)", t: "number", v: 0 }],
+    onSubmit: (v) => {
+      const d = { kind: v.kind, position: v.position, size: { [v.size_type]: Number(v.size_val) }, price_mode: v.price_mode, fees: Number(v.fees || 0) };
+      if (v.kind === "switch") d.to_position = v.to_position;
+      if (v.mode === "once") d.date = v.date; else { d.rhythm = { every: Number(v.every), from: v.start.slice(0, 7) }; d.day = Number(v.day); d.start = v.start; if (v.end) d.end = v.end; }
+      return this.call("add_plan", d);
+    } });
+  }
+  do_plan_edit(id) {
+    const p = this.D.plans[id];
+    this.openForm({ title: "Plan bearbeiten", note: "Bereits gebuchte Termine bleiben unverändert.", fields: [
+      { n: "size_type", l: "Menge als", t: "select", v: Object.keys(p.size)[0], o: [["amount", "Betrag (EUR)"], ["units", "Stückzahl"], ["percent", "Prozent"]] }, { n: "size_val", l: "Menge", t: "number", v: Object.values(p.size)[0] },
+      { n: "price_mode", l: "Kurs", t: "select", v: p.price_mode || "close_same_day", o: Object.entries(MODES) },
+      { n: "overrides", l: "Einzeltermine (JSON)", t: "area", v: JSON.stringify(p.overrides || {}), h: 'z. B. {"2026-12-01": {"amount": 300}, "2027-01-01": null} – null überspringt den Termin' }],
+    onSubmit: (v) => { let ov; try { ov = JSON.parse(v.overrides || "{}"); } catch (e) { throw new Error("Einzeltermine: kein gültiges JSON"); }
+      return this.call("update_plan", { id, size: { [v.size_type]: Number(v.size_val) }, price_mode: v.price_mode, overrides: ov }); } });
+  }
+  do_plan_arch(id) { this.call("update_plan", { id, archived: !this.D.plans[id].archived }).catch(() => {}); }
+
+  /* ---------- Aktionen: Konten ---------- */
+  do_acc_new() { this.accForm(null); }
+  do_acc_edit(id) { this.accForm(id); }
+  accForm(id) {
+    const a = id ? this.D.accounts[id] : null;
+    this.openForm({ title: a ? "Konto bearbeiten" : "Neues Konto", fields: [
+      { n: "name", l: "Bezeichnung", v: a?.name, r: true }, { n: "bank", l: "Bank", v: a?.bank || "" }, { n: "number", l: "Kontonummer / IBAN", v: a?.number || "" },
+      { n: "owner", l: "Inhaber", v: a?.owner || "" }, { n: "kind", l: "Art (z. B. Sparkonto)", v: a?.kind || "" },
+      ...(a ? [] : [{ n: "balance", l: "Aktueller Stand (EUR)", t: "number" }, { n: "date", l: "Stand vom", t: "date", v: todayIso() }])],
+    onSubmit: (v) => this.call(a ? "update_account" : "add_account", { ...(a ? { id } : {}), name: v.name, ...(v.bank ? { bank: v.bank } : {}), ...(v.number ? { number: v.number } : {}),
+      ...(v.owner ? { owner: v.owner } : {}), ...(v.kind ? { kind: v.kind } : {}), ...(!a && v.balance !== "" ? { balance: Number(v.balance), date: v.date } : {}) }) });
+  }
+  do_acc_arch(id) { if (confirm("Konto archivieren? Es zählt dann nicht mehr in Summen und Verläufen.")) this.call("update_account", { id, archived: true }).catch(() => {}); }
+  do_bal_new(id) {
+    const a = this.D.account_summary.accounts.find((x) => x.id === id);
+    this.openForm({ title: `Neuer Stand: ${a.name}`, note: `Bisher ${eur(a.balance)} vom ${dateDe(a.balance_date)}. Der alte Stand bleibt im Verlauf erhalten.`, fields: [
+      { n: "date", l: "Stand vom", t: "date", v: todayIso() }, { n: "balance", l: "Kontostand (EUR)", t: "number", r: true }],
+    onSubmit: (v) => this.call("set_balance", { account: id, date: v.date, balance: Number(v.balance) }) });
+  }
+  do_bal_hist(id) {
+    const a = this.D.account_summary.accounts.find((x) => x.id === id);
+    this.showInfo(`Verlauf: ${a.name}`, table([["Datum"], ["Stand", "r"], [""]], [...a.history].reverse().map((h) => [dateDe(h.date), eur(h.balance), `<button class="b d" data-act="bal-del" data-id="${id}" data-date="${h.date}">Löschen</button>`])));
+  }
+  do_bal_del(id, el) { /* wird in _onClick über dataset.date erreicht */ }
+
+  /* ---------- Aktionen: Kontoauszug-Upload (PDF oder CSV) ---------- */
+  do_upload_pdf() {
+    const inp = document.createElement("input");
+    inp.type = "file"; inp.accept = ".pdf,.csv,.txt,application/pdf,text/csv"; inp.multiple = true;
+    inp.addEventListener("change", () => this.uploadFiles(Array.from(inp.files || [])));
+    inp.click();
+  }
+  async postUpload(files, extra = {}) {
+    const fd = new FormData();
+    for (const f of files) fd.append("file", f, f.name);
+    for (const [k, v] of Object.entries(extra)) fd.append(k, v);
+    const resp = this._hass.fetchWithAuth
+      ? await this._hass.fetchWithAuth("/api/finanzcheck/upload", { method: "POST", body: fd })
+      : await fetch("/api/finanzcheck/upload", { method: "POST", body: fd, headers: { Authorization: `Bearer ${this._hass.auth.data.access_token}` } });
+    return resp.json();
+  }
+  async uploadFiles(files) {
+    if (!files.length) return;
+    const pdfs = files.filter((f) => /\.pdf$/i.test(f.name || ""));
+    if (pdfs.length && pdfs.length < files.length) { this.toast("Bitte entweder nur PDF- oder nur CSV-Dateien wählen", true); return; }
+    if (!pdfs.length) return this.uploadCsv(files);
+    this.toast("Kontoauszug wird gelesen und geprüft …");
+    let r;
+    try { r = await this.postUpload(files); } catch (e) { this.toast(e.message || "Upload fehlgeschlagen", true); return; }
+    return this.finishUpload(r);
+  }
+  async finishUpload(r) {
+    const list = (items) => (items && items.length ? `<ul>${items.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : "");
+    const flag = (v, bad) => (v === null || v === undefined ? "nicht geprüft" : v ? "ok" : bad);
+    const st = table([["Datei"], ["Zeitraum"], ["Umsätze", "r"], ["Saldo"], ["Anschluss"]],
+      (r.statements || []).map((s) => [esc(String(s.datei).slice(0, 36)), `${dateDe(s.von)} – ${dateDe(s.bis)}`, String(s.anzahl), flag(s.saldo_ok, "ABWEICHUNG"), flag(s.anschluss_ok, "LÜCKE")]));
+    if (!r.ok) {
+      this.showInfo("Kontoauszug abgelehnt (nichts gespeichert)", `${r.error ? `<div class="err">${esc(r.error)}</div>` : ""}${list(r.problems)}${r.statements ? st : ""}`);
+      return;
+    }
+    let dry = null;
+    try { dry = await this.call("import_bookings", { dry_run: true }); } catch (e) { return; }
+    this.showInfo("Kontoauszug geprüft", `${st}${r.hinweise && r.hinweise.length ? `<div class="err">Hinweis:</div>${list(r.hinweise)}` : ""}
+      <h3>Probelauf Import</h3><pre>${esc(JSON.stringify(dry, null, 1))}</pre>
+      ${dry.neu ? btn("Jetzt importieren", "bimport-real", {}, "p") : '<div class="muted">Keine neuen Umsätze: dieser Auszug ist schon importiert.</div>'}`);
+  }
+
+  /* CSV: Spalten automatisch erkennen, im Dialog korrigieren, dann wie beim PDF prüfen und importieren */
+  async uploadCsv(files, mapping) {
+    this.toast("CSV wird gelesen …");
+    let r;
+    try { r = await this.postUpload(files, { preview: "1", ...(mapping ? { mapping: JSON.stringify(mapping) } : {}) }); } catch (e) { this.toast(e.message || "Upload fehlgeschlagen", true); return; }
+    this._csv = { files };
+    this.shadowRoot.querySelectorAll(".overlay").forEach((o) => o.remove());
+    const a = r.analysis;
+    if (!a || !a.columns) {
+      this.showInfo("CSV nicht lesbar (nichts gespeichert)", `<div class="err">${esc(r.error || (r.problems || []).join(" "))}</div>`);
+      return;
+    }
+    const labels = r.field_labels || {};
+    const colOpts = (sel) => `<option value="">– nicht verwenden –</option>${a.columns.map((c, i) => `<option value="${i}" ${sel === i ? "selected" : ""}>${i + 1}: ${esc(c || "(leer)")}</option>`).join("")}`;
+    const sel = (f) => {
+      const v = a.fields[f];
+      if (Array.isArray(v)) return `<select data-field="${f}" data-multi="${esc(JSON.stringify(v))}"><option value="multi" selected>Spalten ${v.map((i) => i + 1).join(" + ")}</option>${colOpts(-1)}</select>`;
+      return `<select data-field="${f}">${colOpts(v)}</select>`;
+    };
+    const rows = (r.field_order || []).map((f) => `<tr><td>${esc(labels[f] || f)}</td><td>${sel(f)}</td></tr>`).join("");
+    const problems = (a.problems || []).length ? `<div class="err">${(a.problems || []).map(esc).join("<br>")}</div>` : "";
+    const src = { auto: "automatisch erkannt", profil: "aus gemerkter Zuordnung", manuell: "von Hand gesetzt" }[a.mapping_source] || "";
+    const prev = table(a.columns.map((c) => [esc(String(c).slice(0, 18))]), (a.preview || []).map((row) => a.columns.map((_, i) => esc(String(row[i] ?? "").slice(0, 24)))));
+    const names = (files || []).map((f) => esc(f.name)).join(", ");
+    this.showInfo("CSV-Import: Spalten zuordnen", `<div class="muted">Datei: ${names} · Zuordnung ${src}. Kodierung ${esc(a.encoding || "")}, Trennzeichen „${esc(a.delimiter === "\t" ? "Tab" : a.delimiter || "")}“.</div>
+      <h3>Erste Zeilen der Datei</h3><div style="overflow:auto">${prev}</div>
+      <h3>Zuordnung</h3><table>${rows}</table>
+      <div class="bar"><label>Datumsformat <select data-opt="date_order"><option value="dmy" ${a.options.date_order !== "mdy" ? "selected" : ""}>Tag.Monat.Jahr</option><option value="mdy" ${a.options.date_order === "mdy" ? "selected" : ""}>Monat/Tag/Jahr</option></select></label>
+      <label><input type="checkbox" data-opt="invert" ${a.options.invert ? "checked" : ""}> Vorzeichen umkehren (Ausgaben stehen positiv in der Datei)</label></div>
+      ${problems}
+      ${a.count ? `<div class="muted"><b>${a.count}</b> Umsätze von ${dateDe(a.von)} bis ${dateDe(a.bis)}, Summe ${eur(a.summe)}. Salden gibt es in CSV-Dateien meist nicht; sie werden nicht geprüft. Doppelte Umsätze erkennt der Import.</div>` : ""}
+      <div class="bar">${btn("Neu prüfen", "csv-recheck")}${r.ok ? btn("Importdatei erstellen + Probelauf", "csv-go", {}, "p") : ""}</div>`);
+  }
+  readCsvMapping() {
+    const ov = Array.from(this.shadowRoot.querySelectorAll(".overlay")).pop();
+    const fields = {};
+    ov.querySelectorAll("select[data-field]").forEach((s) => {
+      if (s.value === "") return;
+      fields[s.dataset.field] = s.value === "multi" ? JSON.parse(s.dataset.multi) : Number(s.value);
+    });
+    return { fields, options: { date_order: ov.querySelector('[data-opt="date_order"]').value, invert: ov.querySelector('[data-opt="invert"]').checked } };
+  }
+  do_csv_recheck() { this.uploadCsv(this._csv.files, this.readCsvMapping()); }
+  async do_csv_go() {
+    const mapping = this.readCsvMapping();
+    let r;
+    try { r = await this.postUpload(this._csv.files, { mapping: JSON.stringify(mapping) }); } catch (e) { this.toast(e.message || "Upload fehlgeschlagen", true); return; }
+    this.shadowRoot.querySelectorAll(".overlay").forEach((o) => o.remove());
+    return this.finishUpload(r);
+  }
+
+  /* ---------- Aktionen: Umsätze ---------- */
+  async do_booking_quick() {
+    const g = (id) => this.shadowRoot.querySelector("#" + id);
+    const desc = g("q_desc")?.value.trim(), amount = Number(String(g("q_amount")?.value || "").replace(",", "."));
+    if (!desc || !(amount > 0)) { this.toast("Bitte Beschreibung und einen Betrag größer 0 eingeben", true); return; }
+    const data = { description: desc, amount, date: g("q_date").value, direction: g("q_dir").value };
+    if (g("q_cat").value) data.category = g("q_cat").value;
+    this._month = data.date.slice(0, 7);
+    try { await this.call("add_booking", data); this.toast("Gespeichert"); } catch (e) { /* Toast kam schon */ }
+  }
+  itemOptionsAll() { return [["", "– kein Posten –"], ...Object.entries(this.D.items).filter(([, i]) => !i.archived).sort((a, b) => a[1].name.localeCompare(b[1].name)).map(([id, i]) => [id, i.name])]; }
+  do_booking_edit(id) {
+    const b = this.D.bookings[id], cats = [["", "– keine –"], ...this.catOptions()];
+    const accs = [["", "– kein Konto –"], ...Object.entries(this.D.accounts).filter(([, a]) => !a.archived).map(([aid, a]) => [aid, a.name])];
+    const manual = b.source === "manual";
+    this.openForm({ title: "Umsatz bearbeiten", note: manual ? "Manuell erfasster Umsatz" : `Bank-Umsatz vom ${dateDe(b.date)}: ${eur(b.amount)} (nur Zuordnung und Notiz änderbar)`, fields: [
+      ...(manual ? [{ n: "description", l: "Beschreibung", v: b.counterparty }, { n: "amount", l: "Betrag (positiv)", t: "number", v: Math.abs(b.amount) },
+        { n: "direction", l: "Art", t: "select", v: b.amount < 0 ? "expense" : "income", o: [["expense", "Ausgabe"], ["income", "Einnahme"]] }, { n: "date", l: "Datum", t: "date", v: b.date }] : []),
+      { n: "category", l: "Kategorie", t: "select", v: b.category || "", o: cats },
+      { n: "item", l: "Fixposten (Ist kommt dann aus diesem Umsatz)", t: "select", v: b.item || "", o: this.itemOptionsAll() },
+      { n: "kind", l: "Art der Buchung", t: "select", v: b.kind || "normal", o: [["normal", "normal"], ["transfer", "Umbuchung auf eigenes Konto"]] },
+      { n: "account", l: "Zielkonto (nur Umbuchung)", t: "select", v: b.account || "", o: accs }, { n: "note", l: "Notiz", v: b.note || "" }],
+    onSubmit: (v) => this.call("update_booking", { id, ...(manual ? { description: v.description, amount: Number(v.amount), direction: v.direction, date: v.date } : {}),
+      category: v.category || null, item: v.item || null, kind: v.kind, account: v.account || null, note: v.note }) });
+  }
+  do_booking_del(id) { if (confirm("Diesen Umsatz wirklich löschen? (Bank-Umsätze kommen beim nächsten Import wieder, wenn die Datei erneut eingelesen wird.)")) this.call("delete_booking", { id }).catch(() => {}); }
+  do_booking_rule(id) {
+    const b = this.D.bookings[id], fold = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+    this.openForm({ title: "Regel aus diesem Umsatz", note: "Künftige Umsätze (Import) und „Regeln neu anwenden“ nutzen diese Regel. Deine Regeln haben Vorrang vor den Standardregeln.", fields: [
+      { n: "pattern", l: "Wenn Gegenseite/Verwendungszweck enthält", v: fold(b.counterparty).slice(0, 30), r: true, h: "Groß-/Kleinschreibung und Umlaute egal; ein Teil des Namens reicht" },
+      { n: "category", l: "Kategorie", t: "select", v: b.category || "", o: [["", "– keine –"], ...this.catOptions()] },
+      { n: "item", l: "oder Fixposten", t: "select", v: b.item || "", o: this.itemOptionsAll() },
+      { n: "sign", l: "gilt für", t: "select", v: b.amount < 0 ? "out" : "in", o: [["out", "nur Ausgaben"], ["in", "nur Einnahmen"], ["", "alle"]] }],
+    onSubmit: async (v) => {
+      if (!v.category && !v.item) throw new Error("Bitte Kategorie oder Fixposten wählen");
+      await this.call("add_rule", { pattern: v.pattern, ...(v.category ? { category: v.category } : {}), ...(v.item ? { item: v.item } : {}), ...(v.sign ? { sign: v.sign } : {}) });
+      const r = await this.call("apply_rules", {});
+      this.toast(`Regel gespeichert, ${r.geaendert} Umsätze neu zugeordnet`);
+    } });
+  }
+  do_rule_del(id) { if (confirm("Regel löschen?")) this.call("delete_rule", { id }).catch(() => {}); }
+  async do_rules_apply() { try { const r = await this.call("apply_rules", {}); this.toast(`${r.geaendert} von ${r.geprueft} Umsätzen neu zugeordnet`); } catch (e) { /* Toast kam schon */ } }
+  async do_transfers_dry() {
+    try { const r = await this.call("post_transfers", { dry_run: true });
+      this.showInfo("Umbuchungen verbuchen (Probelauf)", `<div class="muted">Es werden nur Umbuchungen verbucht, die <b>neuer</b> sind als der zuletzt eingetragene Kontostand. „enthalten“ = steckt schon im Stand.</div><pre>${esc(JSON.stringify(r, null, 1))}</pre>${r.verbuchen ? btn("Jetzt verbuchen", "transfers-real", {}, "p") : ""}`);
+    } catch (e) { /* Toast kam schon */ }
+  }
+  async do_transfers_real() { try { const r = await this.call("post_transfers", { dry_run: false }); this.shadowRoot.querySelectorAll(".overlay").forEach((o) => o.remove()); this.toast(`${r.verbuchen || 0} Umbuchungen verbucht`); } catch (e) { /* Toast kam schon */ } }
+  async do_bimport_dry() {
+    try { const r = await this.call("import_bookings", { dry_run: true });
+      this.showInfo("Kontoauszug-Import (Probelauf)", `<pre>${esc(JSON.stringify(r, null, 1))}</pre>${r.neu ? btn("Jetzt importieren", "bimport-real", {}, "p") : ""}`);
+    } catch (e) { /* Toast kam schon */ }
+  }
+  async do_bimport_real() {
+    if (!confirm("Kontoumsätze jetzt wirklich importieren? Die Importdatei wird danach gelöscht.")) return;
+    try { const r = await this.call("import_bookings", { dry_run: false }); this.shadowRoot.querySelectorAll(".overlay").forEach((o) => o.remove()); this.showInfo("Import", `<pre>${esc(JSON.stringify(r, null, 1))}</pre>`); } catch (e) { /* Toast kam schon */ }
+  }
+
+  /* ---------- Aktionen: Kurse & Import ---------- */
+  async do_refresh() {
+    this.toast("Kurse werden abgerufen …");
+    try { const r = await this.call("refresh_prices", {});
+      this.showInfo("Kursabruf", `<pre>${esc(Object.entries(r.report || {}).map(([id, m]) => `${this.D.positions[id]?.name || id}: ${m}`).join("\n") || "Keine Positionen mit ISIN.")}</pre><div class="muted">${r.booked || 0} Plan-Buchungen erzeugt.</div>`);
+    } catch (e) { /* Toast kam schon */ }
+  }
+  async do_stats() { try { const r = await this.call("rebuild_statistics", {}); this.showInfo("Statistik", `<pre>${esc(JSON.stringify(r.points || {}, null, 1))}</pre>`); } catch (e) {} }
+  async do_import_dry() { try { const r = await this._hass.callWS({ type: "finanzcheck/call", service: "import_plan", data: { dry_run: true } }); this.showInfo("Import – Probelauf", `<pre>${esc(JSON.stringify(r, null, 1))}</pre>`); } catch (e) { this.toast(e.message || "Fehler", true); } }
+  async do_import_real() {
+    if (!confirm("Importplan jetzt wirklich einspielen? Die Plan-Datei wird danach gelöscht.")) return;
+    try { const r = await this.call("import_plan", { dry_run: false }); this.showInfo("Import", `<pre>${esc(JSON.stringify(r, null, 1))}</pre>`); } catch (e) {}
+  }
+}
+
+/* Klick auf „Löschen“ im Verlauf-Dialog trägt das Datum im data-Attribut: separat behandeln */
+const origClick = FinanzCheckPanel.prototype._onClick;
+FinanzCheckPanel.prototype._onClick = function (e) {
+  const el = e.target.closest('[data-act="bal-del"]');
+  if (el) {
+    if (confirm("Diesen Stand aus dem Verlauf löschen?")) {
+      this.call("delete_balance", { account: el.dataset.id, date: el.dataset.date }).then(() => this.shadowRoot.querySelectorAll(".overlay").forEach((o) => o.remove())).catch(() => {});
+    }
+    return;
+  }
+  return origClick.call(this, e);
+};
+
+if (!customElements.get("finanzcheck-panel")) customElements.define("finanzcheck-panel", FinanzCheckPanel);

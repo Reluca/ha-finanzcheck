@@ -1,0 +1,24 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "FinanzCheck",
+        "description": "Richtet den privaten FinanzCheck ein. Die Pflege erfolgt über Services und das Admin-Panel."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "FinanzCheck ist bereits eingerichtet."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "FinanzCheck – freigegebene Benutzer",
+        "description": "Administratoren haben immer Zugriff. Hier legst du zusätzlich fest, welche normalen Benutzer FinanzCheck (Seitenleiste, Dienste, Upload, Monatskarte) mit vollen Rechten nutzen dürfen.",
+        "data": {
+          "allowed_users": "Freigegebene Benutzer"
+        }
+      }
+    }
+  }
+}

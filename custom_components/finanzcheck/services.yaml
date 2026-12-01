@@ -1,0 +1,249 @@
+add_category:
+  fields:
+    auto_actual: {selector: {boolean: {}}}
+    name: {required: true, selector: {text: {}}}
+    direction: {required: true, example: expense, selector: {text: {}}}
+    group: {selector: {text: {}}}
+    icon: {selector: {icon: {}}}
+    color: {selector: {text: {}}}
+    extra_fields: {selector: {object: {}}}
+update_category:
+  fields:
+    auto_actual: {selector: {boolean: {}}}
+    id: {required: true, selector: {text: {}}}
+    name: {selector: {text: {}}}
+    group: {selector: {text: {}}}
+    icon: {selector: {icon: {}}}
+    color: {selector: {text: {}}}
+    extra_fields: {selector: {object: {}}}
+    archived: {selector: {boolean: {}}}
+add_item:
+  fields:
+    auto_actual: {selector: {boolean: {}}}
+    name: {required: true, selector: {text: {}}}
+    category: {required: true, selector: {text: {}}}
+    amount: {required: true, selector: {number: {mode: box, min: 0, step: 0.01}}}
+    amount_from: {required: true, example: "2026-01", selector: {text: {}}}
+    rhythm: {required: true, example: '{"every": 1}', selector: {object: {}}}
+    due_day: {example: "1", selector: {text: {}}}
+    direction: {selector: {text: {}}}
+    start: {selector: {text: {}}}
+    end: {selector: {text: {}}}
+    extra: {selector: {object: {}}}
+    note: {selector: {text: {}}}
+update_item:
+  fields:
+    auto_actual: {selector: {boolean: {}}}
+    due_day: {example: "1", selector: {text: {}}}
+    id: {required: true, selector: {text: {}}}
+    name: {selector: {text: {}}}
+    category: {selector: {text: {}}}
+    rhythm: {selector: {object: {}}}
+    start: {selector: {text: {}}}
+    end: {selector: {text: {}}}
+    extra: {selector: {object: {}}}
+    note: {selector: {text: {}}}
+    archived: {selector: {boolean: {}}}
+set_amount:
+  fields:
+    id: {required: true, selector: {text: {}}}
+    amount_from: {required: true, example: "2026-07", selector: {text: {}}}
+    amount: {required: true, selector: {number: {mode: box, min: 0, step: 0.01}}}
+set_actual:
+  fields:
+    id: {required: true, selector: {text: {}}}
+    month: {required: true, example: "2026-11", selector: {text: {}}}
+    amount: {selector: {number: {mode: box, step: 0.01}}}
+get_month:
+  fields:
+    month: {required: true, example: "2026-11", selector: {text: {}}}
+list_data: {}
+add_depot:
+  fields:
+    name: {required: true, selector: {text: {}}}
+    owners: {required: true, example: '["Anna", "Ben"]', selector: {object: {}}}
+    number: {selector: {text: {}}}
+    bank: {selector: {text: {}}}
+    kind: {selector: {text: {}}}
+update_depot:
+  fields:
+    id: {required: true, selector: {text: {}}}
+    name: {selector: {text: {}}}
+    owners: {selector: {object: {}}}
+    number: {selector: {text: {}}}
+    bank: {selector: {text: {}}}
+    kind: {selector: {text: {}}}
+    archived: {selector: {boolean: {}}}
+add_position:
+  fields:
+    depot: {selector: {text: {}}}
+    ud: {selector: {text: {}}}
+    group: {selector: {text: {}}}
+    hist_pnl: {selector: {number: {mode: box, step: 0.01}}}
+    name: {required: true, selector: {text: {}}}
+    isin: {selector: {text: {}}}
+    asset_class: {selector: {text: {}}}
+    owner: {selector: {text: {}}}
+update_position:
+  fields:
+    depot: {selector: {text: {}}}
+    ud: {selector: {text: {}}}
+    group: {selector: {text: {}}}
+    hist_pnl: {selector: {number: {mode: box, step: 0.01}}}
+    symbol: {selector: {text: {}}}
+    id: {required: true, selector: {text: {}}}
+    name: {selector: {text: {}}}
+    isin: {selector: {text: {}}}
+    asset_class: {selector: {text: {}}}
+    owner: {selector: {text: {}}}
+    archived: {selector: {boolean: {}}}
+set_price:
+  fields:
+    position: {required: true, selector: {text: {}}}
+    date: {required: true, example: "2026-11-28", selector: {text: {}}}
+    price: {required: true, selector: {number: {mode: box, min: 0, step: any}}}
+add_transaction:
+  fields:
+    position: {required: true, selector: {text: {}}}
+    date: {required: true, example: "2026-01-15", selector: {text: {}}}
+    side: {required: true, selector: {select: {options: [buy, sell]}}}
+    units: {required: true, selector: {number: {mode: box, min: 0, step: any}}}
+    price: {required: true, selector: {number: {mode: box, min: 0, step: any}}}
+    fees: {selector: {number: {mode: box, min: 0, step: 0.01}}}
+    tax: {selector: {number: {mode: box, step: 0.01}}}
+    note: {selector: {text: {}}}
+update_transaction:
+  fields:
+    id: {required: true, selector: {text: {}}}
+    date: {selector: {text: {}}}
+    units: {selector: {number: {mode: box, min: 0, step: any}}}
+    price: {selector: {number: {mode: box, min: 0, step: any}}}
+    fees: {selector: {number: {mode: box, min: 0, step: 0.01}}}
+    note: {selector: {text: {}}}
+    recompute_pair: {default: true, selector: {boolean: {}}}
+delete_transaction:
+  fields:
+    id: {required: true, selector: {text: {}}}
+add_plan:
+  fields:
+    kind: {required: true, selector: {select: {options: [buy, sell, switch]}}}
+    position: {required: true, selector: {text: {}}}
+    to_position: {selector: {text: {}}}
+    size: {required: true, example: '{"amount": 150}', selector: {object: {}}}
+    date: {selector: {text: {}}}
+    rhythm: {example: '{"every": 1}', selector: {object: {}}}
+    day: {selector: {number: {mode: box, min: 1, max: 31}}}
+    start: {selector: {text: {}}}
+    end: {selector: {text: {}}}
+    price_mode: {selector: {select: {options: [close_same_day, close_prev_day, current]}}}
+    overrides: {selector: {object: {}}}
+    fees: {selector: {number: {mode: box, min: 0, step: 0.01}}}
+update_plan:
+  fields:
+    id: {required: true, selector: {text: {}}}
+    size: {selector: {object: {}}}
+    to_position: {selector: {text: {}}}
+    date: {selector: {text: {}}}
+    rhythm: {selector: {object: {}}}
+    day: {selector: {number: {mode: box, min: 1, max: 31}}}
+    start: {selector: {text: {}}}
+    end: {selector: {text: {}}}
+    price_mode: {selector: {select: {options: [close_same_day, close_prev_day, current]}}}
+    overrides: {selector: {object: {}}}
+    fees: {selector: {number: {mode: box, min: 0, step: 0.01}}}
+    archived: {selector: {boolean: {}}}
+run_plans:
+  fields:
+    upto: {example: "2026-12-01", selector: {text: {}}}
+get_portfolio: {}
+refresh_prices:
+  fields:
+    position: {selector: {text: {}}}
+add_account:
+  fields:
+    name: {required: true, selector: {text: {}}}
+    bank: {selector: {text: {}}}
+    number: {selector: {text: {}}}
+    owner: {selector: {text: {}}}
+    kind: {example: Sparkonto, selector: {text: {}}}
+    balance: {selector: {number: {mode: box, step: 0.01}}}
+    date: {selector: {text: {}}}
+update_account:
+  fields:
+    id: {required: true, selector: {text: {}}}
+    name: {selector: {text: {}}}
+    bank: {selector: {text: {}}}
+    number: {selector: {text: {}}}
+    owner: {selector: {text: {}}}
+    kind: {selector: {text: {}}}
+    archived: {selector: {boolean: {}}}
+set_balance:
+  fields:
+    account: {required: true, selector: {text: {}}}
+    balance: {required: true, selector: {number: {mode: box, step: 0.01}}}
+    date: {example: "2026-11-29", selector: {text: {}}}
+delete_balance:
+  fields:
+    account: {required: true, selector: {text: {}}}
+    date: {required: true, selector: {text: {}}}
+get_accounts:
+  fields:
+    upto: {selector: {text: {}}}
+rebuild_statistics: {}
+import_plan:
+  fields:
+    dry_run: {default: true, selector: {boolean: {}}}
+    delete_file: {default: true, selector: {boolean: {}}}
+set_pnl_start:
+  fields:
+    date: {required: true, example: "2026-11-29", selector: {text: {}}}
+add_booking:
+  fields:
+    description: {required: true, example: "Einkaufen Edeka", selector: {text: {}}}
+    amount: {required: true, selector: {number: {mode: box, min: 0, step: 0.01}}}
+    date: {required: true, example: "2026-11-20", selector: {text: {}}}
+    direction: {selector: {select: {options: [expense, income]}}}
+    category: {selector: {text: {}}}
+    note: {selector: {text: {}}}
+update_booking:
+  fields:
+    id: {required: true, selector: {text: {}}}
+    description: {selector: {text: {}}}
+    amount: {selector: {number: {mode: box, min: 0, step: 0.01}}}
+    direction: {selector: {select: {options: [expense, income]}}}
+    date: {selector: {text: {}}}
+    category: {selector: {text: {}}}
+    item: {selector: {text: {}}}
+    kind: {selector: {select: {options: [normal, transfer]}}}
+    account: {selector: {text: {}}}
+    note: {selector: {text: {}}}
+delete_booking:
+  fields:
+    id: {required: true, selector: {text: {}}}
+add_rule:
+  fields:
+    pattern: {required: true, example: "edeka", selector: {text: {}}}
+    category: {selector: {text: {}}}
+    item: {selector: {text: {}}}
+    sign: {selector: {select: {options: [out, in]}}}
+    fallback: {selector: {boolean: {}}, description: "Nur anwenden, wenn kein Fixposten passt (vor den Standardregeln). Mehrere Muster mit | trennen."}
+update_rule:
+  fields:
+    id: {required: true, selector: {text: {}}}
+    pattern: {selector: {text: {}}}
+    category: {selector: {text: {}}}
+    item: {selector: {text: {}}}
+    sign: {selector: {select: {options: [out, in]}}}
+    fallback: {selector: {boolean: {}}, description: "Nur anwenden, wenn kein Fixposten passt (vor den Standardregeln). Mehrere Muster mit | trennen."}
+    archived: {selector: {boolean: {}}}
+delete_rule:
+  fields:
+    id: {required: true, selector: {text: {}}}
+apply_rules: {}
+import_bookings:
+  fields:
+    dry_run: {default: true, selector: {boolean: {}}}
+    delete_file: {default: true, selector: {boolean: {}}}
+post_transfers:
+  fields:
+    dry_run: {default: true, selector: {boolean: {}}}

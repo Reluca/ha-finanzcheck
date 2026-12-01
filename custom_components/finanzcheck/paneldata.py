@@ -1,0 +1,69 @@
+"""Datenaufbereitung für das Admin-Panel (ohne Home-Assistant-Abhängigkeit).
+
+Das Panel ist nur für Admins erreichbar (Seitenleiste require_admin + Websocket require_admin).
+Deshalb enthält die Antwort auch die vollständigen Depot- und Kontonummern.
+"""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+from typing import Any
+
+from . import accounts, bookings, depot, rhythm, series, snapshot
+
+HISTORY_DAYS = 400
+
+
+def _history(store: Any, today: date) -> dict[str, list[list[Any]]]:
+    daily = series.compute_daily(
+        store.accounts, store.balances, store.positions, store.transactions, store.prices, today, store.depots,
+        getattr(store, "pnl_start", None),
+    )
+    cutoff = (today - timedelta(days=HISTORY_DAYS)).isoformat()
+    keep = ("net_worth", "accounts_total", "portfolio_value")
+    return {k: [[d.isoformat(), v] for d, v in pts if d.isoformat() >= cutoff] for k, pts in daily.items() if k in keep}
+
+
+def build_data(store: Any, month: str, today: date) -> dict[str, Any]:
+    snap = snapshot.compute(store, today)
+    snap["price_date"] = snap["price_date"].isoformat() if snap["price_date"] else None
+    last_prices = {
+        pid: {"date": max(h), "price": h[max(h)]} for pid, h in store.prices.items() if h
+    }
+    actuals = {k.split("|")[0]: v for k, v in store.actuals.items() if k.endswith("|" + month)}
+    portfolio = depot.portfolio(
+        store.positions, list(store.transactions.values()), store.prices, store.depots,
+        getattr(store, "pnl_start", None),
+    )
+    live = getattr(store, "price_live", {})
+    for row in portfolio["positions"]:  # Kurs von heute nur ein Zwischenstand?
+        v = live.get(row["id"])
+        row["price_live"] = v["time"] if v and v.get("day") == row["last_price_date"] else None
+    return {
+        "today": today.isoformat(),
+        "month": month,
+        "categories": store.categories,
+        "items": store.items,
+        "actuals": actuals,
+        "month_summary": rhythm.month_summary(
+            store.items, store.actuals, month, today, store.categories,
+            bookings.bank_actuals(getattr(store, "bookings", {}), store.items),
+        ),
+        "bookings": {
+            bid: {**{k: v for k, v in b.items() if k not in ("iban", "valuta", "key")}, "purpose": (b.get("purpose") or "")[:180]}
+            for bid, b in getattr(store, "bookings", {}).items()
+        },
+        "rules": getattr(store, "rules", {}),
+        "booking_overview": bookings.month_overview(getattr(store, "bookings", {}), month),
+        "depots": store.depots,
+        "positions": store.positions,
+        "last_prices": last_prices,
+        "transactions": store.transactions,
+        "plans": store.plans,
+        "accounts": store.accounts,
+        "account_summary": accounts.summary(store.accounts, store.balances),
+        "pnl_start": getattr(store, "pnl_start", None),
+        "portfolio": portfolio,
+        "snapshot": snap,
+        "history": _history(store, today),
+    }
