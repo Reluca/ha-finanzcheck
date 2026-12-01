@@ -176,5 +176,97 @@ class DemoTest(unittest.TestCase):
         self.assertIsNone(s.pnl_start)
 
 
+class EnglishTest(unittest.TestCase):
+    def test_starter_pack_in_english(self):
+        s = new_store()
+        r = ob.apply_starter(s, language="en")
+        self.assertEqual(r["angelegt"], len(bk.CATEGORIES))
+        names = {c["name"] for c in s.categories.values()}
+        self.assertIn("Groceries", names)
+        self.assertIn("Salary", names)
+        self.assertNotIn("Lebensmittel", names)
+        self.assertEqual(s.settings["language"], "en")
+        # Richtung und Symbol stimmen
+        by = {c["name"]: c for c in s.categories.values()}
+        self.assertEqual(by["Salary"]["direction"], "income")
+        self.assertEqual(by["Groceries"]["icon"], "mdi:cart")
+        # zweiter Lauf, auch mit deutschen Namen: nichts doppelt
+        self.assertEqual(ob.apply_starter(s, ["Lebensmittel", "Gehalt"])["angelegt"], 0)
+        self.assertEqual(ob.apply_starter(s, ["Groceries"])["angelegt"], 0)
+        self.assertEqual(len(s.categories), len(bk.CATEGORIES))
+
+    def test_german_stays_default(self):
+        s = new_store()
+        ob.apply_starter(s, ["Lebensmittel"])
+        self.assertEqual([c["name"] for c in s.categories.values()], ["Lebensmittel"])
+        self.assertEqual(s.language, "de")
+
+    def test_rules_find_english_categories(self):
+        """Die Standardregeln nennen deutsche Namen; sie müssen die englisch benannte Kategorie finden statt eine zweite anzulegen."""
+        s = new_store()
+        ob.apply_starter(s, ["Lebensmittel"], language="en")
+        cid = next(iter(s.categories))
+        self.assertEqual(s.category_by_name("Lebensmittel"), cid)
+        self.assertEqual(s.category_by_name("Groceries"), cid)
+        self.assertEqual(s.category_by_name("groceries"), cid)
+        self.assertEqual(len(s.categories), 1)
+
+    def test_missing_category_is_created_in_installation_language(self):
+        s = new_store()
+        s.set_language("en")
+        s.category_by_name("Sonstige Ausgaben")
+        self.assertEqual([c["name"] for c in s.categories.values()], ["Other expenses"])
+        s2 = new_store()
+        s2.category_by_name("Sonstige Ausgaben")
+        self.assertEqual([c["name"] for c in s2.categories.values()], ["Sonstige Ausgaben"])
+
+    def test_own_category_names_are_not_translated(self):
+        s = new_store()
+        s.set_language("en")
+        cid = s.category_by_name("Hundesteuer")
+        self.assertEqual(s.categories[cid]["name"], "Hundesteuer")
+
+    def test_unknown_starter_name_in_either_language(self):
+        s = new_store()
+        with self.assertRaises(ValueError):
+            ob.apply_starter(s, ["Groceries", "Does not exist"])
+
+    def test_default_language_from_home_assistant_only_once(self):
+        s = new_store()
+        s.ensure_default_language("en-GB")
+        self.assertEqual(s.language, "en")
+        s.ensure_default_language("de")  # spätere Starts ändern nichts
+        self.assertEqual(s.language, "en")
+        s2 = new_store()
+        s2.ensure_default_language("de")
+        self.assertEqual(s2.language, "de")
+        s3 = new_store()
+        s3.ensure_default_language(None)
+        self.assertEqual(s3.language, "de")
+
+    def test_demo_in_english_and_exact_removal(self):
+        s = new_store()
+        before = copy.deepcopy(s._as_dict())
+        ob.apply_demo(s, TODAY, language="en")
+        texts = [c["name"] for c in s.categories.values()] + [i["name"] for i in s.items.values()] + [a["name"] for a in s.accounts.values()]
+        self.assertIn("Rent (demo)", texts)
+        self.assertIn("Housing", texts)
+        self.assertIn("Demo checking account", texts)
+        self.assertIn("Groceries", texts)
+        self.assertFalse(any("Miete" in t or "Wohnen" in t for t in texts))
+        self.assertTrue(any(b["counterparty"].startswith("Example") for b in s.bookings.values()))
+        data = paneldata.build_data(s, "2026-12", TODAY)
+        self.assertGreater(data["snapshot"]["net_worth"], 0)
+        ob.remove_demo(s)
+        after = s._as_dict()
+        after["settings"] = {k: v for k, v in after["settings"].items() if k != "language"}  # die gewählte Sprache bleibt bewusst
+        self.assertEqual(after, before)
+
+    def test_demo_german_default_unchanged(self):
+        s = new_store()
+        ob.apply_demo(s, TODAY)
+        self.assertIn("Miete (Demo)", [i["name"] for i in s.items.values()])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

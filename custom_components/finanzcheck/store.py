@@ -92,12 +92,14 @@ class FinanzStore:
     # Kontoumsätze und Regeln
     def category_by_name(self, name: str) -> str:
         """Kategorie mit diesem Namen (ohne Beachtung von Groß-/Kleinschreibung und Umlauten) oder neu anlegen."""
-        key = booking_logic.fold(name)
+        keys = booking_logic.category_alias_keys(name)  # Starter-Kategorien: deutscher und englischer Name sind dieselbe Kategorie
         for cid, c in self.categories.items():
-            if not c.get("archived") and booking_logic.fold(c["name"]) == key:
+            if not c.get("archived") and booking_logic.fold(c["name"]) in keys:
                 return cid
-        direction, icon = booking_logic.CATEGORIES.get(name, ("expense", None))
-        return self.add_category(name=name, direction=direction, **({"icon": icon} if icon else {}))
+        base = booking_logic.canonical_category(name) or name
+        direction, icon = booking_logic.CATEGORIES.get(base, ("expense", None))
+        label = booking_logic.category_label(name, self.settings.get("language"))
+        return self.add_category(name=label, direction=direction, **({"icon": icon} if icon else {}))
 
     def add_booking(self, **fields: Any) -> str:
         bid = _new_id()
@@ -172,6 +174,24 @@ class FinanzStore:
     def set_pnl_start(self, day: str) -> None:
         self.settings["pnl_start"] = day
         self._save()
+
+    @property
+    def language(self) -> str:
+        """Sprache für neu angelegte Namen (Starterpaket, Demo, automatisch angelegte Kategorien): "de" oder "en"."""
+        return "en" if booking_logic.is_english(self.settings.get("language")) else "de"
+
+    def set_language(self, language: str | None) -> None:
+        if language:
+            lang = "en" if booking_logic.is_english(language) else "de"
+            if self.settings.get("language") != lang:
+                self.settings["language"] = lang
+                self._save()
+
+    def ensure_default_language(self, language: str | None) -> None:
+        """Erste Einrichtung: Sprache von Home Assistant übernehmen; später entscheidet die Wahl im Panel."""
+        if "language" not in self.settings:
+            self.settings["language"] = "en" if booking_logic.is_english(language or "de") else "de"
+            self._save()
 
     def ensure_default_pnl_start(self, today_iso: str) -> None:
         if not self.settings.get("pnl_start"):

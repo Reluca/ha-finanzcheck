@@ -254,9 +254,11 @@ set_default_rules:
 apply_starter_pack:
   fields:
     names: {example: '["Lebensmittel", "Gehalt"]', selector: {object: {}}}
+    language: {example: en, selector: {text: {}}}
 set_demo_data:
   fields:
     enabled: {required: true, selector: {boolean: {}}}
+    language: {example: en, selector: {text: {}}}
 dismiss_onboarding:
   fields:
     dismissed: {default: true, selector: {boolean: {}}}

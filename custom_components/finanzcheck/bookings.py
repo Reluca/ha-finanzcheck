@@ -49,6 +49,45 @@ CATEGORIES: dict[str, tuple[str, str]] = {
     "Sonstige Einnahmen": ("income", "mdi:dots-horizontal"),
 }
 
+# Englische Namen der Starter-Kategorien. Intern gelten die deutschen Namen (Regeln verweisen darauf); wer Englisch nutzt, bekommt die
+# englischen Namen angelegt, und beide Schreibweisen finden dieselbe Kategorie (category_alias_keys).
+CATEGORY_EN: dict[str, str] = {
+    "Lebensmittel": "Groceries", "Drogerie": "Drugstore", "Baumarkt und Garten": "Home improvement and garden",
+    "Online-Shopping": "Online shopping", "Gesundheit": "Health", "Mobilität": "Transport", "Restaurant und Freizeit": "Restaurants and leisure",
+    "Post und Versand": "Postage and shipping", "Bargeld": "Cash withdrawals", "Bankgebühren": "Bank fees", "Steuern und Abgaben": "Taxes and fees",
+    "Körperpflege": "Personal care", "Kleidung und Haushalt": "Clothing and household", "Private Überweisungen": "Private transfers",
+    "Versicherungen": "Insurance", "Energie": "Energy", "Kommunikation und Abos": "Communication and subscriptions",
+    "Mitgliedschaften und Beiträge": "Memberships and dues", "Sparen": "Savings", "Sonstige Ausgaben": "Other expenses", "Gehalt": "Salary",
+    "Kindergeld": "Child benefit", "Erstattungen": "Refunds", "Bareinzahlung": "Cash deposits", "Sonstige Einnahmen": "Other income",
+}
+
+
+def is_english(language: str | None) -> bool:
+    """Alles außer Deutsch (Standard) wird englisch behandelt."""
+    return bool(language) and not str(language).lower().startswith("de")
+
+
+def canonical_category(name: str) -> str | None:
+    """Deutscher Grundname einer Starter-Kategorie (auch bei englischer Schreibweise), sonst None."""
+    key = fold(name)
+    for de, en in CATEGORY_EN.items():
+        if key in (fold(de), fold(en)):
+            return de
+    return None
+
+
+def category_alias_keys(name: str) -> set[str]:
+    """Gefaltete Namen, die dieselbe Kategorie meinen (deutsch und englisch bei Starter-Kategorien)."""
+    de = canonical_category(name)
+    return {fold(name), *( {fold(de), fold(CATEGORY_EN[de])} if de else set())}
+
+
+def category_label(name: str, language: str | None) -> str:
+    """Name, unter dem die Kategorie angelegt wird: englisch für englische Installationen, sonst der deutsche Grundname."""
+    de = canonical_category(name)
+    return CATEGORY_EN[de] if de and is_english(language) else (de or name)
+
+
 # Standardregeln (erste Übereinstimmung gewinnt). Muster gelten für den "gefalteten" Text (klein, ohne Umlaute/Sonderzeichen).
 # "type" prüft die Vorgangsart, "sign" nur Ausgaben ("out") oder Einnahmen ("in"). Händler stehen bei PayPal & Co. im Zweck.
 DEFAULT_RULES: list[dict[str, str]] = [

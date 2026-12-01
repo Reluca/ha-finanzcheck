@@ -2,6 +2,52 @@
 
 const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+/* ---------- Sprache ----------
+ * Quelltexte sind Deutsch. Bei jeder anderen Sprache als Deutsch wird der erzeugte Text vor der Anzeige über das Wörterbuch EN
+ * (am Dateiende) ins Englische übersetzt: ganze Texte oder Muster mit {platzhaltern}. Nicht Übersetztes bleibt Deutsch. */
+let LANG = "de";
+const MISSED = new Set();  // nur zur Prüfung im Test (globalThis.__fcTrack): Texte ohne englische Übersetzung
+const t = (text) => trText(text);  // Übersetzung für Werte, die gespeichert werden (z. B. Kontoart)
+try { globalThis.__fcMissed = MISSED; } catch (e) { /* ohne globalThis */ }
+let EN_RX = null, EN_VALS = null;
+const enPatterns = () => Object.entries(EN).filter(([k]) => k.includes("{")).map(([k, v]) => {
+  const names = [];
+  const rx = new RegExp("^" + k.replace(/[.*+?^$()|[\]\\]/g, "\\$&").replace(/\{(\w+)\}/g, (_, n) => { names.push(n); return "([\\s\\S]+?)"; }) + "$");
+  return [rx, names, v];
+});
+const trText = (txt, capture = false) => {
+  if (LANG === "de" || !txt) return txt;
+  const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(txt), core = m[2];
+  if (!core || !/[A-Za-zÄÖÜäöüß]{2}/.test(core)) return txt;
+  const quoted = /^'([\s\S]*)'$/.exec(core);
+  if (quoted) return m[1] + "'" + trText(quoted[1], capture) + "'" + m[3];
+  let out = Object.prototype.hasOwnProperty.call(EN, core) && !core.includes("{") ? EN[core] : null;
+  if (out === null) {
+    for (const [rx, names, v] of (EN_RX = EN_RX || enPatterns())) {
+      const mm = rx.exec(core);
+      if (mm) { out = v.replace(/\{(\w+)\}/g, (_, n) => trText(mm[names.indexOf(n) + 1] ?? "", true)); break; }
+    }
+  }
+  if (out === null) {
+    if (!(EN_VALS = EN_VALS || new Set(Object.values(EN))).has(core) && globalThis.__fcTrack && (!capture || /\s/.test(core))) MISSED.add(core);  // schon Englisches bleibt unverändert
+    return txt;
+  }
+  return m[1] + out + m[3];
+};
+const unesc = (x) => x.replace(/&(amp|lt|gt|quot|#39);/g, (_, e) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" }[e]));
+const trHtml = (html) => {
+  if (LANG === "de") return html;
+  let skip = false;  // Inhalt von <style> nicht übersetzen
+  return html.split(/(<[^>]*>)/).map((part, i) => {
+    if (i % 2) {
+      if (/^<style\b/i.test(part)) skip = true; else if (/^<\/style>/i.test(part)) skip = false;
+      return part.replace(/\b(title|placeholder|aria-label)="([^"]*)"/g, (_m, a, v) => `${a}="${esc(trText(unesc(v)))}"`);
+    }
+    return skip || !part ? part : esc(trText(unesc(part)));
+  }).join("");
+};
+const ask = (msg) => confirm(trText(msg));
+
 /* Zahlen-, Währungs- und Datumsformat richten sich nach der Sprache des angemeldeten Benutzers und der Währung von Home Assistant (setFormat beim Laden). */
 let LOCALE = "de-DE", CUR = "EUR", SYM = "€", eurF = new Intl.NumberFormat(LOCALE, { style: "currency", currency: CUR });
 const setFormat = (lang, cur) => {
@@ -9,6 +55,7 @@ const setFormat = (lang, cur) => {
   try { eurF = new Intl.NumberFormat(LOCALE, { style: "currency", currency: cur || "EUR" }); CUR = cur || "EUR"; }
   catch (e) { eurF = new Intl.NumberFormat(LOCALE, { style: "currency", currency: "EUR" }); CUR = "EUR"; }
   SYM = eurF.formatToParts(0).find((x) => x.type === "currency")?.value || CUR;
+  LANG = String(lang || "de").toLowerCase().startsWith("de") ? "de" : "en";
 };
 const eur = (v) => (v === null || v === undefined ? "–" : eurF.format(v));
 const numF = (v, d = 3) => (v === null || v === undefined ? "–" : new Intl.NumberFormat(LOCALE, { maximumFractionDigits: d }).format(v));
@@ -141,7 +188,7 @@ class FinanzCheckPanel extends HTMLElement {
     catch (e) { const m = e.message || JSON.stringify(e); this.toast(m, true); throw new Error(m); }
   }
   toast(msg, bad = false) {
-    const t = document.createElement("div"); t.className = "toast" + (bad ? " bad" : ""); t.textContent = msg;
+    const t = document.createElement("div"); t.className = "toast" + (bad ? " bad" : ""); t.textContent = trText(msg);
     this.shadowRoot.appendChild(t); setTimeout(() => t.remove(), bad ? 7000 : 3500);
   }
 
@@ -168,9 +215,9 @@ class FinanzCheckPanel extends HTMLElement {
     else body = this["tab_" + this._tab]();
     const tabs = [["overview", "Übersicht"], ["month", "Monat"], ["bookings", "Umsätze"], ["items", "Posten"], ["depot", "Depot"], ["accounts", "Konten"], ["tools", "Kurse & Import"]];
     const demo = this.D?.onboarding?.demo ? `<div class="card banner"><b>Demo-Daten aktiv.</b> Alles hier ist erfunden. Die Langzeitstatistik (Grafana) wird solange nicht beschrieben. ${btn("Demo-Daten entfernen", "demo-off", {}, "d")}</div>` : "";
-    this.shadowRoot.innerHTML = `<style>${CSS}</style><div class="wrap"><h1>FinanzCheck</h1>${demo}
+    this.shadowRoot.innerHTML = trHtml(`<style>${CSS}</style><div class="wrap"><h1>FinanzCheck</h1>${demo}
       <div class="tabs">${tabs.map(([k, l]) => `<button class="tab ${this._tab === k ? "on" : ""}" data-act="tab" data-tab="${k}">${l}</button>`).join("")}
-      <span style="flex:1"></span>${btn("↻ Neu laden", "reload")}</div>${body}</div>`;
+      <span style="flex:1"></span>${btn("↻ Neu laden", "reload")}</div>${body}</div>`);
     this.scrollTop = keep;
   }
 
@@ -246,12 +293,12 @@ class FinanzCheckPanel extends HTMLElement {
     const n = this.D.onboarding?.starter_count ?? 0;
     this.wizForm("categories", { note: "Kategorien sortieren Posten und Umsätze (Lebensmittel, Energie, Gehalt …). Das Starterpaket legt gängige an; du kannst sie später ändern, löschen oder eigene ergänzen.",
       fields: [{ n: "starter", l: `Starterpaket anlegen (${n} Kategorien)`, t: "check", v: true }],
-      onSubmit: async (v) => { if (v.starter) { const r = await this.call("apply_starter_pack", {}); this.toast(`${r.angelegt} Kategorien angelegt`); } } });
+      onSubmit: async (v) => { if (v.starter) { const r = await this.call("apply_starter_pack", { language: LANG }); this.toast(`${r.angelegt} Kategorien angelegt`); } } });
   }
   wiz_accounts() {
     this.wizForm("accounts", { note: "Girokonto, Tagesgeld, Sparkonto … Der Stand von heute ist der Anfangsbestand; spätere Stände trägst du im Reiter Konten ein, der Verlauf bleibt erhalten.",
       again: "Danach noch ein Konto anlegen",
-      fields: [{ n: "name", l: "Bezeichnung", r: true }, { n: "kind", l: "Art", t: "select", v: "Girokonto", o: ["Girokonto", "Tagesgeld", "Festgeld / Kündigungsgeld", "Sparkonto", "Bausparvertrag", "Vorsorge / Rente", "Bargeld", "Sonstiges"].map((x) => [x, x]) },
+      fields: [{ n: "name", l: "Bezeichnung", r: true }, { n: "kind", l: "Art", t: "select", v: t("Girokonto"), o: ["Girokonto", "Tagesgeld", "Festgeld / Kündigungsgeld", "Sparkonto", "Bausparvertrag", "Vorsorge / Rente", "Bargeld", "Sonstiges"].map((x) => [t(x), t(x)]) },
         { n: "bank", l: "Bank" }, { n: "owner", l: "Inhaber" }, { n: "number", l: "Kontonummer / IBAN", h: "optional" },
         { n: "balance", l: `Stand (${CUR})`, t: "number", r: true }, { n: "date", l: "Stand vom", t: "date", v: todayIso() }],
       onSubmit: (v) => { if (!v.name) throw new Error("Bitte eine Bezeichnung eintragen"); const balance = this.wizNum(v.balance, "den Stand");
@@ -311,14 +358,14 @@ class FinanzCheckPanel extends HTMLElement {
   }
   do_goto(tab) { this._tab = tab; this.render(); }
   async do_starter_pack() {
-    try { const r = await this.call("apply_starter_pack", {}); this.toast(`${r.angelegt} Kategorien angelegt${r.vorhanden ? `, ${r.vorhanden} waren schon da` : ""}`); this._tab = "items"; this.render(); } catch (e) { /* Toast kam schon */ }
+    try { const r = await this.call("apply_starter_pack", { language: LANG }); this.toast(`${r.angelegt} Kategorien angelegt${r.vorhanden ? `, ${r.vorhanden} waren schon da` : ""}`); this._tab = "items"; this.render(); } catch (e) { /* Toast kam schon */ }
   }
   async do_demo_on() {
-    if (!confirm("Erfundene Demo-Daten laden? Sie lassen sich mit einem Klick wieder entfernen (Banner oben). Solange sie aktiv sind, wird die Langzeitstatistik nicht beschrieben.")) return;
-    try { await this.call("set_demo_data", { enabled: true }); this.toast("Demo-Daten geladen"); this._tab = "overview"; this.render(); } catch (e) { /* Toast kam schon */ }
+    if (!ask("Erfundene Demo-Daten laden? Sie lassen sich mit einem Klick wieder entfernen (Banner oben). Solange sie aktiv sind, wird die Langzeitstatistik nicht beschrieben.")) return;
+    try { await this.call("set_demo_data", { enabled: true, language: LANG }); this.toast("Demo-Daten geladen"); this._tab = "overview"; this.render(); } catch (e) { /* Toast kam schon */ }
   }
   async do_demo_off() {
-    if (!confirm("Alle Demo-Daten entfernen? Eigene Einträge bleiben erhalten.")) return;
+    if (!ask("Alle Demo-Daten entfernen? Eigene Einträge bleiben erhalten.")) return;
     try { await this.call("set_demo_data", { enabled: false }); this.toast("Demo-Daten entfernt"); } catch (e) { /* Toast kam schon */ }
   }
   async do_onb_dismiss() { try { await this.call("dismiss_onboarding", { dismissed: true }); } catch (e) { /* Toast kam schon */ } }
@@ -497,8 +544,8 @@ class FinanzCheckPanel extends HTMLElement {
       if (f.t === "area") return `<textarea id="${id}" rows="4">${esc(f.v ?? "")}</textarea>`;
       return `<input id="${id}" type="${f.t === "number" ? "number" : f.t || "text"}" ${f.t === "number" ? 'step="any"' : ""} value="${esc(f.v ?? "")}">`;
     };
-    wrap.innerHTML = `<form class="modal"><h3>${esc(title)}</h3>${note ? `<div class="hint">${esc(note)}</div>` : ""}${fields.map((f) => `<label${f.w ? ` data-when="${esc(f.w[0])}:${esc(f.w[1])}"` : ""}>${esc(f.l)}${f.r ? " *" : ""}${input(f)}${f.h ? `<span class="hint">${esc(f.h)}</span>` : ""}</label>`).join("")}
-      <div class="err" hidden></div><div class="bar" style="margin-top:14px"><button class="b p" type="submit">${esc(submit)}</button><button class="b" type="button" data-close>${esc(cancelLabel)}</button>${extra.map((x, i) => `<button class="b" type="button" data-extra="${i}">${esc(x.label)}</button>`).join("")}</div></form>`;
+    wrap.innerHTML = trHtml(`<form class="modal"><h3>${esc(title)}</h3>${note ? `<div class="hint">${esc(note)}</div>` : ""}${fields.map((f) => `<label${f.w ? ` data-when="${esc(f.w[0])}:${esc(f.w[1])}"` : ""}>${esc(f.l)}${f.r ? " *" : ""}${input(f)}${f.h ? `<span class="hint">${esc(f.h)}</span>` : ""}</label>`).join("")}
+      <div class="err" hidden></div><div class="bar" style="margin-top:14px"><button class="b p" type="submit">${esc(submit)}</button><button class="b" type="button" data-close>${esc(cancelLabel)}</button>${extra.map((x, i) => `<button class="b" type="button" data-extra="${i}">${esc(x.label)}</button>`).join("")}</div></form>`);
     const form = wrap.querySelector("form"), err = wrap.querySelector(".err");
     // Felder, die nur zu einer bestimmten Auswahl gehören (w: [Feldname, Wert]), ein-/ausblenden
     const refresh = () => form.querySelectorAll("label[data-when]").forEach((lb) => {
@@ -522,14 +569,14 @@ class FinanzCheckPanel extends HTMLElement {
       e.preventDefault();
       const v = {};
       for (const f of fields) { const el = form.querySelector(`#f_${f.n}`); v[f.n] = f.t === "check" ? el.checked : el.value.trim(); }
-      try { await onSubmit(v); wrap.remove(); } catch (ex) { err.hidden = false; err.textContent = ex.message || String(ex); }
+      try { await onSubmit(v); wrap.remove(); } catch (ex) { err.hidden = false; err.textContent = trText(ex.message || String(ex)); }
     });
     this.shadowRoot.appendChild(wrap);
     wrap.querySelector("input,select,textarea")?.focus();
   }
   showInfo(title, html) {
     const wrap = document.createElement("div"); wrap.className = "overlay";
-    wrap.innerHTML = `<div class="modal"><h3>${esc(title)}</h3>${html}<div class="bar"><button class="b p" data-close>Schließen</button></div></div>`;
+    wrap.innerHTML = trHtml(`<div class="modal"><h3>${esc(title)}</h3>${html}<div class="bar"><button class="b p" data-close>Schließen</button></div></div>`);
     wrap.addEventListener("click", (e) => { if (e.target === wrap || e.target.hasAttribute("data-close")) wrap.remove(); });
     this.shadowRoot.appendChild(wrap);
   }
@@ -631,7 +678,7 @@ class FinanzCheckPanel extends HTMLElement {
       { n: "due_day", l: "Fälligkeitstag im Monat", v: it?.due_day ?? 1, h: "1–31 oder „end“ für Monatsende" },
       { n: "auto", l: "Ist automatisch (Gehalt, Dauerauftrag …)", t: "select", v: it?.auto_actual == null ? "" : it.auto_actual ? "yes" : "no",
         o: [["", "wie Kategorie"], ["yes", "ja – gilt ab Fälligkeit als Ist"], ["no", "nein – Ist selbst eintragen"]] },
-      { n: "wer", l: "Wer (Anna / Ben …)", v: x.Wer || "" }, { n: "nr", l: "Vertragsnummer", v: x.Vertragsnummer || "" }, { n: "note", l: "Notiz", v: it?.note || "" }];
+      { n: "wer", l: "Wer (Name)", v: x.Wer || "" }, { n: "nr", l: "Vertragsnummer", v: x.Vertragsnummer || "" }, { n: "note", l: "Notiz", v: it?.note || "" }];
   }
   autoValue(v) { return v === "yes" ? true : v === "no" ? false : null; }
   itemExtra(v, old = {}) { const e = { ...old }; for (const [k, val] of [["Wer", v.wer], ["Vertragsnummer", v.nr]]) { if (val) e[k] = val; else delete e[k]; } return e; }
@@ -730,7 +777,7 @@ class FinanzCheckPanel extends HTMLElement {
       ...(t.side === "sell" && t.slot ? [{ n: "pair", l: "Kaufteil der Umschichtung neu berechnen (wenn nicht bestätigt)", t: "check", v: true }] : [])],
     onSubmit: (v) => this.call("update_transaction", { id, date: v.date, units: Number(v.units), price: Number(v.price), fees: Number(v.fees || 0), note: v.note, recompute_pair: v.pair !== false }) });
   }
-  do_tx_del(id) { if (confirm("Diese Buchung wirklich löschen?")) this.call("delete_transaction", { id }).catch(() => {}); }
+  do_tx_del(id) { if (ask("Diese Buchung wirklich löschen?")) this.call("delete_transaction", { id }).catch(() => {}); }
   do_plan_new() {
     this.openForm({ title: "Neuer Plan", note: "Bucht am Fälligkeitstag automatisch mit dem Kurs nach Einstellung (nur Eintrag in FinanzCheck).", fields: [
       { n: "kind", l: "Art", t: "select", v: "buy", o: Object.entries(KINDS) }, { n: "position", l: "Position (Kauf/Verkauf bzw. Quelle)", t: "select", o: this.posOptions() },
@@ -770,7 +817,7 @@ class FinanzCheckPanel extends HTMLElement {
     onSubmit: (v) => this.call(a ? "update_account" : "add_account", { ...(a ? { id } : {}), name: v.name, ...(v.bank ? { bank: v.bank } : {}), ...(v.number ? { number: v.number } : {}),
       ...(v.owner ? { owner: v.owner } : {}), ...(v.kind ? { kind: v.kind } : {}), ...(!a && v.balance !== "" ? { balance: Number(v.balance), date: v.date } : {}) }) });
   }
-  do_acc_arch(id) { if (confirm("Konto archivieren? Es zählt dann nicht mehr in Summen und Verläufen.")) this.call("update_account", { id, archived: true }).catch(() => {}); }
+  do_acc_arch(id) { if (ask("Konto archivieren? Es zählt dann nicht mehr in Summen und Verläufen.")) this.call("update_account", { id, archived: true }).catch(() => {}); }
   do_bal_new(id) {
     const a = this.D.account_summary.accounts.find((x) => x.id === id);
     this.openForm({ title: `Neuer Stand: ${a.name}`, note: `Bisher ${eur(a.balance)} vom ${dateDe(a.balance_date)}. Der alte Stand bleibt im Verlauf erhalten.`, fields: [
@@ -901,7 +948,7 @@ class FinanzCheckPanel extends HTMLElement {
     onSubmit: (v) => this.call("update_booking", { id, ...(manual ? { description: v.description, amount: Number(v.amount), direction: v.direction, date: v.date } : {}),
       category: v.category || null, item: v.item || null, kind: v.kind, account: v.account || null, note: v.note }) });
   }
-  do_booking_del(id) { if (confirm("Diesen Umsatz wirklich löschen? (Bank-Umsätze kommen beim nächsten Import wieder, wenn die Datei erneut eingelesen wird.)")) this.call("delete_booking", { id }).catch(() => {}); }
+  do_booking_del(id) { if (ask("Diesen Umsatz wirklich löschen? (Bank-Umsätze kommen beim nächsten Import wieder, wenn die Datei erneut eingelesen wird.)")) this.call("delete_booking", { id }).catch(() => {}); }
   do_booking_rule(id) {
     const b = this.D.bookings[id], fold = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
     this.openForm({ title: "Regel aus diesem Umsatz", note: "Künftige Umsätze (Import) und „Regeln neu anwenden“ nutzen diese Regel. Deine Regeln haben Vorrang vor den Standardregeln.", fields: [
@@ -916,7 +963,7 @@ class FinanzCheckPanel extends HTMLElement {
       this.toast(`Regel gespeichert, ${r.geaendert} Umsätze neu zugeordnet`);
     } });
   }
-  do_rule_del(id) { if (confirm("Regel löschen?")) this.call("delete_rule", { id }).catch(() => {}); }
+  do_rule_del(id) { if (ask("Regel löschen?")) this.call("delete_rule", { id }).catch(() => {}); }
   async do_rules_apply() { try { const r = await this.call("apply_rules", {}); this.toast(`${r.geaendert} von ${r.geprueft} Umsätzen neu zugeordnet`); } catch (e) { /* Toast kam schon */ } }
   async do_transfers_dry() {
     try { const r = await this.call("post_transfers", { dry_run: true });
@@ -930,7 +977,7 @@ class FinanzCheckPanel extends HTMLElement {
     } catch (e) { /* Toast kam schon */ }
   }
   async do_bimport_real() {
-    if (!confirm("Kontoumsätze jetzt wirklich importieren? Die Importdatei wird danach gelöscht.")) return;
+    if (!ask("Kontoumsätze jetzt wirklich importieren? Die Importdatei wird danach gelöscht.")) return;
     try { const r = await this.call("import_bookings", { dry_run: false }); this.shadowRoot.querySelectorAll(".overlay").forEach((o) => o.remove()); this.showInfo("Import", `<pre>${esc(JSON.stringify(r, null, 1))}</pre>`); } catch (e) { /* Toast kam schon */ }
   }
 
@@ -944,7 +991,7 @@ class FinanzCheckPanel extends HTMLElement {
   async do_stats() { try { const r = await this.call("rebuild_statistics", {}); this.showInfo("Statistik", `<pre>${esc(JSON.stringify(r.points || {}, null, 1))}</pre>`); } catch (e) {} }
   async do_import_dry() { try { const r = await this._hass.callWS({ type: "finanzcheck/call", service: "import_plan", data: { dry_run: true } }); this.showInfo("Import – Probelauf", `<pre>${esc(JSON.stringify(r, null, 1))}</pre>`); } catch (e) { this.toast(e.message || "Fehler", true); } }
   async do_import_real() {
-    if (!confirm("Importplan jetzt wirklich einspielen? Die Plan-Datei wird danach gelöscht.")) return;
+    if (!ask("Importplan jetzt wirklich einspielen? Die Plan-Datei wird danach gelöscht.")) return;
     try { const r = await this.call("import_plan", { dry_run: false }); this.showInfo("Import", `<pre>${esc(JSON.stringify(r, null, 1))}</pre>`); } catch (e) {}
   }
 }
@@ -954,12 +1001,212 @@ const origClick = FinanzCheckPanel.prototype._onClick;
 FinanzCheckPanel.prototype._onClick = function (e) {
   const el = e.target.closest('[data-act="bal-del"]');
   if (el) {
-    if (confirm("Diesen Stand aus dem Verlauf löschen?")) {
+    if (ask("Diesen Stand aus dem Verlauf löschen?")) {
       this.call("delete_balance", { account: el.dataset.id, date: el.dataset.date }).then(() => this.shadowRoot.querySelectorAll(".overlay").forEach((o) => o.remove())).catch(() => {});
     }
     return;
   }
   return origClick.call(this, e);
+};
+
+/* ---------- Englische Texte (Schlüssel = deutscher Text; {x} = Platzhalter) ---------- */
+const EN = {
+  // --- Reiter, Überschriften
+  "Übersicht": "Overview", "Monat": "Month", "Umsätze": "Transactions", "Posten": "Items", "Depot": "Portfolio", "Konten": "Accounts", "Kurse & Import": "Prices & import",
+  "↻ Neu laden": "↻ Reload", "Neu laden": "Reload", "Lade …": "Loading …", "Keine Einträge": "No entries",
+  "FinanzCheck": "FinanzCheck", "Vermögen gesamt": "Total net worth", "Depotwert": "Portfolio value", "Kontostände": "Account balances",
+  "Einstand Depot": "Portfolio cost basis", "G/V seit Kauf gesamt": "Total gain/loss since purchase",
+  "Gewinn/Verlust offen (ab {d})": "Unrealized gain/loss (from {d})", "Gewinn realisiert (ab {d})": "Realized gain (from {d})", "G/V historisch (bis {d})": "Historic gain/loss (until {d})",
+  "Ausgaben Plan (Monat)": "Planned expenses (month)", "Ausgaben Ist (Monat)": "Actual expenses (month)", "Einnahmen Plan (Monat)": "Planned income (month)", "Saldo Plan (Monat)": "Planned balance (month)",
+  "Sparen/Vorsorge Plan": "Planned savings/provision", "Laufende Ausgaben (Monat)": "Running expenses (month)", "Zu bestätigende Buchungen": "Bookings to confirm",
+  "Vermögensverlauf": "Net worth history", "Depot nach Inhaber": "Portfolio by owner", "Depot nach Depot": "Portfolio by depot", "Ohne Kurs": "No price",
+  "Noch zu wenige Daten für einen Verlauf.": "Not enough data for a history yet.",
+  "Kurs unter „Depot“ von Hand setzen.": "set the price by hand under “Portfolio”.",
+
+  // --- Tabellenköpfe
+  "Datum": "Date", "Betrag": "Amount", "Kategorie": "Category", "Kategorie / Posten": "Category / item", "Gegenseite / Beschreibung": "Counterparty / description", "Verwendungszweck": "Purpose",
+  "Herkunft": "Source", "Inhaber": "Owner", "Wert": "Value", "Einstand": "Cost basis", "Gewinn/Verlust": "Gain/loss", "Nummer": "Number", "Name": "Name", "ISIN": "ISIN", "UD": "Sub-depot",
+  "Stück": "Units", "Kurs": "Price", "G/V offen": "Open G/L", "G/V historisch": "Historic G/L", "G/V gesamt": "Total G/L", "Art": "Type", "Position": "Position", "Gebühr": "Fee", "Steuer": "Tax",
+  "Status": "Status", "Notiz": "Note", "Menge": "Quantity", "Termin": "Schedule", "Fällig": "Due", "Plan": "Plan", "Ist": "Actual", "Ist (erfasst)": "Actual (recorded)", "Richtung": "Direction",
+  "Rhythmus": "Rhythm", "Wer / Vertrag": "Who / contract", "Konto": "Account", "Bank": "Bank", "Stand": "Balance", "Stand vom": "Balance as of", "Änderung": "Change", "Verlauf": "History",
+  "Anzahl": "Count", "Summe": "Total", "Summe: {a}": "Total: {a}", "Datei": "File", "Zeitraum": "Period", "Spalte": "Column",
+  "{a} ▲": "{a} ▲", "{a} ▼": "{a} ▼", "Nach dieser Spalte sortieren": "Sort by this column",
+  "Wenn der Text enthält": "If the text contains", "gilt für": "applies to", "oder Fixposten": "or fixed item",
+  // --- Auswahlwerte
+  "Ausgabe": "Expense", "Einnahme": "Income", "Sparen": "Savings", "Vorsorge": "Provision", "Kauf": "Buy", "Verkauf": "Sell", "Umschichtung": "Switch",
+  "{a} (Ausgabe)": "{a} (expense)", "{a} (Einnahme)": "{a} (income)", "{a} (Sparen)": "{a} (savings)", "{a} (Vorsorge)": "{a} (provision)",
+  "Schlusskurs gleicher Tag": "Closing price same day", "Schlusskurs Vortag": "Closing price previous day", "letzter bekannter Kurs": "last known price",
+  "monatlich": "monthly", "alle N Monate": "every N months", "feste Monate": "fixed months", "alle": "all", "nur Ausgaben": "expenses only", "nur Einnahmen": "income only",
+  "– keine –": "– none –", "– bitte wählen –": "– please choose –", "– kein Depot –": "– no depot –", "– kein Konto –": "– no account –", "– kein Posten –": "– no item –", "wie Kategorie": "as category",
+  "ja – gilt ab Fälligkeit als Ist": "yes – counts as actual from the due date", "nein – Ist selbst eintragen": "no – enter the actual yourself", "normal": "normal", "Umbuchung auf eigenes Konto": "Transfer to own account",
+  "Betrag": "Amount", "Stückzahl": "Number of units", "Prozent des Bestands": "Percent of holding", "wiederkehrend": "recurring", "einmalig": "one-time", "Monatsende": "end of month",
+  "Monate {m}": "Months {m}", "alle {n} Monate ab {d}": "every {n} months from {d}", "einmalig {d}": "one-time {d}", "{r}, Tag {d}, ab {s}": "{r}, day {d}, from {s}", "{r}, Tag {d}, ab {s} bis {e}": "{r}, day {d}, from {s} until {e}",
+  "automatisch": "automatic", "archiviert": "archived", "Bank-Umsatz": "Bank transaction", "manuell": "manual", "offen": "open", "Fixposten": "Fixed item", "Ist automatisch": "Actual automatic", "Gruppe · {n} Positionen": "Group · {n} positions",
+  // --- Umsätze
+  "Ausgabe oder Einnahme erfassen": "Record an expense or income", "Hinzufügen": "Add", "Laufende Ausgaben und Einnahmen nach Kategorie": "Running expenses and income by category",
+  "Kontoauszug und Werkzeuge": "Bank statement and tools", "Eigene Regeln": "Own rules", "{n} Umsätze im Monat": "{n} transactions this month", "Anzeige": "View",
+  "Alle": "All", "Offen (ohne Zuordnung)": "Open (unassigned)", "Laufende Ausgaben": "Running expenses", "Fixposten (Bank)": "Fixed items (bank)", "Umbuchungen": "Transfers", "Umbuchungen (abgehend)": "Transfers (outgoing)",
+  "Sonstige Einnahmen": "Other income", "Manuell erfasst": "Recorded by hand", "Offen": "Open", "Beschreibung, z. B. Einkaufen Edeka": "Description, e.g. Groceries",
+  "Regel": "Rule", "Bearbeiten": "Edit", "Löschen": "Delete", "Archivieren": "Archive", "Aktivieren": "Activate", "Korrigieren": "Correct", "Buchung": "Booking", "Buchungen": "Bookings", "Kurs": "Price",
+  "Umbuchung → {a}": "Transfer → {a}", "Umbuchung → {a} ✓": "Transfer → {a} ✓", "ohne Kategorie": "no category", "Bank": "Bank",
+  "Kontoauszug hochladen (PDF oder CSV)": "Upload bank statement (PDF or CSV)", "Regeln neu anwenden": "Re-apply rules", "Umbuchungen auf Konten verbuchen …": "Post transfers to accounts …",
+  "Import der hochgeladenen Datei: Probelauf": "Import of the uploaded file: dry run",
+  "PDF (VR-Bank): streng geprüft, die Salden müssen aufgehen. CSV (jede Bank): Spalten werden erkannt und lassen sich zuordnen. Danach folgt gleich der Probelauf.": "PDF (VR bank): strictly checked, the balances must add up. CSV (any bank): columns are detected and can be mapped. A dry run follows right away.",
+  "Wenn Gegenseite/Verwendungszweck enthält": "If counterparty/purpose contains",
+  "Groß-/Kleinschreibung und Umlaute egal; ein Teil des Namens reicht": "Case and umlauts do not matter; part of the name is enough",
+  "Regel aus diesem Umsatz": "Rule from this transaction", "Künftige Umsätze (Import) und „Regeln neu anwenden“ nutzen diese Regel. Deine Regeln haben Vorrang vor den Standardregeln.": "Future transactions (import) and “Re-apply rules” use this rule. Your rules take precedence over the default rules.",
+  "Bitte Kategorie oder Fixposten wählen": "Please choose a category or fixed item", "Kategorie gespeichert": "Category saved",
+  "{a} von {b} Umsätzen neu zugeordnet": "{a} of {b} transactions reassigned", "Regel gespeichert, {n} Umsätze neu zugeordnet": "Rule saved, {n} transactions reassigned",
+  "Umsatz bearbeiten": "Edit transaction", "Manuell erfasster Umsatz": "Transaction recorded by hand", "Bank-Umsatz vom {a}: {b} (nur Zuordnung und Notiz änderbar)": "Bank transaction from {a}: {b} (only assignment and note can be changed)",
+  "Beschreibung": "Description", "Betrag (positiv)": "Amount (positive)", "Bezeichnung": "Name", "Fixposten (Ist kommt dann aus diesem Umsatz)": "Fixed item (the actual then comes from this transaction)",
+  "Art der Buchung": "Booking type", "Zielkonto (nur Umbuchung)": "Target account (transfers only)", "Bitte Beschreibung und einen Betrag größer 0 eingeben": "Please enter a description and an amount greater than 0",
+  "Gespeichert": "Saved", "Diesen Umsatz wirklich löschen? (Bank-Umsätze kommen beim nächsten Import wieder, wenn die Datei erneut eingelesen wird.)": "Really delete this transaction? (Bank transactions come back at the next import if the file is read again.)",
+  "Regel löschen?": "Delete rule?",
+  // --- Monat
+  "◀ Vormonat": "◀ Previous month", "Aktueller Monat": "Current month", "Nächster Monat ▶": "Next month ▶", "Ist-Betrag gespeichert": "Actual amount saved",
+  "Ist-Beträge eintragen und mit Enter/Tab speichern. „Bank“ = aus zugeordneten Kontoumsätzen, „automatisch“ = gilt ab Fälligkeit als Ist. Ein eigener Wert hat immer Vorrang. Leer speichern löscht den eigenen Wert.": "Enter actual amounts and save with Enter/Tab. “Bank” = from assigned transactions, “automatic” = counts as actual from the due date. Your own value always takes precedence. Saving empty removes it.",
+  // --- Posten
+  "+ Neuer Posten": "+ New item", "+ Neue Kategorie": "+ New category", "+ Neue Kategorie …": "+ New category …", "Archivierte zeigen": "Show archived", "Kategorie bearbeiten": "Edit category", "Betrag ändern": "Change amount",
+  "Neue Kategorie": "New category", "Neuer Posten": "New item", "Posten bearbeiten": "Edit item", "Betrag ändern: {a}": "Change amount: {a}",
+  "Symbol (z. B. mdi:home)": "Icon (e.g. mdi:home)", "optional": "optional", "Beträge gelten ab Fälligkeit automatisch als Ist (Gehalt, Rente, Dauerauftrag)": "Amounts count as actual automatically from the due date (salary, pension, standing order)",
+  "Beträge gelten ab Fälligkeit automatisch als Ist": "Amounts count as actual automatically from the due date", "Archiviert": "Archived", "Symbol": "Icon", "Name der Kategorie": "Category name",
+  "Betrag pro Fälligkeit ({c})": "Amount per due date ({c})", "gilt ab Monat": "valid from month", "Gültig ab Monat": "Valid from month", "Vor diesem Monat wird nichts geplant": "Nothing is planned before this month",
+  "Gültig bis Monat (leer = unbefristet)": "Valid until month (empty = open-ended)", "Fälligkeitstag im Monat": "Due day of the month", "1–31 oder „end“ für Monatsende": "1–31 or “end” for end of month",
+  "Ist automatisch (Gehalt, Dauerauftrag …)": "Actual automatic (salary, standing order …)", "Wer (Name)": "Who (name)", "Vertragsnummer": "Contract number", "Rhythmus": "Rhythm",
+  "Alle wie viele Monate?": "Every how many months?", "Erste Fälligkeit im Monat": "First due month", "Monate, z. B. 2,5,8,11": "Months, e.g. 2,5,8,11",
+  "Neuer Betrag gilt ab Monat": "New amount valid from month", "Neuer Betrag ({c})": "New amount ({c})", "Aktuell {a}. Frühere Monate bleiben unverändert.": "Currently {a}. Earlier months stay unchanged.",
+  "Posten archivieren?": "Archive item?",
+
+  // --- Depot
+  "+ Neue Position": "+ New position", "+ Neue Buchung": "+ New booking", "+ Neues Depot": "+ New depot", "+ Neuer Plan": "+ New plan", "Depots": "Depots", "Positionen": "Positions",
+  "Positionen mit 0 Stück ausblenden": "Hide positions with 0 units", "Gewinnrechnung ab": "Gain calculation from",
+  "Bestand zu diesem Tag = Einstand (neutral); davor zählt nichts. Änderung rechnet alles neu.": "Holding on this day = cost basis (neutral); nothing counts before. Changing it recalculates everything.",
+  "Pläne (Sparpläne, Umschichtungen)": "Plans (savings plans, switches)", "Filter aufheben": "Clear filter", "Alle Buchungen zeigen": "Show all bookings", "Buchungen": "Bookings",
+  "Neue Position": "New position", "Position bearbeiten": "Edit position", "Name der Position": "Position name", "Depot bearbeiten": "Edit depot", "Neues Depot": "New depot",
+  "Name": "Name", "Inhaber (mit Komma trennen)": "Owners (separate with commas)", "Depotnummer": "Depot number", "Unterdepot": "Sub-depot", "Gruppe (z. B. VermögenPlus)": "Group (e.g. Growth Plus)",
+  "für die automatische Kursabfrage (optional)": "for automatic price lookup (optional)", "Für die automatische Kursabfrage": "For automatic price lookup",
+  "Gewinn/Verlust bis Startdatum ({c}, historisch)": "Gain/loss until start date ({c}, historic)",
+  "Gesamt seit Kauf bis zum Tag vor dem Startdatum der Gewinnrechnung (Verlust mit Minus). Leer = kein Wert.": "Total since purchase until the day before the start date of the gain calculation (loss as negative). Empty = no value.",
+  "Kurssymbol (leer = neu suchen)": "Price symbol (empty = search again)", "Kurs setzen: {a}": "Set price: {a}", "Letzter Kurs: {a} vom {b}": "Latest price: {a} from {b}", "Noch kein Kurs vorhanden.": "No price yet.",
+  "Kurs ({c})": "Price ({c})", "Neue Buchung": "New booking", "Nur ein Eintrag in FinanzCheck, es wird keine Order ausgelöst.": "Only an entry in FinanzCheck; no order is placed.",
+  "Position (Kauf/Verkauf bzw. Quelle)": "Position (buy/sell or source)", "Stück / Anteile": "Units / shares", "Gebühren ({c})": "Fees ({c})", "Steuern ({c}, nur Info)": "Taxes ({c}, info only)",
+  "Buchung korrigieren": "Correct booking", "Kaufteil der Umschichtung neu berechnen (wenn nicht bestätigt)": "Recalculate the buy part of the switch (if not confirmed)",
+  "Neuer Plan": "New plan", "Plan bearbeiten": "Edit plan", "Bucht am Fälligkeitstag automatisch mit dem Kurs nach Einstellung (nur Eintrag in FinanzCheck).": "Books automatically on the due date at the price per setting (only an entry in FinanzCheck).",
+  "Bereits gebuchte Termine bleiben unverändert.": "Dates already booked stay unchanged.", "Menge als": "Quantity as", "Betrag ({c})": "Amount ({c})", "Gebühren je Buchung ({c})": "Fees per booking ({c})",
+  "Ziel-Position (nur Umschichtung)": "Target position (switch only)", "Tag im Monat": "Day of the month", "Start (nur wiederkehrend)": "Start (recurring only)", "Ende (optional)": "End (optional)",
+  "Datum (nur einmalig)": "Date (one-time only)", "alle N Monate (nur wiederkehrend)": "every N months (recurring only)", "Einzeltermine (JSON)": "Individual dates (JSON)", "Einzeltermine: kein gültiges JSON": "Individual dates: not valid JSON",
+  "Diese Buchung wirklich löschen?": "Really delete this booking?", "Startdatum gespeichert, alles wird neu berechnet": "Start date saved, everything is being recalculated",
+  "G/V historisch und G/V gesamt in der Summenzeile enthalten auch ausgeblendete oder archivierte Positionen ({a}).": "Historic G/L and total G/L in the total row also include hidden or archived positions ({a}).",
+  "Klicken für Details": "Click for details", "Kurse (CSV)": "Prices (CSV)", "live {a}": "live {a}",
+  // --- Konten
+  "+ Neues Konto": "+ New account", "Neuer Stand": "New balance", "Konto bearbeiten": "Edit account", "Neues Konto": "New account", "Konto archivieren? Es zählt dann nicht mehr in Summen und Verläufen.": "Archive account? It will no longer count in totals and histories.",
+  "Kontonummer / IBAN": "Account number / IBAN", "Inhaber": "Owner", "Art (z. B. Sparkonto)": "Type (e.g. savings account)", "Aktueller Stand ({c})": "Current balance ({c})", "Kontostand ({c})": "Balance ({c})",
+  "Neuer Stand: {a}": "New balance: {a}", "Bisher {a} vom {b}. Der alte Stand bleibt im Verlauf erhalten.": "Previously {a} as of {b}. The old balance stays in the history.", "Diesen Stand aus dem Verlauf löschen?": "Delete this balance from the history?",
+  "Verlauf: {a}": "History: {a}", "Summe": "Total", "Stand ({c})": "Balance ({c})",
+  // --- Kurse & Import
+  "Kurse": "Prices", "Kurse jetzt abrufen": "Fetch prices now", "Kurse werden abgerufen …": "Fetching prices …", "Kursabruf": "Price fetch", "Ohne Kurs: {a}": "No price: {a}",
+  "Statistik für Grafana": "Statistics for Grafana", "Statistik neu aufbauen": "Rebuild statistics", "Statistik": "Statistics", "Läuft sonst automatisch 60 s nach jeder Änderung.": "Otherwise runs automatically 60 s after every change.",
+  "Import": "Import", "Probelauf": "Dry run", "Importieren": "Import", "Import – Probelauf": "Import – dry run", "Jetzt importieren": "Import now", "Neu prüfen": "Check again", "Jetzt verbuchen": "Post now",
+  "Liest": "Reads", "im HA-Konfigurationsordner. Der Probelauf schreibt nichts.": "in the HA configuration folder. The dry run writes nothing.",
+  "Importplan jetzt wirklich einspielen? Die Plan-Datei wird danach gelöscht.": "Really apply the import plan now? The plan file is deleted afterwards.",
+  "Kontoumsätze jetzt wirklich importieren? Die Importdatei wird danach gelöscht.": "Really import the transactions now? The import file is deleted afterwards.",
+  "Umbuchungen verbuchen (Probelauf)": "Post transfers (dry run)", "Es werden nur Umbuchungen verbucht, die": "Only transfers are posted that are", "neuer": "newer",
+  "sind als der zuletzt eingetragene Kontostand. „enthalten“ = steckt schon im Stand.": "than the most recently entered balance. “included” = already part of the balance.",
+  "Importdatei erstellen + Probelauf": "Create import file + dry run",
+  "Einrichtung": "Setup", "Geführte Einrichtung": "Guided setup", "Starterpaket (Kategorien) anlegen": "Create starter pack (categories)", "Demo-Daten laden": "Load demo data", "Demo-Daten entfernen": "Remove demo data",
+  "Checkliste „Erste Schritte“ einblenden": "Show “First steps” checklist", "Standardregeln für deutsche Händler verwenden": "Use default rules for German merchants",
+  "Das Starterpaket legt fehlende Kategorien an und ändert vorhandene nicht. Demo-Daten gehen nur in einer leeren Installation.": "The starter pack creates missing categories and does not change existing ones. Demo data only works in an empty installation.",
+  "Gespeichert. Mit „Regeln neu anwenden“ (Reiter Umsätze) auch für vorhandene Umsätze übernehmen.": "Saved. Use “Re-apply rules” (Transactions tab) to apply it to existing transactions too.",
+  "Automatisch alle 3 Stunden (Aktien und ETFs tagsüber live, Fonds einmal täglich als Schlusskurs). Zweite Quelle: Alpha-Vantage-Schlüssel in den Optionen der Integration. Fonds ohne Online-Kurs: im Reiter Depot „Kurse (CSV)“ an der Position. Letzter Kurs: {d}":
+    "Automatically every 3 hours (stocks and ETFs live during the day, funds once a day as closing price). Second source: Alpha Vantage key in the integration options. Funds without an online price: use “Prices (CSV)” on the position in the Portfolio tab. Latest price: {d}",
+  "Automatisch alle 3 Stunden (Aktien und ETFs tagsüber live, Fonds einmal täglich als Schlusskurs). Zweite Quelle: Alpha-Vantage-Schlüssel in den Optionen der Integration. Fonds ohne Online-Kurs: im Reiter Depot „Kurse (CSV)“ an der Position. Letzter Kurs: {d}, {n} live":
+    "Automatically every 3 hours (stocks and ETFs live during the day, funds once a day as closing price). Second source: Alpha Vantage key in the integration options. Funds without an online price: use “Prices (CSV)” on the position in the Portfolio tab. Latest price: {d}, {n} live",
+  // --- Kontoauszug-Upload / CSV
+  "Kontoauszug wird gelesen und geprüft …": "Reading and checking the bank statement …", "CSV wird gelesen …": "Reading CSV …", "Bitte entweder nur PDF- oder nur CSV-Dateien wählen": "Please choose either only PDF or only CSV files",
+  "Kontoauszug abgelehnt (nichts gespeichert)": "Bank statement rejected (nothing saved)", "Kontoauszug geprüft": "Bank statement checked", "Kontoauszug-Import (Probelauf)": "Bank statement import (dry run)",
+  "ABWEICHUNG": "MISMATCH", "LÜCKE": "GAP", "nicht geprüft": "not checked", "ok": "ok", "Liest": "Reads", "Spalte mit dem Datum": "Date column", "Spalte mit dem Kurs": "Price column", "Datumsformat": "Date format",
+  "Tag.Monat.Jahr (31.01.2026)": "Day.Month.Year (31.01.2026)", "Monat/Tag/Jahr (01/31/2026)": "Month/Day/Year (01/31/2026)", "(ohne Name)": "(no name)",
+  "Kurse importieren: {a}": "Import prices: {a}", "Datei zu groß (höchstens 2,5 MB)": "File too large (2.5 MB at most)",
+  "{n} Kurse vom {a} bis {b} gefunden ({c} neu, {d} ändern vorhandene Kurse). Zuletzt: {e}": "{n} prices from {a} to {b} found ({c} new, {d} change existing prices). Latest: {e}",
+  "{n} Kurse vom {a} bis {b} gefunden ({c} neu, {d} ändern vorhandene Kurse, {s} Zeilen übersprungen). Zuletzt: {e}": "{n} prices from {a} to {b} found ({c} new, {d} change existing prices, {s} rows skipped). Latest: {e}",
+  "{n} neue und {c} geänderte Kurse übernommen ({a} bis {b})": "{n} new and {c} changed prices imported ({a} to {b})",
+  // --- Einrichtung / Assistent / Demo
+  "Willkommen bei FinanzCheck": "Welcome to FinanzCheck", "Es sind noch keine Daten vorhanden. So kommst du am schnellsten los:": "There is no data yet. This is the fastest way to get started:",
+  "Geführte Einrichtung starten": "Start guided setup", "Starterpaket anlegen": "Create starter pack", "Demo-Daten laden": "Load demo data", "Selbst anfangen": "Start on my own", "Erste Schritte": "First steps",
+  "Assistent starten": "Start assistant", "Ausblenden": "Hide", "Öffnen": "Open", "Unter „Kurse & Import“ → Einrichtung wieder einblenden.": "Show again under “Prices & import” → Setup.", "Unter „Kurse & Import“ → Einrichtung wieder einblendbar.": "Can be shown again under “Prices & import” → Setup.",
+  "Geführte Einrichtung: der Assistent fragt Schritt für Schritt nach Kategorien, Konten samt Stand, Depot mit Anfangsbeständen, festen Posten und den Kontoumsätzen. Jeder Schritt lässt sich überspringen.": "Guided setup: the assistant asks step by step for categories, accounts with balances, a depot with initial holdings, fixed items and the bank transactions. Every step can be skipped.",
+  "Starterpaket: {n} gängige Kategorien (Lebensmittel, Energie, Gehalt …) anlegen. Du kannst sie jederzeit ändern, löschen oder eigene ergänzen.": "Starter pack: create {n} common categories (groceries, energy, salary …). You can change or delete them at any time or add your own.",
+  "Oder erst alles ansehen: Demo-Daten laden (frei erfunden, mit einem Klick wieder entfernbar).": "Or look around first: load demo data (made up, removable with one click).",
+  "Oder ganz von vorn: eigene Kategorien, Konten und Posten selbst anlegen.": "Or start from scratch: create your own categories, accounts and items.",
+  "Demo-Daten aktiv.": "Demo data active.", "Alles hier ist erfunden. Die Langzeitstatistik (Grafana) wird solange nicht beschrieben.": "Everything here is made up. Long-term statistics (Grafana) are not written meanwhile.",
+  "Demo-Daten geladen": "Demo data loaded", "Demo-Daten entfernt": "Demo data removed",
+  "Erfundene Demo-Daten laden? Sie lassen sich mit einem Klick wieder entfernen (Banner oben). Solange sie aktiv sind, wird die Langzeitstatistik nicht beschrieben.": "Load made-up demo data? They can be removed with one click (banner at the top). While they are active, long-term statistics are not written.",
+  "Alle Demo-Daten entfernen? Eigene Einträge bleiben erhalten.": "Remove all demo data? Your own entries are kept.",
+  "Bitte zuerst die Demo-Daten entfernen (Banner oben).": "Please remove the demo data first (banner at the top).",
+  "{a} Kategorien angelegt": "{a} categories created", "{a} Kategorien angelegt, {b} waren schon da": "{a} categories created, {b} already existed",
+  "Einrichtung, Schritt {a} von {b}: {c}": "Setup, step {a} of {b}: {c}", "Kategorien": "Categories", "Konten": "Accounts", "Depot": "Portfolio", "Positionen und Anfangsbestände": "Positions and initial holdings", "Feste Posten": "Fixed items", "Kontoumsätze": "Bank transactions",
+  "Speichern und weiter": "Save and continue", "Überspringen": "Skip", "Assistent beenden": "Quit assistant", "Speichern": "Save", "Abbrechen": "Cancel", "Schließen": "Close",
+  "Assistent beendet": "Assistant ended", "Einrichtung abgeschlossen": "Setup complete",
+  "Offene Punkte findest du jederzeit in der Checkliste „Erste Schritte“ auf der Übersicht. Den Assistenten kannst du unter „Kurse & Import“ → Einrichtung erneut starten; er legt nur neue Einträge an und ändert nichts Vorhandenes.": "You can find open points at any time in the “First steps” checklist on the overview. You can restart the assistant under “Prices & import” → Setup; it only creates new entries and changes nothing existing.",
+  "Kategorien sortieren Posten und Umsätze (Lebensmittel, Energie, Gehalt …). Das Starterpaket legt gängige an; du kannst sie später ändern, löschen oder eigene ergänzen.": "Categories organize items and transactions (groceries, energy, salary …). The starter pack creates common ones; you can change or delete them later or add your own.",
+  "Starterpaket anlegen ({n} Kategorien)": "Create starter pack ({n} categories)",
+  "Girokonto, Tagesgeld, Sparkonto … Der Stand von heute ist der Anfangsbestand; spätere Stände trägst du im Reiter Konten ein, der Verlauf bleibt erhalten.": "Checking account, savings … Today's balance is the initial balance; enter later balances in the Accounts tab, the history is kept.",
+  "Danach noch ein Konto anlegen": "Then create another account", "Danach noch ein Depot anlegen": "Then create another depot", "Danach noch eine Position anlegen": "Then create another position", "Danach noch einen Posten anlegen": "Then create another item",
+  "Girokonto": "Checking account", "Tagesgeld": "Savings account (instant access)", "Festgeld / Kündigungsgeld": "Fixed-term / notice deposit", "Sparkonto": "Savings account", "Bausparvertrag": "Building society contract", "Vorsorge / Rente": "Pension / retirement", "Bargeld": "Cash", "Sonstiges": "Other",
+  "Stand ({c}) *": "Balance ({c}) *", "Hast du ein Wertpapierdepot? Sonst überspringen. Positionen (Fonds, ETFs, Aktien) folgen im nächsten Schritt.": "Do you have a securities depot? Otherwise skip. Positions (funds, ETFs, stocks) follow in the next step.",
+  "Trage den Bestand von heute ein. Der Einstandskurs ist der Kurs pro Stück, ab dem die Gewinnrechnung zählt: nimm den heutigen Kurs, dann beginnt sie bei null (früheres Ergebnis unten als historischen Gewinn/Verlust eintragen). Mit ISIN holt FinanzCheck den Kursverlauf automatisch.": "Enter today's holding. The entry price is the price per unit from which the gain calculation counts: use today's price and it starts at zero (enter earlier results below as historic gain/loss). With an ISIN, FinanzCheck fetches the price history automatically.",
+  "Einstandskurs pro Stück ({c})": "Entry price per unit ({c})", "Stichtag": "Reference date", "Gewinn/Verlust bis zum Stichtag ({c}, optional)": "Gain/loss until the reference date ({c}, optional)", "Verlust mit Minus; leer = kein Wert": "Loss as negative; empty = no value",
+  "Feste Posten sind regelmäßige Einnahmen und Ausgaben (Miete, Gehalt, Versicherung …). Sie bilden den Plan; die Kategorie bestimmt, ob es eine Einnahme oder Ausgabe ist.": "Fixed items are regular income and expenses (rent, salary, insurance …). They form the plan; the category determines whether it is income or an expense.",
+  "Lade einen Kontoauszug (PDF der VR-Bank) oder eine CSV-Datei deiner Bank hoch. Du siehst zuerst einen Probelauf; erst danach wird importiert. Doppelte Umsätze erkennt FinanzCheck selbst, du kannst später jederzeit weitere Auszüge laden.": "Upload a bank statement (PDF of a VR bank) or a CSV file from your bank. You see a dry run first; only then is it imported. FinanzCheck detects duplicates itself, and you can load more statements at any time later.",
+  "Kontoauszug jetzt hochladen": "Upload bank statement now",
+  "Bitte eine Bezeichnung eintragen": "Please enter a name", "Bitte Name und Inhaber eintragen": "Please enter name and owner", "Bitte den Namen der Position eintragen": "Please enter the position name", "Bitte einen Namen eintragen": "Please enter a name",
+  "Bitte eine Kategorie wählen (oder „+ Neue Kategorie …“)": "Please choose a category (or “+ New category …”)",
+  "Bitte {a} als Zahl eintragen": "Please enter {a} as a number", "Bitte {a} als Zahl eintragen (größer als {b})": "Please enter {a} as a number (greater than {b})",
+  "den Stand": "the balance", "die Stückzahl": "the number of units", "den Einstandskurs": "the entry price", "den historischen Gewinn/Verlust": "the historic gain/loss", "den Betrag": "the amount",
+  "Kategorie angelegt: {a}": "Category created: {a}", "Kategorie „{a}“ angelegt": "Category “{a}” created",
+  // --- Allgemein
+  "Ausgaben": "Expenses", "Einnahmen": "Income", "Prozent": "Percent", "{n} Stk": "{n} units", "ohne Depot": "no depot", "Kurse abgerufen": "Prices fetched", "Keine Positionen mit ISIN.": "No positions with an ISIN.", "{n} Plan-Buchungen erzeugt.": "{n} plan bookings created.", "finanzcheck_import/import_plan.json": "finanzcheck_import/import_plan.json",
+  "Fehler beim Laden:": "Error while loading:", "Fehler": "Error", "Nummer": "Number", "Aktueller Monat": "Current month", "Monat": "Month", "Plan": "Plan", "Status": "Status",
+  // --- Upload / CSV-Zuordnung (Oberfläche)
+  "Datei": "File", "Zeitraum": "Period", "Saldo": "Balance check", "Anschluss": "Continuity", "Probelauf Import": "Import dry run", "Hinweis:": "Note:",
+  "Keine neuen Umsätze: dieser Auszug ist schon importiert.": "No new transactions: this statement has already been imported.", "Upload fehlgeschlagen": "Upload failed",
+  "CSV nicht lesbar (nichts gespeichert)": "CSV not readable (nothing saved)", "CSV-Import: Spalten zuordnen": "CSV import: map columns", "Erste Zeilen der Datei": "First rows of the file", "Zuordnung": "Mapping",
+  "Datei: {a} · Zuordnung {b}. Kodierung {c}, Trennzeichen „{d}“.": "File: {a} · mapping {b}. Encoding {c}, delimiter “{d}”.", "automatisch erkannt": "detected automatically", "aus gemerkter Zuordnung": "from remembered mapping", "von Hand gesetzt": "set by hand",
+  "Tab": "tab", "– nicht verwenden –": "– do not use –", "(leer)": "(empty)", "Spalten {a}": "Columns {a}", "Tag.Monat.Jahr": "Day.Month.Year", "Monat/Tag/Jahr": "Month/Day/Year",
+  "Vorzeichen umkehren (Ausgaben stehen positiv in der Datei)": "Reverse sign (expenses are positive in the file)",
+  "Umsätze von {a} bis {b}, Summe {c}. Salden gibt es in CSV-Dateien meist nicht; sie werden nicht geprüft. Doppelte Umsätze erkennt der Import.": "transactions from {a} to {b}, total {c}. CSV files usually have no balances; they are not checked. The import detects duplicates.",
+  "Importieren": "Import", "Zusammenfassung": "Summary",
+  // --- Meldungen vom Server (Dienste, Upload, Prüfungen)
+  "FinanzCheck ist nicht geladen": "FinanzCheck is not loaded", "Nicht freigegeben": "Not authorized", "Unbekannter Dienst {a}": "Unknown service {a}",
+  "Der Upload konnte nicht gelesen werden": "The upload could not be read", "Keine Datei erhalten": "No file received", "Bitte entweder nur PDF-Dateien oder nur CSV-Dateien hochladen": "Please upload either only PDF files or only CSV files",
+  "CSV-Datei zu groß (mehr als 10 MB)": "CSV file too large (more than 10 MB)", "Ungültige Spaltenzuordnung": "Invalid column mapping", "CSV konnte nicht gelesen werden ({a})": "CSV could not be read ({a})", "PDF konnte nicht gelesen werden ({a})": "PDF could not be read ({a})",
+  "Das ist keine Textdatei (CSV).": "This is not a text file (CSV).", "Keine Kopfzeile mit Datum und Betrag gefunden. Bitte die Spalten von Hand zuordnen.": "No header row with date and amount found. Please map the columns by hand.",
+  "Es ist keine Spalte für das Buchungsdatum zugeordnet.": "No column is mapped for the booking date.", "Es ist keine Spalte für den Betrag (oder Soll/Haben) zugeordnet.": "No column is mapped for the amount (or debit/credit).", "Keine Umsätze gefunden.": "No transactions found.",
+  "Zeile {a}: Betrag nicht lesbar ({b})": "Row {a}: amount not readable ({b})", "… und {n} weitere Zeilen mit nicht lesbarem Betrag": "… and {n} more rows with unreadable amounts",
+  "{a}: kein VR-Bank-Kontoauszug erkannt (keine Umsätze oder Salden gefunden)": "{a}: no VR bank statement recognized (no transactions or balances found)", "{a}: Saldo weicht um {b} EUR ab": "{a}: balance differs by {b} EUR", "{a}: schließt nicht am vorherigen Auszug an": "{a}: does not connect to the previous statement",
+  "{a}: nicht lesbar": "{a}: not readable",
+  "Buchungsdatum": "Booking date", "Wertstellung (optional)": "Value date (optional)", "Betrag (mit Vorzeichen)": "Amount (signed)", "Ausgabe/Soll (eigene Spalte)": "Expense/debit (own column)", "Einnahme/Haben (eigene Spalte)": "Income/credit (own column)",
+  "Soll/Haben-Kennzeichen": "Debit/credit indicator", "Art/Buchungstext": "Type/booking text", "Name Gegenseite": "Counterparty name", "Empfänger (bei Ausgaben)": "Payee (for expenses)", "Auftraggeber/Zahler (bei Einnahmen)": "Payer (for income)", "IBAN Gegenseite": "Counterparty IBAN",
+  "Umschichtung braucht 'to_position'": "A switch needs 'to_position'", "Kauf unterstützt 'percent' nicht": "A buy does not support 'percent'", "Plan braucht 'date' (einmalig) oder 'rhythm' + 'start' (zyklisch)": "A plan needs 'date' (one-time) or 'rhythm' + 'start' (recurring)",
+  "Plan ist entweder einmalig oder zyklisch": "A plan is either one-time or recurring", "Ungültiger price_mode": "Invalid price_mode",
+  "Datei finanzcheck_import/import_plan.json nicht gefunden": "File finanzcheck_import/import_plan.json not found", "import_plan.json ist kein gültiges JSON": "import_plan.json is not valid JSON", "Import abgebrochen, nichts geschrieben: {a}": "Import aborted, nothing written: {a}",
+  "Datei finanzcheck_import/bookings.json nicht gefunden": "File finanzcheck_import/bookings.json not found", "bookings.json ist kein gültiges JSON": "bookings.json is not valid JSON",
+  "Bank-Umsätze: nur Kategorie, Posten, Art, Konto und Notiz sind änderbar": "Bank transactions: only category, item, type, account and note can be changed", "Regel braucht eine Kategorie oder einen Posten": "A rule needs a category or an item",
+  "Demo-Daten sind aktiv: Die Langzeitstatistik wird erst nach dem Entfernen der Demo-Daten aufgebaut.": "Demo data is active: long-term statistics are only built after the demo data is removed.",
+  "Unbekannte Kategorie im Starterpaket: {a}": "Unknown category in the starter pack: {a}", "Die Demo-Daten sind schon geladen.": "The demo data is already loaded.",
+  "Demo-Daten lassen sich nur in einer leeren Installation laden, damit nichts vermischt wird.": "Demo data can only be loaded in an empty installation so nothing gets mixed up.", "Es sind keine Demo-Daten geladen.": "No demo data is loaded.",
+  "Die Datei ist leer.": "The file is empty.", "Datums- und Kursspalte wurden nicht erkannt. Bitte im Dialog zuordnen.": "Date and price columns were not detected. Please map them in the dialog.",
+  "Die Datei hat mehr als {n} Zeilen.": "The file has more than {n} rows.", "Keine gültigen Zeilen (Datum und Kurs) gefunden.": "No valid rows (date and price) found.", "{a} Zeilen konnten nicht gelesen werden (nur {b} gültige). Spalten prüfen.": "{a} rows could not be read (only {b} valid). Check the columns.",
+  "Kategorie {a} unbekannt": "Category {a} unknown", "Position {a} unbekannt": "Position {a} unknown", "Posten {a} unbekannt": "Item {a} unknown", "Depot {a} unbekannt": "Depot {a} unknown", "Konto {a} unbekannt": "Account {a} unknown",
+  "Umsatz {a} unbekannt": "Transaction {a} unknown", "Transaktion {a} unbekannt": "Booking {a} unknown", "Plan {a} unbekannt": "Plan {a} unknown", "Regel {a} unbekannt": "Rule {a} unknown", "Kein Stand für {a} am {b}": "No balance for {a} on {b}",
+  "kein Kurs in {a} gefunden (Kurs manuell mit set_price oder per CSV eintragen)": "no price in {a} found (enter the price with set_price or via CSV)",
+  "{n} neue/geänderte Kurse ({a}, Zwischenstand {b})": "{n} new/changed prices ({a}, interim {b})", "{n} neue/geänderte Kurse ({a})": "{n} new/changed prices ({a})", "{n} neue/geänderte Kurse (Alpha Vantage {a})": "{n} new/changed prices (Alpha Vantage {a})",
+  "Fehler: {a}": "Error: {a}", "Yahoo ohne Treffer, Alpha Vantage: Abruflimit erreicht ({a})": "Yahoo without result, Alpha Vantage: request limit reached ({a})",
+  // --- Eingabe-Fehler vom Dienst-Schema
+  "required key not provided": "required key not provided",
+  "z. B. {j} – null überspringt den Termin": "e.g. {j} – null skips the date",
+  "Letzter Kurs: {d}": "Latest price: {d}",
+  "{a} *": "{a} *",
 };
 
 if (!customElements.get("finanzcheck-panel")) customElements.define("finanzcheck-panel", FinanzCheckPanel);

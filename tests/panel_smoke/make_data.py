@@ -52,7 +52,9 @@ store = SimpleNamespace(
     categories=categories, items=items, actuals={}, depots={"d1": {"name": "Depot A", "owners": ["Anna"], "number": "123456789"}},
     positions={"p1": {"name": "Fonds X", "isin": "DE0000000001", "depot": "d1", "ud": "01"}}, prices={"p1": {"2026-11-27": 10.0}},
     transactions={"t1": {"position": "p1", "date": "2026-10-01", "side": "buy", "units": 10, "price": 9.0, "fees": 0, "status": "confirmed"}},
-    plans={}, accounts=accounts, balances={"a1": {"2026-10-01": 5000.0}}, bookings=bookings,
+    plans={"pl1": {"kind": "buy", "position": "p1", "size": {"amount": 100.0}, "rhythm": {"every": 1}, "day": 1, "start": "2026-01-01", "price_mode": "close_same_day",
+                   "archived": False, "overrides": {}}},
+    accounts=accounts, balances={"a1": {"2026-10-01": 5000.0}}, bookings=bookings,
     rules={"r1": {"pattern": "aldi", "category": "c_food", "sign": "out", "archived": False}}, pnl_start="2026-11-01",
 )
 json.dump(pd.build_data(store, "2026-11", date(2026, 11, 29)), open(sys.argv[1], "w", encoding="utf-8"), ensure_ascii=False)

@@ -141,7 +141,7 @@ if (sent.filter((x) => x[0] === "add_booking").length !== 1) { bad++; console.lo
   const calls = []; const keepCall = el.call;
   el.call = async (s2, d2) => { calls.push([s2, d2]); return { angelegt: 4, vorhanden: 1 }; };
   await el.do_starter_pack(); await el.do_demo_on(); await el.do_demo_off(); await el.do_onb_dismiss(); await el.do_onb_show();
-  const want = JSON.stringify([["apply_starter_pack", {}], ["set_demo_data", { enabled: true }], ["set_demo_data", { enabled: false }],
+  const want = JSON.stringify([["apply_starter_pack", { language: "de" }], ["set_demo_data", { enabled: true, language: "de" }], ["set_demo_data", { enabled: false }],
     ["dismiss_onboarding", { dismissed: true }], ["dismiss_onboarding", { dismissed: false }]]);
   if (JSON.stringify(calls) !== want) { bad++; console.log("Einrichtungs-Aktionen falsch:", JSON.stringify(calls)); }
   el.call = keepCall; data.onboarding = saved; el._tab = "overview"; el.render();
@@ -223,7 +223,7 @@ if (sent.filter((x) => x[0] === "add_booking").length !== 1) { bad++; console.lo
   forms3.length = 0; const cats = D.categories; D.categories = {}; calls.length = 0; el.do_wizard();
   if (!f().title.includes("Schritt 1 von 6: Kategorien")) { bad++; console.log("Assistent: ohne Kategorien sollte Schritt 1 erscheinen:", f().title); }
   await f().onSubmit({ starter: true });
-  if (calls[0]?.[0] !== "apply_starter_pack") { bad++; console.log("Assistent: Starterpaket nicht angefordert"); }
+  if (calls[0]?.[0] !== "apply_starter_pack" || calls[0][1].language !== "de") { bad++; console.log("Assistent: Starterpaket nicht angefordert"); }
   D.categories = cats;
   // Mit aktiver Demo startet der Assistent nicht
   forms3.length = 0; D.onboarding = { ...D.onboarding, demo: true }; el.do_wizard();

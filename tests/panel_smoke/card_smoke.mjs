@@ -30,7 +30,7 @@ if (!/460,50/.test(html)) fail("Summe falsch: " + (html.match(/Summe:[^<]*<b>[^<
   const c2 = new Cls(); c2.setConfig({ title: "Spending" });
   c2.hass = { language: "en", locale: { language: "en" }, callWS: async () => ({ month: "2026-10", months: ["2026-10"], currency: "USD", categories: [{ name: "Food", value: 1234.5 }] }) };
   await new Promise((r) => setTimeout(r, 5));
-  if (!shadow.innerHTML.includes("$1,234.50") || !shadow.innerHTML.includes("October 2026")) fail("Karte: USD/englisch nicht angezeigt: " + (shadow.innerHTML.match(/Summe:[^<]*<b>[^<]*/) || [""])[0]);
+  if (!shadow.innerHTML.includes("$1,234.50") || !shadow.innerHTML.includes("October 2026") || !shadow.innerHTML.includes("Total:") || !shadow.innerHTML.includes('title="Previous month"') || shadow.innerHTML.includes("Summe")) fail("Karte: USD/englisch nicht angezeigt: " + (shadow.innerHTML.match(/Summe:[^<]*<b>[^<]*/) || [""])[0]);
   c2.hass = { callWS: async () => ({ month: "2026-10", months: ["2026-10"], categories: [] }) };
   card.load("2026-10"); await new Promise((r) => setTimeout(r, 5));
 }

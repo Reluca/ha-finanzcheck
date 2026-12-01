@@ -25,7 +25,7 @@ class PnlStartDate(CoordinatorEntity[DataUpdateCoordinator], DateEntity):
     """Ab diesem Tag zählt die Gewinnrechnung: Bestand zum Kurs dieses Tages ist der Einstand."""
 
     _attr_has_entity_name = True
-    _attr_name = "Gewinnrechnung ab"
+    _attr_translation_key = "pnl_start"
     _attr_icon = "mdi:calendar-start"
 
     def __init__(self, coordinator: DataUpdateCoordinator, entry: ConfigEntry, store) -> None:

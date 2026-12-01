@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "FinanzCheck",
-        "description": "Richtet den privaten FinanzCheck ein. Die Pflege erfolgt über Services und das Admin-Panel."
+        "description": "Richtet den privaten FinanzCheck ein. Die Pflege erfolgt über Services und das Panel."
       }
     },
     "abort": {
@@ -21,6 +21,1077 @@
         },
         "data_description": {
           "alphavantage_key": "Zweite Kursquelle, wenn Yahoo nichts liefert. Kostenloser Schlüssel von alphavantage.co (25 Abrufe pro Tag). Leer lassen, um sie nicht zu nutzen."
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "pending_confirm": {
+        "name": "Zu bestätigende Buchungen"
+      },
+      "price_date": {
+        "name": "Letzter Kurs"
+      },
+      "plan_expense": {
+        "name": "Ausgaben Plan (Monat)"
+      },
+      "actual_expense": {
+        "name": "Ausgaben Ist (Monat)"
+      },
+      "plan_income": {
+        "name": "Einnahmen Plan (Monat)"
+      },
+      "actual_income": {
+        "name": "Einnahmen Ist (Monat)"
+      },
+      "plan_balance": {
+        "name": "Saldo Plan (Monat)"
+      },
+      "plan_provision": {
+        "name": "Sparen und Vorsorge Plan (Monat)"
+      },
+      "plan_expense_next": {
+        "name": "Ausgaben Plan (nächster Monat)"
+      },
+      "variable_expense": {
+        "name": "Laufende Ausgaben (Monat)"
+      },
+      "portfolio_value": {
+        "name": "Depotwert"
+      },
+      "portfolio_cost": {
+        "name": "Depot Einstandswert"
+      },
+      "portfolio_unrealized": {
+        "name": "Depot Gewinn/Verlust (offen)"
+      },
+      "portfolio_realized": {
+        "name": "Depot Gewinn (realisiert)"
+      },
+      "portfolio_hist": {
+        "name": "Depot Gewinn/Verlust (historisch, bis Startdatum)"
+      },
+      "portfolio_gain_all": {
+        "name": "Depot Gewinn/Verlust seit Kauf"
+      },
+      "accounts_total": {
+        "name": "Kontostände gesamt"
+      },
+      "net_worth": {
+        "name": "Vermögen gesamt"
+      }
+    },
+    "date": {
+      "pnl_start": {
+        "name": "Gewinnrechnung ab"
+      }
+    }
+  },
+  "services": {
+    "add_category": {
+      "name": "Kategorie anlegen",
+      "description": "Legt eine Kategorie für Posten und Umsätze an.",
+      "fields": {
+        "auto_actual": {
+          "name": "Ist automatisch",
+          "description": "Plan-Betrag gilt ab Fälligkeit als Ist."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Name des Eintrags."
+        },
+        "direction": {
+          "name": "Richtung",
+          "description": "expense, income, saving oder provision."
+        },
+        "group": {
+          "name": "Gruppe",
+          "description": "Optionaler Gruppenname."
+        },
+        "icon": {
+          "name": "Symbol",
+          "description": "Symbol, zum Beispiel mdi:home."
+        },
+        "color": {
+          "name": "Farbe",
+          "description": "Optionale Farbe der Kategorie."
+        },
+        "extra_fields": {
+          "name": "Namen der Zusatzfelder",
+          "description": "Namen zusätzlicher Felder für Posten dieser Kategorie."
+        }
+      }
+    },
+    "update_category": {
+      "name": "Kategorie ändern",
+      "description": "Ändert Name, Symbol oder Archivierung einer Kategorie.",
+      "fields": {
+        "auto_actual": {
+          "name": "Ist automatisch",
+          "description": "Plan-Betrag gilt ab Fälligkeit als Ist."
+        },
+        "id": {
+          "name": "Kennung",
+          "description": "Kennung des Eintrags."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Name des Eintrags."
+        },
+        "group": {
+          "name": "Gruppe",
+          "description": "Optionaler Gruppenname."
+        },
+        "icon": {
+          "name": "Symbol",
+          "description": "Symbol, zum Beispiel mdi:home."
+        },
+        "color": {
+          "name": "Farbe",
+          "description": "Optionale Farbe der Kategorie."
+        },
+        "extra_fields": {
+          "name": "Namen der Zusatzfelder",
+          "description": "Namen zusätzlicher Felder für Posten dieser Kategorie."
+        },
+        "archived": {
+          "name": "Archiviert",
+          "description": "Archiviert den Eintrag (ausgeblendet, Verlauf bleibt)."
+        }
+      }
+    },
+    "add_item": {
+      "name": "Posten anlegen",
+      "description": "Legt einen regelmäßigen Posten mit Betrag, Rhythmus und Fälligkeit an.",
+      "fields": {
+        "auto_actual": {
+          "name": "Ist automatisch",
+          "description": "Plan-Betrag gilt ab Fälligkeit als Ist."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Name des Eintrags."
+        },
+        "category": {
+          "name": "Kategorie",
+          "description": "Kennung oder Name der Kategorie."
+        },
+        "amount": {
+          "name": "Betrag",
+          "description": "Betrag in der eingestellten Währung."
+        },
+        "amount_from": {
+          "name": "Gilt ab Monat",
+          "description": "Monat (JJJJ-MM), ab dem der Betrag gilt."
+        },
+        "rhythm": {
+          "name": "Rhythmus",
+          "description": "Rhythmus, zum Beispiel monatlich oder alle N Monate."
+        },
+        "due_day": {
+          "name": "Fälligkeitstag",
+          "description": "Tag im Monat (1–31) oder end für Monatsende."
+        },
+        "direction": {
+          "name": "Richtung",
+          "description": "expense, income, saving oder provision."
+        },
+        "start": {
+          "name": "Start",
+          "description": "Erster Monat oder erstes Datum."
+        },
+        "end": {
+          "name": "Ende",
+          "description": "Letzter Monat oder letztes Datum (optional)."
+        },
+        "extra": {
+          "name": "Zusatzfelder",
+          "description": "Freie Zusatzangaben wie die Vertragsnummer."
+        },
+        "note": {
+          "name": "Notiz",
+          "description": "Freie Notiz."
+        }
+      }
+    },
+    "update_item": {
+      "name": "Posten ändern",
+      "description": "Ändert einen Posten (Name, Kategorie, Rhythmus, Fälligkeit, Gültigkeit).",
+      "fields": {
+        "auto_actual": {
+          "name": "Ist automatisch",
+          "description": "Plan-Betrag gilt ab Fälligkeit als Ist."
+        },
+        "due_day": {
+          "name": "Fälligkeitstag",
+          "description": "Tag im Monat (1–31) oder end für Monatsende."
+        },
+        "id": {
+          "name": "Kennung",
+          "description": "Kennung des Eintrags."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Name des Eintrags."
+        },
+        "category": {
+          "name": "Kategorie",
+          "description": "Kennung oder Name der Kategorie."
+        },
+        "rhythm": {
+          "name": "Rhythmus",
+          "description": "Rhythmus, zum Beispiel monatlich oder alle N Monate."
+        },
+        "start": {
+          "name": "Start",
+          "description": "Erster Monat oder erstes Datum."
+        },
+        "end": {
+          "name": "Ende",
+          "description": "Letzter Monat oder letztes Datum (optional)."
+        },
+        "extra": {
+          "name": "Zusatzfelder",
+          "description": "Freie Zusatzangaben wie die Vertragsnummer."
+        },
+        "note": {
+          "name": "Notiz",
+          "description": "Freie Notiz."
+        },
+        "archived": {
+          "name": "Archiviert",
+          "description": "Archiviert den Eintrag (ausgeblendet, Verlauf bleibt)."
+        }
+      }
+    },
+    "set_amount": {
+      "name": "Betrag ändern",
+      "description": "Setzt einen neuen Plan-Betrag ab einem Monat (frühere Monate bleiben).",
+      "fields": {
+        "id": {
+          "name": "Kennung",
+          "description": "Kennung des Eintrags."
+        },
+        "amount_from": {
+          "name": "Gilt ab Monat",
+          "description": "Monat (JJJJ-MM), ab dem der Betrag gilt."
+        },
+        "amount": {
+          "name": "Betrag",
+          "description": "Betrag in der eingestellten Währung."
+        }
+      }
+    },
+    "set_actual": {
+      "name": "Ist-Betrag setzen",
+      "description": "Trägt den Ist-Betrag eines Postens für einen Monat ein oder entfernt ihn.",
+      "fields": {
+        "id": {
+          "name": "Kennung",
+          "description": "Kennung des Eintrags."
+        },
+        "month": {
+          "name": "Monat",
+          "description": "Monat (JJJJ-MM)."
+        },
+        "amount": {
+          "name": "Betrag",
+          "description": "Betrag in der eingestellten Währung."
+        }
+      }
+    },
+    "get_month": {
+      "name": "Monat abrufen",
+      "description": "Liefert Plan und Ist je Posten für einen Monat.",
+      "fields": {
+        "month": {
+          "name": "Monat",
+          "description": "Monat (JJJJ-MM)."
+        }
+      }
+    },
+    "list_data": {
+      "name": "Daten auflisten",
+      "description": "Liefert Kategorien, Posten, Depots, Positionen, Pläne und Konten."
+    },
+    "add_depot": {
+      "name": "Depot anlegen",
+      "description": "Legt ein Wertpapierdepot mit Inhabern an.",
+      "fields": {
+        "name": {
+          "name": "Name",
+          "description": "Name des Eintrags."
+        },
+        "owners": {
+          "name": "Inhaber",
+          "description": "Liste der Inhaber."
+        },
+        "number": {
+          "name": "Nummer",
+          "description": "Konto- oder Depotnummer."
+        },
+        "bank": {
+          "name": "Bank",
+          "description": "Name der Bank."
+        },
+        "kind": {
+          "name": "Art",
+          "description": "Art des Eintrags."
+        }
+      }
+    },
+    "update_depot": {
+      "name": "Depot ändern",
+      "description": "Ändert oder archiviert ein Depot.",
+      "fields": {
+        "id": {
+          "name": "Kennung",
+          "description": "Kennung des Eintrags."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Name des Eintrags."
+        },
+        "owners": {
+          "name": "Inhaber",
+          "description": "Liste der Inhaber."
+        },
+        "number": {
+          "name": "Nummer",
+          "description": "Konto- oder Depotnummer."
+        },
+        "bank": {
+          "name": "Bank",
+          "description": "Name der Bank."
+        },
+        "kind": {
+          "name": "Art",
+          "description": "Art des Eintrags."
+        },
+        "archived": {
+          "name": "Archiviert",
+          "description": "Archiviert den Eintrag (ausgeblendet, Verlauf bleibt)."
+        }
+      }
+    },
+    "add_position": {
+      "name": "Position anlegen",
+      "description": "Legt eine Position (Fonds, ETF, Aktie) an, optional mit ISIN und Depot.",
+      "fields": {
+        "depot": {
+          "name": "Depot",
+          "description": "Kennung des Depots."
+        },
+        "ud": {
+          "name": "Unterdepot",
+          "description": "Nummer des Unterdepots."
+        },
+        "group": {
+          "name": "Gruppe",
+          "description": "Optionaler Gruppenname."
+        },
+        "hist_pnl": {
+          "name": "Historischer Gewinn/Verlust",
+          "description": "Ergebnis bis zum Startdatum der Gewinnrechnung."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Name des Eintrags."
+        },
+        "isin": {
+          "name": "ISIN",
+          "description": "ISIN für die automatische Kursabfrage."
+        },
+        "asset_class": {
+          "name": "Anlageklasse",
+          "description": "Zum Beispiel Fonds, ETF oder Aktie."
+        },
+        "owner": {
+          "name": "Inhaber",
+          "description": "Inhaber des Eintrags."
+        }
+      }
+    },
+    "update_position": {
+      "name": "Position ändern",
+      "description": "Ändert oder archiviert eine Position.",
+      "fields": {
+        "depot": {
+          "name": "Depot",
+          "description": "Kennung des Depots."
+        },
+        "ud": {
+          "name": "Unterdepot",
+          "description": "Nummer des Unterdepots."
+        },
+        "group": {
+          "name": "Gruppe",
+          "description": "Optionaler Gruppenname."
+        },
+        "hist_pnl": {
+          "name": "Historischer Gewinn/Verlust",
+          "description": "Ergebnis bis zum Startdatum der Gewinnrechnung."
+        },
+        "symbol": {
+          "name": "Kurssymbol",
+          "description": "Symbol für die Kursabfrage."
+        },
+        "id": {
+          "name": "Kennung",
+          "description": "Kennung des Eintrags."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Name des Eintrags."
+        },
+        "isin": {
+          "name": "ISIN",
+          "description": "ISIN für die automatische Kursabfrage."
+        },
+        "asset_class": {
+          "name": "Anlageklasse",
+          "description": "Zum Beispiel Fonds, ETF oder Aktie."
+        },
+        "owner": {
+          "name": "Inhaber",
+          "description": "Inhaber des Eintrags."
+        },
+        "archived": {
+          "name": "Archiviert",
+          "description": "Archiviert den Eintrag (ausgeblendet, Verlauf bleibt)."
+        }
+      }
+    },
+    "set_price": {
+      "name": "Kurs setzen",
+      "description": "Setzt den Kurs einer Position für einen Tag von Hand.",
+      "fields": {
+        "position": {
+          "name": "Position",
+          "description": "Kennung der Position."
+        },
+        "date": {
+          "name": "Datum",
+          "description": "Datum (JJJJ-MM-TT)."
+        },
+        "price": {
+          "name": "Kurs",
+          "description": "Kurs pro Stück."
+        }
+      }
+    },
+    "add_transaction": {
+      "name": "Buchung anlegen",
+      "description": "Erfasst einen Kauf oder Verkauf einer Position (es wird keine Order ausgelöst).",
+      "fields": {
+        "position": {
+          "name": "Position",
+          "description": "Kennung der Position."
+        },
+        "date": {
+          "name": "Datum",
+          "description": "Datum (JJJJ-MM-TT)."
+        },
+        "side": {
+          "name": "Seite",
+          "description": "buy (Kauf) oder sell (Verkauf)."
+        },
+        "units": {
+          "name": "Stück",
+          "description": "Anzahl der Stücke."
+        },
+        "price": {
+          "name": "Kurs",
+          "description": "Kurs pro Stück."
+        },
+        "fees": {
+          "name": "Gebühren",
+          "description": "Gebühren in der eingestellten Währung."
+        },
+        "tax": {
+          "name": "Steuer",
+          "description": "Abgerechnete Steuern (nur Information)."
+        },
+        "note": {
+          "name": "Notiz",
+          "description": "Freie Notiz."
+        }
+      }
+    },
+    "update_transaction": {
+      "name": "Buchung ändern",
+      "description": "Korrigiert eine Buchung.",
+      "fields": {
+        "id": {
+          "name": "Kennung",
+          "description": "Kennung des Eintrags."
+        },
+        "date": {
+          "name": "Datum",
+          "description": "Datum (JJJJ-MM-TT)."
+        },
+        "units": {
+          "name": "Stück",
+          "description": "Anzahl der Stücke."
+        },
+        "price": {
+          "name": "Kurs",
+          "description": "Kurs pro Stück."
+        },
+        "fees": {
+          "name": "Gebühren",
+          "description": "Gebühren in der eingestellten Währung."
+        },
+        "note": {
+          "name": "Notiz",
+          "description": "Freie Notiz."
+        },
+        "recompute_pair": {
+          "name": "Gegenbuchung neu berechnen",
+          "description": "Berechnet den Kaufteil einer Umschichtung neu."
+        }
+      }
+    },
+    "delete_transaction": {
+      "name": "Buchung löschen",
+      "description": "Löscht eine Buchung.",
+      "fields": {
+        "id": {
+          "name": "Kennung",
+          "description": "Kennung des Eintrags."
+        }
+      }
+    },
+    "add_plan": {
+      "name": "Plan anlegen",
+      "description": "Legt einen Sparplan, eine einmalige Buchung oder eine Umschichtung an.",
+      "fields": {
+        "kind": {
+          "name": "Art",
+          "description": "Art des Eintrags."
+        },
+        "position": {
+          "name": "Position",
+          "description": "Kennung der Position."
+        },
+        "to_position": {
+          "name": "Zielposition",
+          "description": "Ziel einer Umschichtung."
+        },
+        "size": {
+          "name": "Menge",
+          "description": "Betrag, Stückzahl oder Prozent."
+        },
+        "date": {
+          "name": "Datum",
+          "description": "Datum (JJJJ-MM-TT)."
+        },
+        "rhythm": {
+          "name": "Rhythmus",
+          "description": "Rhythmus, zum Beispiel monatlich oder alle N Monate."
+        },
+        "day": {
+          "name": "Tag",
+          "description": "Tag im Monat."
+        },
+        "start": {
+          "name": "Start",
+          "description": "Erster Monat oder erstes Datum."
+        },
+        "end": {
+          "name": "Ende",
+          "description": "Letzter Monat oder letztes Datum (optional)."
+        },
+        "price_mode": {
+          "name": "Kursart",
+          "description": "Welcher Kurs für den Plan gilt."
+        },
+        "overrides": {
+          "name": "Einzeltermine",
+          "description": "Einzelne vom Plan abweichende Termine."
+        },
+        "fees": {
+          "name": "Gebühren",
+          "description": "Gebühren in der eingestellten Währung."
+        }
+      }
+    },
+    "update_plan": {
+      "name": "Plan ändern",
+      "description": "Ändert oder archiviert einen Plan.",
+      "fields": {
+        "id": {
+          "name": "Kennung",
+          "description": "Kennung des Eintrags."
+        },
+        "size": {
+          "name": "Menge",
+          "description": "Betrag, Stückzahl oder Prozent."
+        },
+        "to_position": {
+          "name": "Zielposition",
+          "description": "Ziel einer Umschichtung."
+        },
+        "date": {
+          "name": "Datum",
+          "description": "Datum (JJJJ-MM-TT)."
+        },
+        "rhythm": {
+          "name": "Rhythmus",
+          "description": "Rhythmus, zum Beispiel monatlich oder alle N Monate."
+        },
+        "day": {
+          "name": "Tag",
+          "description": "Tag im Monat."
+        },
+        "start": {
+          "name": "Start",
+          "description": "Erster Monat oder erstes Datum."
+        },
+        "end": {
+          "name": "Ende",
+          "description": "Letzter Monat oder letztes Datum (optional)."
+        },
+        "price_mode": {
+          "name": "Kursart",
+          "description": "Welcher Kurs für den Plan gilt."
+        },
+        "overrides": {
+          "name": "Einzeltermine",
+          "description": "Einzelne vom Plan abweichende Termine."
+        },
+        "fees": {
+          "name": "Gebühren",
+          "description": "Gebühren in der eingestellten Währung."
+        },
+        "archived": {
+          "name": "Archiviert",
+          "description": "Archiviert den Eintrag (ausgeblendet, Verlauf bleibt)."
+        }
+      }
+    },
+    "run_plans": {
+      "name": "Pläne ausführen",
+      "description": "Erzeugt die Buchungen aller fälligen Pläne.",
+      "fields": {
+        "upto": {
+          "name": "Bis",
+          "description": "Bis zu diesem Datum berechnen."
+        }
+      }
+    },
+    "get_portfolio": {
+      "name": "Depot abrufen",
+      "description": "Liefert Wert, Einstand und Gewinn/Verlust je Position und Depot."
+    },
+    "refresh_prices": {
+      "name": "Kurse abrufen",
+      "description": "Ruft aktuelle Kurse ab (Yahoo, optional Alpha Vantage).",
+      "fields": {
+        "position": {
+          "name": "Position",
+          "description": "Kennung der Position."
+        }
+      }
+    },
+    "add_account": {
+      "name": "Konto anlegen",
+      "description": "Legt ein Konto an, optional mit aktuellem Stand.",
+      "fields": {
+        "name": {
+          "name": "Name",
+          "description": "Name des Eintrags."
+        },
+        "bank": {
+          "name": "Bank",
+          "description": "Name der Bank."
+        },
+        "number": {
+          "name": "Nummer",
+          "description": "Konto- oder Depotnummer."
+        },
+        "owner": {
+          "name": "Inhaber",
+          "description": "Inhaber des Eintrags."
+        },
+        "kind": {
+          "name": "Art",
+          "description": "Art des Eintrags."
+        },
+        "balance": {
+          "name": "Kontostand",
+          "description": "Kontostand in der eingestellten Währung."
+        },
+        "date": {
+          "name": "Datum",
+          "description": "Datum (JJJJ-MM-TT)."
+        }
+      }
+    },
+    "update_account": {
+      "name": "Konto ändern",
+      "description": "Ändert oder archiviert ein Konto.",
+      "fields": {
+        "id": {
+          "name": "Kennung",
+          "description": "Kennung des Eintrags."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Name des Eintrags."
+        },
+        "bank": {
+          "name": "Bank",
+          "description": "Name der Bank."
+        },
+        "number": {
+          "name": "Nummer",
+          "description": "Konto- oder Depotnummer."
+        },
+        "owner": {
+          "name": "Inhaber",
+          "description": "Inhaber des Eintrags."
+        },
+        "kind": {
+          "name": "Art",
+          "description": "Art des Eintrags."
+        },
+        "archived": {
+          "name": "Archiviert",
+          "description": "Archiviert den Eintrag (ausgeblendet, Verlauf bleibt)."
+        }
+      }
+    },
+    "set_balance": {
+      "name": "Kontostand setzen",
+      "description": "Trägt einen neuen Kontostand ein (der Verlauf bleibt).",
+      "fields": {
+        "account": {
+          "name": "Konto",
+          "description": "Kennung des Kontos."
+        },
+        "balance": {
+          "name": "Kontostand",
+          "description": "Kontostand in der eingestellten Währung."
+        },
+        "date": {
+          "name": "Datum",
+          "description": "Datum (JJJJ-MM-TT)."
+        }
+      }
+    },
+    "delete_balance": {
+      "name": "Kontostand löschen",
+      "description": "Löscht einen Stand aus dem Verlauf eines Kontos.",
+      "fields": {
+        "account": {
+          "name": "Konto",
+          "description": "Kennung des Kontos."
+        },
+        "date": {
+          "name": "Datum",
+          "description": "Datum (JJJJ-MM-TT)."
+        }
+      }
+    },
+    "get_accounts": {
+      "name": "Konten abrufen",
+      "description": "Liefert Konten mit Stand und Verlauf.",
+      "fields": {
+        "upto": {
+          "name": "Bis",
+          "description": "Bis zu diesem Datum berechnen."
+        }
+      }
+    },
+    "rebuild_statistics": {
+      "name": "Statistik neu aufbauen",
+      "description": "Berechnet die Langzeitstatistik (finanzcheck:*) neu und importiert sie."
+    },
+    "set_pnl_start": {
+      "name": "Startdatum der Gewinnrechnung",
+      "description": "Setzt das Startdatum der Gewinn-/Verlustrechnung (alles wird neu berechnet).",
+      "fields": {
+        "date": {
+          "name": "Datum",
+          "description": "Datum (JJJJ-MM-TT)."
+        }
+      }
+    },
+    "add_booking": {
+      "name": "Umsatz erfassen",
+      "description": "Erfasst eine Ausgabe oder Einnahme von Hand.",
+      "fields": {
+        "description": {
+          "name": "Beschreibung",
+          "description": "Kurzbeschreibung des Umsatzes."
+        },
+        "amount": {
+          "name": "Betrag",
+          "description": "Betrag in der eingestellten Währung."
+        },
+        "date": {
+          "name": "Datum",
+          "description": "Datum (JJJJ-MM-TT)."
+        },
+        "direction": {
+          "name": "Richtung",
+          "description": "expense, income, saving oder provision."
+        },
+        "category": {
+          "name": "Kategorie",
+          "description": "Kennung oder Name der Kategorie."
+        },
+        "note": {
+          "name": "Notiz",
+          "description": "Freie Notiz."
+        }
+      }
+    },
+    "update_booking": {
+      "name": "Umsatz ändern",
+      "description": "Ändert Kategorie, Posten, Art, Konto oder Notiz eines Umsatzes.",
+      "fields": {
+        "id": {
+          "name": "Kennung",
+          "description": "Kennung des Eintrags."
+        },
+        "description": {
+          "name": "Beschreibung",
+          "description": "Kurzbeschreibung des Umsatzes."
+        },
+        "amount": {
+          "name": "Betrag",
+          "description": "Betrag in der eingestellten Währung."
+        },
+        "direction": {
+          "name": "Richtung",
+          "description": "expense, income, saving oder provision."
+        },
+        "date": {
+          "name": "Datum",
+          "description": "Datum (JJJJ-MM-TT)."
+        },
+        "category": {
+          "name": "Kategorie",
+          "description": "Kennung oder Name der Kategorie."
+        },
+        "item": {
+          "name": "Posten",
+          "description": "Kennung des Fixpostens."
+        },
+        "kind": {
+          "name": "Art",
+          "description": "Art des Eintrags."
+        },
+        "account": {
+          "name": "Konto",
+          "description": "Kennung des Kontos."
+        },
+        "note": {
+          "name": "Notiz",
+          "description": "Freie Notiz."
+        }
+      }
+    },
+    "delete_booking": {
+      "name": "Umsatz löschen",
+      "description": "Löscht einen Umsatz.",
+      "fields": {
+        "id": {
+          "name": "Kennung",
+          "description": "Kennung des Eintrags."
+        }
+      }
+    },
+    "add_rule": {
+      "name": "Regel anlegen",
+      "description": "Legt eine Zuordnungsregel an (Textmuster zu Kategorie oder Posten).",
+      "fields": {
+        "pattern": {
+          "name": "Muster",
+          "description": "Text, der in Gegenseite oder Verwendungszweck vorkommen muss."
+        },
+        "category": {
+          "name": "Kategorie",
+          "description": "Kennung oder Name der Kategorie."
+        },
+        "item": {
+          "name": "Posten",
+          "description": "Kennung des Fixpostens."
+        },
+        "sign": {
+          "name": "Gilt für",
+          "description": "out = nur Ausgaben, in = nur Einnahmen."
+        },
+        "fallback": {
+          "name": "Nur als Rückfall",
+          "description": "Regel nur anwenden, wenn kein Fixposten passt."
+        }
+      }
+    },
+    "update_rule": {
+      "name": "Regel ändern",
+      "description": "Ändert oder archiviert eine Regel.",
+      "fields": {
+        "id": {
+          "name": "Kennung",
+          "description": "Kennung des Eintrags."
+        },
+        "pattern": {
+          "name": "Muster",
+          "description": "Text, der in Gegenseite oder Verwendungszweck vorkommen muss."
+        },
+        "category": {
+          "name": "Kategorie",
+          "description": "Kennung oder Name der Kategorie."
+        },
+        "item": {
+          "name": "Posten",
+          "description": "Kennung des Fixpostens."
+        },
+        "sign": {
+          "name": "Gilt für",
+          "description": "out = nur Ausgaben, in = nur Einnahmen."
+        },
+        "fallback": {
+          "name": "Nur als Rückfall",
+          "description": "Regel nur anwenden, wenn kein Fixposten passt."
+        },
+        "archived": {
+          "name": "Archiviert",
+          "description": "Archiviert den Eintrag (ausgeblendet, Verlauf bleibt)."
+        }
+      }
+    },
+    "delete_rule": {
+      "name": "Regel löschen",
+      "description": "Löscht eine Regel.",
+      "fields": {
+        "id": {
+          "name": "Kennung",
+          "description": "Kennung des Eintrags."
+        }
+      }
+    },
+    "apply_rules": {
+      "name": "Regeln anwenden",
+      "description": "Wendet alle Regeln erneut auf vorhandene Umsätze an."
+    },
+    "import_bookings": {
+      "name": "Umsätze importieren",
+      "description": "Importiert Umsätze aus finanzcheck_import/bookings.json (Standard: Probelauf).",
+      "fields": {
+        "dry_run": {
+          "name": "Probelauf",
+          "description": "Nur prüfen und berichten, nichts schreiben."
+        },
+        "delete_file": {
+          "name": "Datei löschen",
+          "description": "Löscht die Importdatei nach erfolgreichem Import."
+        }
+      }
+    },
+    "post_transfers": {
+      "name": "Umbuchungen verbuchen",
+      "description": "Verbucht Umbuchungen auf eigene Konten in den Kontoständen (Standard: Probelauf).",
+      "fields": {
+        "dry_run": {
+          "name": "Probelauf",
+          "description": "Nur prüfen und berichten, nichts schreiben."
+        }
+      }
+    },
+    "import_plan": {
+      "name": "Importplan einspielen",
+      "description": "Spielt Anfangsdaten aus finanzcheck_import/import_plan.json ein (Standard: Probelauf).",
+      "fields": {
+        "dry_run": {
+          "name": "Probelauf",
+          "description": "Nur prüfen und berichten, nichts schreiben."
+        },
+        "delete_file": {
+          "name": "Datei löschen",
+          "description": "Löscht die Importdatei nach erfolgreichem Import."
+        }
+      }
+    },
+    "apply_starter_pack": {
+      "name": "Starterpaket anlegen",
+      "description": "Legt die gängigen Starter-Kategorien an (deutsche oder englische Namen).",
+      "fields": {
+        "names": {
+          "name": "Namen",
+          "description": "Nur diese Starter-Kategorien (leer = alle)."
+        },
+        "language": {
+          "name": "Sprache",
+          "description": "de oder en: Sprache der angelegten Namen."
+        }
+      }
+    },
+    "set_demo_data": {
+      "name": "Demo-Daten",
+      "description": "Lädt oder entfernt erfundene Demo-Daten (nur in einer leeren Installation).",
+      "fields": {
+        "enabled": {
+          "name": "Eingeschaltet",
+          "description": "Ein- oder ausschalten."
+        },
+        "language": {
+          "name": "Sprache",
+          "description": "de oder en: Sprache der angelegten Namen."
+        }
+      }
+    },
+    "dismiss_onboarding": {
+      "name": "Erste Schritte ausblenden",
+      "description": "Blendet die Checkliste „Erste Schritte“ aus oder ein.",
+      "fields": {
+        "dismissed": {
+          "name": "Ausgeblendet",
+          "description": "true blendet die Checkliste aus, false wieder ein."
+        }
+      }
+    },
+    "set_default_rules": {
+      "name": "Standardregeln",
+      "description": "Schaltet die eingebauten Zuordnungsregeln für deutsche Händler ein oder aus.",
+      "fields": {
+        "enabled": {
+          "name": "Eingeschaltet",
+          "description": "Ein- oder ausschalten."
+        }
+      }
+    },
+    "import_prices": {
+      "name": "Kurse importieren (CSV)",
+      "description": "Übernimmt Kurse einer Position aus CSV-Text (Standard: Probelauf).",
+      "fields": {
+        "position": {
+          "name": "Position",
+          "description": "Kennung der Position."
+        },
+        "csv": {
+          "name": "CSV-Text",
+          "description": "Inhalt der CSV-Datei."
+        },
+        "dry_run": {
+          "name": "Probelauf",
+          "description": "Nur prüfen und berichten, nichts schreiben."
+        },
+        "date_col": {
+          "name": "Datumsspalte",
+          "description": "Nummer der Datumsspalte (ab 0); leer = automatisch erkennen."
+        },
+        "price_col": {
+          "name": "Kursspalte",
+          "description": "Nummer der Kursspalte (ab 0); leer = automatisch erkennen."
+        },
+        "date_order": {
+          "name": "Datumsreihenfolge",
+          "description": "dmy = Tag.Monat.Jahr, mdy = Monat/Tag/Jahr."
         }
       }
     }

@@ -9,8 +9,18 @@
  * Die Daten kommen über den Websocket-Befehl "finanzcheck/month_categories" (nur für Admins).
  */
 const fold = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").trim();
+/* Texte: Deutsch ist die Quelle; für jede andere Sprache gibt es unten die englische Fassung (EN). */
+let LANG = typeof navigator !== "undefined" && !/^de/i.test(navigator.language || "de") ? "en" : "de";  // vor dem ersten Laden: Browsersprache
+const EN = {
+  "Ausgaben nach Kategorie": "Spending by category", "Lade …": "Loading …", "Vormonat": "Previous month", "Nächster Monat": "Next month", "Aktueller Monat": "Current month", "Heute": "Today",
+  "Summe:": "Total:", "Keine Ausgaben in diesem Monat.": "No expenses this month.", "Für dich nicht freigegeben": "Not available to you", "Daten konnten nicht geladen werden": "Data could not be loaded",
+  "Konfiguration fehlt": "Configuration missing", "Ausgaben nach Kategorie pro Monat, mit Blättern durch die Monate": "Expenses by category per month, with paging through the months",
+  "FinanzCheck Monatskarte": "FinanzCheck month card",
+};
+const tx = (de) => (LANG === "de" ? de : EN[de] || de);
 let LOCALE = "de-DE", eurFmt = new Intl.NumberFormat(LOCALE, { style: "currency", currency: "EUR" });
 const setFormat = (lang, cur) => {  // Sprache des Benutzers, Währung von Home Assistant
+  LANG = String(lang || "de").toLowerCase().startsWith("de") ? "de" : "en";
   try { LOCALE = new Intl.NumberFormat(lang || "de").resolvedOptions().locale; } catch (e) { LOCALE = "de-DE"; }
   try { eurFmt = new Intl.NumberFormat(LOCALE, { style: "currency", currency: cur || "EUR" }); }
   catch (e) { eurFmt = new Intl.NumberFormat(LOCALE, { style: "currency", currency: "EUR" }); }
@@ -46,7 +56,7 @@ class FinanzCheckMonthCard extends HTMLElement {
     });
   }
   setConfig(config) {
-    if (!config) throw new Error("Konfiguration fehlt");
+    if (!config) throw new Error(tx("Konfiguration fehlt"));
     this._config = { title: "Ausgaben nach Kategorie", include: null, exclude: [], ...config };
     this._config.include = config.include ? config.include.map(fold) : null;
     this._config.exclude = (config.exclude || []).map(fold);
@@ -69,7 +79,7 @@ class FinanzCheckMonthCard extends HTMLElement {
       this._data = res; this._month = res.month;
       setFormat(this._hass.locale?.language || this._hass.language, res.currency);
     } catch (e) {
-      this._error = e && (e.message || e.code) ? (e.code === "unauthorized" ? "Für dich nicht freigegeben" : e.message || e.code) : "Daten konnten nicht geladen werden";
+      this._error = e && (e.message || e.code) ? (e.code === "unauthorized" ? tx("Für dich nicht freigegeben") : e.message || e.code) : tx("Daten konnten nicht geladen werden");
     }
     this._loading = false;
     this.render();
@@ -90,21 +100,21 @@ class FinanzCheckMonthCard extends HTMLElement {
     const c = this._config;
     let body;
     if (this._error) body = `<div class="err">${esc(this._error)}</div>`;
-    else if (!this._data) body = '<div class="muted">Lade …</div>';
+    else if (!this._data) body = `<div class="muted">${tx("Lade …")}</div>`;
     else {
       const rows = this.visible().sort((a, b) => b.value - a.value);
       const total = rows.reduce((s, r) => s + r.value, 0), max = Math.max(...rows.map((r) => Math.abs(r.value)), 1);
-      body = `<div class="nav"><button data-nav="prev" title="Vormonat">◀</button><div class="month">${esc(monthLabel(this._month))}</div>
-        <button data-nav="next" title="Nächster Monat">▶</button><button data-nav="now" title="Aktueller Monat">Heute</button></div>
-        <div class="total">Summe: <b>${esc(eurFmt.format(total))}</b></div>
+      body = `<div class="nav"><button data-nav="prev" title="${tx("Vormonat")}">◀</button><div class="month">${esc(monthLabel(this._month))}</div>
+        <button data-nav="next" title="${tx("Nächster Monat")}">▶</button><button data-nav="now" title="${tx("Aktueller Monat")}">${tx("Heute")}</button></div>
+        <div class="total">${tx("Summe:")} <b>${esc(eurFmt.format(total))}</b></div>
         ${rows.length ? rows.map((r) => `<div class="row"><div>${esc(r.name)}</div><div class="track"><div class="bar" style="width:${Math.max(2, Math.round((Math.abs(r.value) / max) * 100))}%"></div></div>
           <div class="val">${esc(eurFmt.format(r.value))}<span class="pct">${total ? Math.round((r.value / total) * 100) : 0} %</span></div></div>`).join("")
-          : '<div class="muted">Keine Ausgaben in diesem Monat.</div>'}`;
+          : `<div class="muted">${tx("Keine Ausgaben in diesem Monat.")}</div>`}`;
     }
-    this.shadowRoot.innerHTML = `<style>${CSS}</style><ha-card><div class="title">${esc(c.title)}</div>${body}</ha-card>`;
+    this.shadowRoot.innerHTML = `<style>${CSS}</style><ha-card><div class="title">${esc(c.title === "Ausgaben nach Kategorie" ? tx(c.title) : c.title)}</div>${body}</ha-card>`;
   }
 }
 
 if (!customElements.get("finanzcheck-month-card")) customElements.define("finanzcheck-month-card", FinanzCheckMonthCard);
 window.customCards = window.customCards || [];
-window.customCards.push({ type: "finanzcheck-month-card", name: "FinanzCheck Monatskarte", description: "Ausgaben nach Kategorie pro Monat, mit Blättern durch die Monate (nur Admin)" });
+window.customCards.push({ type: "finanzcheck-month-card", name: tx("FinanzCheck Monatskarte"), description: tx("Ausgaben nach Kategorie pro Monat, mit Blättern durch die Monate") });

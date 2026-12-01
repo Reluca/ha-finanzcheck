@@ -39,12 +39,15 @@ def starter_names() -> list[str]:
     return list(booking_logic.CATEGORIES)
 
 
-def apply_starter(store: Any, names: list[str] | None = None) -> dict[str, int]:
-    """Legt die Kategorien des Starterpakets an. Vorhandene gleichnamige Kategorien bleiben unverändert."""
-    wanted = names if names is not None else starter_names()
-    unknown = [n for n in wanted if n not in booking_logic.CATEGORIES]
+def apply_starter(store: Any, names: list[str] | None = None, language: str | None = None) -> dict[str, int]:
+    """Legt die Kategorien des Starterpakets an (deutsch oder englisch benannt). Vorhandene Kategorien bleiben unverändert."""
+    canon = [booking_logic.canonical_category(n) for n in (names if names is not None else starter_names())]
+    unknown = [n for n, c in zip(names or [], canon) if c is None]
     if unknown:
         raise ValueError("Unbekannte Kategorie im Starterpaket: " + ", ".join(unknown))
+    wanted = canon
+    if language:
+        store.set_language(language)
     before = len(store.categories)
     for name in wanted:
         store.category_by_name(name)
@@ -94,33 +97,49 @@ def _month_start(day: date, back: int) -> date:
     return date(y, m, 1)
 
 
-def apply_demo(store: Any, today: date) -> dict[str, int]:
-    """Lädt erfundene Beispieldaten. Nur in einer leeren Installation erlaubt."""
+# Texte der Demo-Daten (deutsch, englisch)
+DEMO_TEXT = {
+    "wohnen": ("Wohnen", "Housing"), "miete": ("Miete (Demo)", "Rent (demo)"), "strom": ("Strom Abschlag (Demo)", "Electricity advance (demo)"),
+    "haftpflicht": ("Haftpflicht (Demo)", "Liability insurance (demo)"), "gehalt": ("Gehalt (Demo)", "Salary (demo)"),
+    "giro": ("Demo-Girokonto", "Demo checking account"), "tages": ("Demo-Tagesgeld", "Demo savings account"), "bank": ("Beispielbank", "Example Bank"),
+    "kind_giro": ("Girokonto", "Checking account"), "kind_tages": ("Tagesgeld", "Savings account (instant access)"),
+    "depot": ("Demo-Depot", "Demo depot"), "pos": ("Demo Welt-Fonds", "Demo world fund"), "fonds": ("Fonds", "Fund"),
+    "s1": ("Supermarkt Beispiel", "Example Supermarket"), "s2": ("Tankstelle Beispiel", "Example Gas Station"),
+    "s3": ("Pizzeria Beispiel", "Example Pizzeria"), "s4": ("Wochenmarkt Beispiel", "Example Market"),
+}
+
+
+def apply_demo(store: Any, today: date, language: str | None = None) -> dict[str, int]:
+    """Lädt erfundene Beispieldaten (deutsch oder englisch). Nur in einer leeren Installation erlaubt."""
     if demo_active(store):
         raise ValueError("Die Demo-Daten sind schon geladen.")
     if not is_empty(store):
         raise ValueError("Demo-Daten lassen sich nur in einer leeren Installation laden, damit nichts vermischt wird.")
+    if language:
+        store.set_language(language)
+    en = 1 if booking_logic.is_english(store.settings.get("language")) else 0
+    tx = lambda key: DEMO_TEXT[key][en]  # noqa: E731
     before = {name: set(getattr(store, name)) for name in COLLECTIONS}
     before_bal, before_prices = set(store.balances), set(store.prices)
     meta: dict[str, Any] = {"since": today.isoformat(), "pnl_start_before": store.settings.get("pnl_start")}
 
     for name in ("Gehalt", "Energie", "Lebensmittel", "Mobilität", "Restaurant und Freizeit", "Versicherungen"):
         store.category_by_name(name)
-    wohnen = store.add_category(name="Wohnen", direction="expense", icon="mdi:home")
+    wohnen = store.add_category(name=tx("wohnen"), direction="expense", icon="mdi:home")
     start = _ym(_month_start(today, 6))
     cat = store.category_by_name
-    store.add_item(850.0, start, name="Miete (Demo)", category=wohnen, direction="expense", rhythm={"every": 1},
+    store.add_item(850.0, start, name=tx("miete"), category=wohnen, direction="expense", rhythm={"every": 1},
                    due_day=1, start=start, auto_actual=True)
-    store.add_item(85.0, start, name="Strom Abschlag (Demo)", category=cat("Energie"), direction="expense",
+    store.add_item(85.0, start, name=tx("strom"), category=cat("Energie"), direction="expense",
                    rhythm={"every": 1}, due_day=15, start=start, auto_actual=True)
-    store.add_item(312.0, start, name="Haftpflicht (Demo)", category=cat("Versicherungen"), direction="expense",
+    store.add_item(312.0, start, name=tx("haftpflicht"), category=cat("Versicherungen"), direction="expense",
                    rhythm={"every": 12, "from": _ym(_month_start(today, 4))}, due_day=1, start=start, auto_actual=True)
-    store.add_item(2800.0, start, name="Gehalt (Demo)", category=cat("Gehalt"), direction="income",
+    store.add_item(2800.0, start, name=tx("gehalt"), category=cat("Gehalt"), direction="income",
                    rhythm={"every": 1}, due_day="end", start=start, auto_actual=True)
 
     # Konten mit Verlauf
-    giro = store.add_account(name="Demo-Girokonto", bank="Beispielbank", owner="Anna Mustermann", kind="Girokonto")
-    tages = store.add_account(name="Demo-Tagesgeld", bank="Beispielbank", owner="Anna Mustermann", kind="Tagesgeld")
+    giro = store.add_account(name=tx("giro"), bank=tx("bank"), owner="Anna Mustermann", kind=tx("kind_giro"))
+    tages = store.add_account(name=tx("tages"), bank=tx("bank"), owner="Anna Mustermann", kind=tx("kind_tages"))
     for back, g, t in ((6, 2100.0, 6000.0), (5, 2350.0, 6400.0), (4, 2200.0, 6800.0), (3, 2600.0, 7200.0),
                        (2, 2450.0, 7600.0), (1, 2900.0, 8000.0), (0, 3150.0, 8400.0)):
         day = (_month_start(today, back) + timedelta(days=14)) if back else today
@@ -130,8 +149,8 @@ def apply_demo(store: Any, today: date) -> dict[str, int]:
         store.set_balance(tages, day.isoformat(), t)
 
     # Depot mit zwei Käufen und einem Kursverlauf (ohne ISIN: es werden keine Kurse aus dem Internet abgerufen)
-    depot = store.add_depot(name="Demo-Depot", owners=["Anna Mustermann"], kind="Depot", bank="Beispielbank")
-    pos = store.add_position(name="Demo Welt-Fonds", depot=depot, asset_class="Fonds", owner="Anna Mustermann")
+    depot = store.add_depot(name=tx("depot"), owners=["Anna Mustermann"], kind="Depot", bank=tx("bank"))
+    pos = store.add_position(name=tx("pos"), depot=depot, asset_class=tx("fonds"), owner="Anna Mustermann")
     store.add_transaction(position=pos, date=(today - timedelta(days=180)).isoformat(), side="buy", units=20.0,
                           price=75.0, fees=0.0, note="Demo")
     store.add_transaction(position=pos, date=(today - timedelta(days=90)).isoformat(), side="buy", units=10.0,
@@ -141,9 +160,9 @@ def apply_demo(store: Any, today: date) -> dict[str, int]:
     store.set_pnl_start((today - timedelta(days=200)).isoformat())
 
     # Ein paar Umsätze (manuell) in den letzten zwei Monaten
-    samples = (("Supermarkt Beispiel", 64.35, "Lebensmittel", 3), ("Tankstelle Beispiel", 58.9, "Mobilität", 6),
-               ("Pizzeria Beispiel", 41.5, "Restaurant und Freizeit", 9), ("Supermarkt Beispiel", 78.2, "Lebensmittel", 13),
-               ("Wochenmarkt Beispiel", 23.8, "Lebensmittel", 18))
+    samples = ((tx("s1"), 64.35, "Lebensmittel", 3), (tx("s2"), 58.9, "Mobilität", 6),
+               (tx("s3"), 41.5, "Restaurant und Freizeit", 9), (tx("s1"), 78.2, "Lebensmittel", 13),
+               (tx("s4"), 23.8, "Lebensmittel", 18))
     for back in (0, 1):
         first = _month_start(today, back)
         for name, amount, category, dom in samples:

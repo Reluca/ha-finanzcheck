@@ -18,9 +18,10 @@ from .const import DEFAULT_CURRENCY, DOMAIN, currency
 
 
 def _eur(key: str, name: str, icon: str) -> SensorEntityDescription:
+    """`name` ist nur eine Gedächtnisstütze im Code; angezeigt wird die Übersetzung (strings.json, translation_key = key)."""
     return SensorEntityDescription(
         key=key,
-        name=name,
+        translation_key=key,
         icon=icon,
         native_unit_of_measurement=DEFAULT_CURRENCY,  # wird je Installation durch die HA-Währung ersetzt (FinanzSensor)
         state_class=SensorStateClass.MEASUREMENT,
@@ -47,13 +48,13 @@ DESCRIPTIONS: tuple[SensorEntityDescription, ...] = (
     _eur("net_worth", "Vermögen gesamt", "mdi:wallet"),
     SensorEntityDescription(
         key="pending_confirm",
-        name="Zu bestätigende Buchungen",
+        translation_key="pending_confirm",
         icon="mdi:check-decagram",
         state_class=SensorStateClass.MEASUREMENT,
     ),
     SensorEntityDescription(
         key="price_date",
-        name="Letzter Kurs",
+        translation_key="price_date",
         icon="mdi:calendar-check",
         device_class=SensorDeviceClass.DATE,
     ),

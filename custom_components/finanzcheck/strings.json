@@ -3,24 +3,1095 @@
     "step": {
       "user": {
         "title": "FinanzCheck",
-        "description": "Richtet den privaten FinanzCheck ein. Die Pflege erfolgt über Services und das Admin-Panel."
+        "description": "Sets up the private FinanzCheck. Maintenance is done via services and the panel."
       }
     },
     "abort": {
-      "single_instance_allowed": "FinanzCheck ist bereits eingerichtet."
+      "single_instance_allowed": "FinanzCheck is already set up."
     }
   },
   "options": {
     "step": {
       "init": {
-        "title": "FinanzCheck – Optionen",
-        "description": "Administratoren haben immer Zugriff. Hier legst du zusätzlich fest, welche normalen Benutzer FinanzCheck (Seitenleiste, Dienste, Upload, Monatskarte) mit vollen Rechten nutzen dürfen, und optional einen API-Schlüssel für die zweite Kursquelle.",
+        "title": "FinanzCheck – options",
+        "description": "Administrators always have access. Here you choose which regular users may also use FinanzCheck (sidebar, services, upload, month card) with full rights, and optionally an API key for the second price source.",
         "data": {
-          "allowed_users": "Freigegebene Benutzer",
-          "alphavantage_key": "Alpha-Vantage-API-Schlüssel (optional)"
+          "allowed_users": "Approved users",
+          "alphavantage_key": "Alpha Vantage API key (optional)"
         },
         "data_description": {
-          "alphavantage_key": "Zweite Kursquelle, wenn Yahoo nichts liefert. Kostenloser Schlüssel von alphavantage.co (25 Abrufe pro Tag). Leer lassen, um sie nicht zu nutzen."
+          "alphavantage_key": "Second price source when Yahoo returns nothing. Free key from alphavantage.co (25 requests per day). Leave empty to not use it."
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "pending_confirm": {
+        "name": "Bookings to confirm"
+      },
+      "price_date": {
+        "name": "Latest price"
+      },
+      "plan_expense": {
+        "name": "Planned expenses (month)"
+      },
+      "actual_expense": {
+        "name": "Actual expenses (month)"
+      },
+      "plan_income": {
+        "name": "Planned income (month)"
+      },
+      "actual_income": {
+        "name": "Actual income (month)"
+      },
+      "plan_balance": {
+        "name": "Planned balance (month)"
+      },
+      "plan_provision": {
+        "name": "Planned savings and provision (month)"
+      },
+      "plan_expense_next": {
+        "name": "Planned expenses (next month)"
+      },
+      "variable_expense": {
+        "name": "Running expenses (month)"
+      },
+      "portfolio_value": {
+        "name": "Portfolio value"
+      },
+      "portfolio_cost": {
+        "name": "Portfolio cost basis"
+      },
+      "portfolio_unrealized": {
+        "name": "Portfolio gain/loss (unrealized)"
+      },
+      "portfolio_realized": {
+        "name": "Portfolio gain (realized)"
+      },
+      "portfolio_hist": {
+        "name": "Portfolio gain/loss (historic, until start date)"
+      },
+      "portfolio_gain_all": {
+        "name": "Portfolio gain/loss since purchase"
+      },
+      "accounts_total": {
+        "name": "Account balances total"
+      },
+      "net_worth": {
+        "name": "Net worth"
+      }
+    },
+    "date": {
+      "pnl_start": {
+        "name": "Gain calculation from"
+      }
+    }
+  },
+  "services": {
+    "add_category": {
+      "name": "Add category",
+      "description": "Create a category for items and transactions.",
+      "fields": {
+        "auto_actual": {
+          "name": "Actual automatic",
+          "description": "Count the planned amount as actual from the due date."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Name of the entry."
+        },
+        "direction": {
+          "name": "Direction",
+          "description": "expense, income, saving or provision."
+        },
+        "group": {
+          "name": "Group",
+          "description": "Optional group name."
+        },
+        "icon": {
+          "name": "Icon",
+          "description": "Icon, for example mdi:home."
+        },
+        "color": {
+          "name": "Color",
+          "description": "Optional color of the category."
+        },
+        "extra_fields": {
+          "name": "Extra field names",
+          "description": "Names of additional fields for items of this category."
+        }
+      }
+    },
+    "update_category": {
+      "name": "Update category",
+      "description": "Change name, icon or archive state of a category.",
+      "fields": {
+        "auto_actual": {
+          "name": "Actual automatic",
+          "description": "Count the planned amount as actual from the due date."
+        },
+        "id": {
+          "name": "ID",
+          "description": "ID of the entry."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Name of the entry."
+        },
+        "group": {
+          "name": "Group",
+          "description": "Optional group name."
+        },
+        "icon": {
+          "name": "Icon",
+          "description": "Icon, for example mdi:home."
+        },
+        "color": {
+          "name": "Color",
+          "description": "Optional color of the category."
+        },
+        "extra_fields": {
+          "name": "Extra field names",
+          "description": "Names of additional fields for items of this category."
+        },
+        "archived": {
+          "name": "Archived",
+          "description": "Archive the entry (hidden, history is kept)."
+        }
+      }
+    },
+    "add_item": {
+      "name": "Add item",
+      "description": "Create a recurring income or expense item with amount, rhythm and due day.",
+      "fields": {
+        "auto_actual": {
+          "name": "Actual automatic",
+          "description": "Count the planned amount as actual from the due date."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Name of the entry."
+        },
+        "category": {
+          "name": "Category",
+          "description": "ID or name of the category."
+        },
+        "amount": {
+          "name": "Amount",
+          "description": "Amount in the configured currency."
+        },
+        "amount_from": {
+          "name": "Valid from month",
+          "description": "Month (YYYY-MM) from which the amount applies."
+        },
+        "rhythm": {
+          "name": "Rhythm",
+          "description": "Rhythm, for example monthly or every N months."
+        },
+        "due_day": {
+          "name": "Due day",
+          "description": "Day of the month (1–31) or end for the end of the month."
+        },
+        "direction": {
+          "name": "Direction",
+          "description": "expense, income, saving or provision."
+        },
+        "start": {
+          "name": "Start",
+          "description": "First month or date."
+        },
+        "end": {
+          "name": "End",
+          "description": "Last month or date (optional)."
+        },
+        "extra": {
+          "name": "Extra fields",
+          "description": "Free additional fields such as contract number."
+        },
+        "note": {
+          "name": "Note",
+          "description": "Free note."
+        }
+      }
+    },
+    "update_item": {
+      "name": "Update item",
+      "description": "Change an item (name, category, rhythm, due day, validity).",
+      "fields": {
+        "auto_actual": {
+          "name": "Actual automatic",
+          "description": "Count the planned amount as actual from the due date."
+        },
+        "due_day": {
+          "name": "Due day",
+          "description": "Day of the month (1–31) or end for the end of the month."
+        },
+        "id": {
+          "name": "ID",
+          "description": "ID of the entry."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Name of the entry."
+        },
+        "category": {
+          "name": "Category",
+          "description": "ID or name of the category."
+        },
+        "rhythm": {
+          "name": "Rhythm",
+          "description": "Rhythm, for example monthly or every N months."
+        },
+        "start": {
+          "name": "Start",
+          "description": "First month or date."
+        },
+        "end": {
+          "name": "End",
+          "description": "Last month or date (optional)."
+        },
+        "extra": {
+          "name": "Extra fields",
+          "description": "Free additional fields such as contract number."
+        },
+        "note": {
+          "name": "Note",
+          "description": "Free note."
+        },
+        "archived": {
+          "name": "Archived",
+          "description": "Archive the entry (hidden, history is kept)."
+        }
+      }
+    },
+    "set_amount": {
+      "name": "Set amount",
+      "description": "Set a new planned amount from a month on (earlier months stay unchanged).",
+      "fields": {
+        "id": {
+          "name": "ID",
+          "description": "ID of the entry."
+        },
+        "amount_from": {
+          "name": "Valid from month",
+          "description": "Month (YYYY-MM) from which the amount applies."
+        },
+        "amount": {
+          "name": "Amount",
+          "description": "Amount in the configured currency."
+        }
+      }
+    },
+    "set_actual": {
+      "name": "Set actual",
+      "description": "Enter or remove the actual amount of an item for a month.",
+      "fields": {
+        "id": {
+          "name": "ID",
+          "description": "ID of the entry."
+        },
+        "month": {
+          "name": "Month",
+          "description": "Month (YYYY-MM)."
+        },
+        "amount": {
+          "name": "Amount",
+          "description": "Amount in the configured currency."
+        }
+      }
+    },
+    "get_month": {
+      "name": "Get month",
+      "description": "Return plan and actual per item for a month.",
+      "fields": {
+        "month": {
+          "name": "Month",
+          "description": "Month (YYYY-MM)."
+        }
+      }
+    },
+    "list_data": {
+      "name": "List data",
+      "description": "Return categories, items, depots, positions, plans and accounts."
+    },
+    "add_depot": {
+      "name": "Add depot",
+      "description": "Create a securities depot with owners.",
+      "fields": {
+        "name": {
+          "name": "Name",
+          "description": "Name of the entry."
+        },
+        "owners": {
+          "name": "Owners",
+          "description": "List of owners."
+        },
+        "number": {
+          "name": "Number",
+          "description": "Account or depot number."
+        },
+        "bank": {
+          "name": "Bank",
+          "description": "Name of the bank."
+        },
+        "kind": {
+          "name": "Type",
+          "description": "Type of the entry."
+        }
+      }
+    },
+    "update_depot": {
+      "name": "Update depot",
+      "description": "Change or archive a depot.",
+      "fields": {
+        "id": {
+          "name": "ID",
+          "description": "ID of the entry."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Name of the entry."
+        },
+        "owners": {
+          "name": "Owners",
+          "description": "List of owners."
+        },
+        "number": {
+          "name": "Number",
+          "description": "Account or depot number."
+        },
+        "bank": {
+          "name": "Bank",
+          "description": "Name of the bank."
+        },
+        "kind": {
+          "name": "Type",
+          "description": "Type of the entry."
+        },
+        "archived": {
+          "name": "Archived",
+          "description": "Archive the entry (hidden, history is kept)."
+        }
+      }
+    },
+    "add_position": {
+      "name": "Add position",
+      "description": "Create a position (fund, ETF, stock), optionally with ISIN and depot.",
+      "fields": {
+        "depot": {
+          "name": "Depot",
+          "description": "ID of the depot."
+        },
+        "ud": {
+          "name": "Sub-depot",
+          "description": "Sub-depot number."
+        },
+        "group": {
+          "name": "Group",
+          "description": "Optional group name."
+        },
+        "hist_pnl": {
+          "name": "Historic gain/loss",
+          "description": "Gain or loss until the start date of the gain calculation."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Name of the entry."
+        },
+        "isin": {
+          "name": "ISIN",
+          "description": "ISIN for automatic price lookup."
+        },
+        "asset_class": {
+          "name": "Asset class",
+          "description": "For example fund, ETF or stock."
+        },
+        "owner": {
+          "name": "Owner",
+          "description": "Owner of the entry."
+        }
+      }
+    },
+    "update_position": {
+      "name": "Update position",
+      "description": "Change or archive a position.",
+      "fields": {
+        "depot": {
+          "name": "Depot",
+          "description": "ID of the depot."
+        },
+        "ud": {
+          "name": "Sub-depot",
+          "description": "Sub-depot number."
+        },
+        "group": {
+          "name": "Group",
+          "description": "Optional group name."
+        },
+        "hist_pnl": {
+          "name": "Historic gain/loss",
+          "description": "Gain or loss until the start date of the gain calculation."
+        },
+        "symbol": {
+          "name": "Price symbol",
+          "description": "Symbol used for price lookup."
+        },
+        "id": {
+          "name": "ID",
+          "description": "ID of the entry."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Name of the entry."
+        },
+        "isin": {
+          "name": "ISIN",
+          "description": "ISIN for automatic price lookup."
+        },
+        "asset_class": {
+          "name": "Asset class",
+          "description": "For example fund, ETF or stock."
+        },
+        "owner": {
+          "name": "Owner",
+          "description": "Owner of the entry."
+        },
+        "archived": {
+          "name": "Archived",
+          "description": "Archive the entry (hidden, history is kept)."
+        }
+      }
+    },
+    "set_price": {
+      "name": "Set price",
+      "description": "Set the price of a position for a day by hand.",
+      "fields": {
+        "position": {
+          "name": "Position",
+          "description": "ID of the position."
+        },
+        "date": {
+          "name": "Date",
+          "description": "Date (YYYY-MM-DD)."
+        },
+        "price": {
+          "name": "Price",
+          "description": "Price per unit."
+        }
+      }
+    },
+    "add_transaction": {
+      "name": "Add booking",
+      "description": "Record a buy or sell of a position (no order is placed).",
+      "fields": {
+        "position": {
+          "name": "Position",
+          "description": "ID of the position."
+        },
+        "date": {
+          "name": "Date",
+          "description": "Date (YYYY-MM-DD)."
+        },
+        "side": {
+          "name": "Side",
+          "description": "buy or sell."
+        },
+        "units": {
+          "name": "Units",
+          "description": "Number of units."
+        },
+        "price": {
+          "name": "Price",
+          "description": "Price per unit."
+        },
+        "fees": {
+          "name": "Fees",
+          "description": "Fees in the configured currency."
+        },
+        "tax": {
+          "name": "Tax",
+          "description": "Taxes settled (information only)."
+        },
+        "note": {
+          "name": "Note",
+          "description": "Free note."
+        }
+      }
+    },
+    "update_transaction": {
+      "name": "Update booking",
+      "description": "Correct a booking.",
+      "fields": {
+        "id": {
+          "name": "ID",
+          "description": "ID of the entry."
+        },
+        "date": {
+          "name": "Date",
+          "description": "Date (YYYY-MM-DD)."
+        },
+        "units": {
+          "name": "Units",
+          "description": "Number of units."
+        },
+        "price": {
+          "name": "Price",
+          "description": "Price per unit."
+        },
+        "fees": {
+          "name": "Fees",
+          "description": "Fees in the configured currency."
+        },
+        "note": {
+          "name": "Note",
+          "description": "Free note."
+        },
+        "recompute_pair": {
+          "name": "Recompute pair",
+          "description": "Recalculate the buy part of a switch."
+        }
+      }
+    },
+    "delete_transaction": {
+      "name": "Delete booking",
+      "description": "Delete a booking.",
+      "fields": {
+        "id": {
+          "name": "ID",
+          "description": "ID of the entry."
+        }
+      }
+    },
+    "add_plan": {
+      "name": "Add plan",
+      "description": "Create a savings plan, one-time buy/sell or switch.",
+      "fields": {
+        "kind": {
+          "name": "Type",
+          "description": "Type of the entry."
+        },
+        "position": {
+          "name": "Position",
+          "description": "ID of the position."
+        },
+        "to_position": {
+          "name": "Target position",
+          "description": "Target of a switch."
+        },
+        "size": {
+          "name": "Size",
+          "description": "Amount, number of units or percent."
+        },
+        "date": {
+          "name": "Date",
+          "description": "Date (YYYY-MM-DD)."
+        },
+        "rhythm": {
+          "name": "Rhythm",
+          "description": "Rhythm, for example monthly or every N months."
+        },
+        "day": {
+          "name": "Day",
+          "description": "Day of the month."
+        },
+        "start": {
+          "name": "Start",
+          "description": "First month or date."
+        },
+        "end": {
+          "name": "End",
+          "description": "Last month or date (optional)."
+        },
+        "price_mode": {
+          "name": "Price mode",
+          "description": "Which price a plan uses."
+        },
+        "overrides": {
+          "name": "Overrides",
+          "description": "Individual dates that deviate from the plan."
+        },
+        "fees": {
+          "name": "Fees",
+          "description": "Fees in the configured currency."
+        }
+      }
+    },
+    "update_plan": {
+      "name": "Update plan",
+      "description": "Change or archive a plan.",
+      "fields": {
+        "id": {
+          "name": "ID",
+          "description": "ID of the entry."
+        },
+        "size": {
+          "name": "Size",
+          "description": "Amount, number of units or percent."
+        },
+        "to_position": {
+          "name": "Target position",
+          "description": "Target of a switch."
+        },
+        "date": {
+          "name": "Date",
+          "description": "Date (YYYY-MM-DD)."
+        },
+        "rhythm": {
+          "name": "Rhythm",
+          "description": "Rhythm, for example monthly or every N months."
+        },
+        "day": {
+          "name": "Day",
+          "description": "Day of the month."
+        },
+        "start": {
+          "name": "Start",
+          "description": "First month or date."
+        },
+        "end": {
+          "name": "End",
+          "description": "Last month or date (optional)."
+        },
+        "price_mode": {
+          "name": "Price mode",
+          "description": "Which price a plan uses."
+        },
+        "overrides": {
+          "name": "Overrides",
+          "description": "Individual dates that deviate from the plan."
+        },
+        "fees": {
+          "name": "Fees",
+          "description": "Fees in the configured currency."
+        },
+        "archived": {
+          "name": "Archived",
+          "description": "Archive the entry (hidden, history is kept)."
+        }
+      }
+    },
+    "run_plans": {
+      "name": "Run plans",
+      "description": "Create the bookings of all plans that are due.",
+      "fields": {
+        "upto": {
+          "name": "Up to",
+          "description": "Calculate up to this date."
+        }
+      }
+    },
+    "get_portfolio": {
+      "name": "Get portfolio",
+      "description": "Return portfolio value, cost basis and gain/loss per position and depot."
+    },
+    "refresh_prices": {
+      "name": "Refresh prices",
+      "description": "Fetch current prices (Yahoo, optionally Alpha Vantage).",
+      "fields": {
+        "position": {
+          "name": "Position",
+          "description": "ID of the position."
+        }
+      }
+    },
+    "add_account": {
+      "name": "Add account",
+      "description": "Create an account, optionally with its current balance.",
+      "fields": {
+        "name": {
+          "name": "Name",
+          "description": "Name of the entry."
+        },
+        "bank": {
+          "name": "Bank",
+          "description": "Name of the bank."
+        },
+        "number": {
+          "name": "Number",
+          "description": "Account or depot number."
+        },
+        "owner": {
+          "name": "Owner",
+          "description": "Owner of the entry."
+        },
+        "kind": {
+          "name": "Type",
+          "description": "Type of the entry."
+        },
+        "balance": {
+          "name": "Balance",
+          "description": "Balance in the configured currency."
+        },
+        "date": {
+          "name": "Date",
+          "description": "Date (YYYY-MM-DD)."
+        }
+      }
+    },
+    "update_account": {
+      "name": "Update account",
+      "description": "Change or archive an account.",
+      "fields": {
+        "id": {
+          "name": "ID",
+          "description": "ID of the entry."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Name of the entry."
+        },
+        "bank": {
+          "name": "Bank",
+          "description": "Name of the bank."
+        },
+        "number": {
+          "name": "Number",
+          "description": "Account or depot number."
+        },
+        "owner": {
+          "name": "Owner",
+          "description": "Owner of the entry."
+        },
+        "kind": {
+          "name": "Type",
+          "description": "Type of the entry."
+        },
+        "archived": {
+          "name": "Archived",
+          "description": "Archive the entry (hidden, history is kept)."
+        }
+      }
+    },
+    "set_balance": {
+      "name": "Set balance",
+      "description": "Enter a new balance of an account (history is kept).",
+      "fields": {
+        "account": {
+          "name": "Account",
+          "description": "ID of the account."
+        },
+        "balance": {
+          "name": "Balance",
+          "description": "Balance in the configured currency."
+        },
+        "date": {
+          "name": "Date",
+          "description": "Date (YYYY-MM-DD)."
+        }
+      }
+    },
+    "delete_balance": {
+      "name": "Delete balance",
+      "description": "Delete one balance from the history of an account.",
+      "fields": {
+        "account": {
+          "name": "Account",
+          "description": "ID of the account."
+        },
+        "date": {
+          "name": "Date",
+          "description": "Date (YYYY-MM-DD)."
+        }
+      }
+    },
+    "get_accounts": {
+      "name": "Get accounts",
+      "description": "Return accounts with balance and history.",
+      "fields": {
+        "upto": {
+          "name": "Up to",
+          "description": "Calculate up to this date."
+        }
+      }
+    },
+    "rebuild_statistics": {
+      "name": "Rebuild statistics",
+      "description": "Recalculate and import the long-term statistics (finanzcheck:*)."
+    },
+    "set_pnl_start": {
+      "name": "Set gain calculation start",
+      "description": "Set the start date of the gain/loss calculation (recalculates everything).",
+      "fields": {
+        "date": {
+          "name": "Date",
+          "description": "Date (YYYY-MM-DD)."
+        }
+      }
+    },
+    "add_booking": {
+      "name": "Add transaction",
+      "description": "Record an expense or income by hand.",
+      "fields": {
+        "description": {
+          "name": "Description",
+          "description": "Short description of the transaction."
+        },
+        "amount": {
+          "name": "Amount",
+          "description": "Amount in the configured currency."
+        },
+        "date": {
+          "name": "Date",
+          "description": "Date (YYYY-MM-DD)."
+        },
+        "direction": {
+          "name": "Direction",
+          "description": "expense, income, saving or provision."
+        },
+        "category": {
+          "name": "Category",
+          "description": "ID or name of the category."
+        },
+        "note": {
+          "name": "Note",
+          "description": "Free note."
+        }
+      }
+    },
+    "update_booking": {
+      "name": "Update transaction",
+      "description": "Change category, item, type, account or note of a transaction.",
+      "fields": {
+        "id": {
+          "name": "ID",
+          "description": "ID of the entry."
+        },
+        "description": {
+          "name": "Description",
+          "description": "Short description of the transaction."
+        },
+        "amount": {
+          "name": "Amount",
+          "description": "Amount in the configured currency."
+        },
+        "direction": {
+          "name": "Direction",
+          "description": "expense, income, saving or provision."
+        },
+        "date": {
+          "name": "Date",
+          "description": "Date (YYYY-MM-DD)."
+        },
+        "category": {
+          "name": "Category",
+          "description": "ID or name of the category."
+        },
+        "item": {
+          "name": "Item",
+          "description": "ID of the fixed item."
+        },
+        "kind": {
+          "name": "Type",
+          "description": "Type of the entry."
+        },
+        "account": {
+          "name": "Account",
+          "description": "ID of the account."
+        },
+        "note": {
+          "name": "Note",
+          "description": "Free note."
+        }
+      }
+    },
+    "delete_booking": {
+      "name": "Delete transaction",
+      "description": "Delete a transaction.",
+      "fields": {
+        "id": {
+          "name": "ID",
+          "description": "ID of the entry."
+        }
+      }
+    },
+    "add_rule": {
+      "name": "Add rule",
+      "description": "Create an assignment rule (text pattern to category or item).",
+      "fields": {
+        "pattern": {
+          "name": "Pattern",
+          "description": "Text that must appear in counterparty or purpose."
+        },
+        "category": {
+          "name": "Category",
+          "description": "ID or name of the category."
+        },
+        "item": {
+          "name": "Item",
+          "description": "ID of the fixed item."
+        },
+        "sign": {
+          "name": "Applies to",
+          "description": "out = expenses only, in = income only."
+        },
+        "fallback": {
+          "name": "Fallback",
+          "description": "Apply the rule only if no fixed item matches."
+        }
+      }
+    },
+    "update_rule": {
+      "name": "Update rule",
+      "description": "Change or archive a rule.",
+      "fields": {
+        "id": {
+          "name": "ID",
+          "description": "ID of the entry."
+        },
+        "pattern": {
+          "name": "Pattern",
+          "description": "Text that must appear in counterparty or purpose."
+        },
+        "category": {
+          "name": "Category",
+          "description": "ID or name of the category."
+        },
+        "item": {
+          "name": "Item",
+          "description": "ID of the fixed item."
+        },
+        "sign": {
+          "name": "Applies to",
+          "description": "out = expenses only, in = income only."
+        },
+        "fallback": {
+          "name": "Fallback",
+          "description": "Apply the rule only if no fixed item matches."
+        },
+        "archived": {
+          "name": "Archived",
+          "description": "Archive the entry (hidden, history is kept)."
+        }
+      }
+    },
+    "delete_rule": {
+      "name": "Delete rule",
+      "description": "Delete a rule.",
+      "fields": {
+        "id": {
+          "name": "ID",
+          "description": "ID of the entry."
+        }
+      }
+    },
+    "apply_rules": {
+      "name": "Apply rules",
+      "description": "Re-apply all rules to existing transactions."
+    },
+    "import_bookings": {
+      "name": "Import transactions",
+      "description": "Import transactions from finanzcheck_import/bookings.json (dry run by default).",
+      "fields": {
+        "dry_run": {
+          "name": "Dry run",
+          "description": "Only check and report, write nothing."
+        },
+        "delete_file": {
+          "name": "Delete file",
+          "description": "Delete the import file after a successful import."
+        }
+      }
+    },
+    "post_transfers": {
+      "name": "Post transfers",
+      "description": "Post transfers to own accounts into the balances (dry run by default).",
+      "fields": {
+        "dry_run": {
+          "name": "Dry run",
+          "description": "Only check and report, write nothing."
+        }
+      }
+    },
+    "import_plan": {
+      "name": "Import plan",
+      "description": "Import initial data from finanzcheck_import/import_plan.json (dry run by default).",
+      "fields": {
+        "dry_run": {
+          "name": "Dry run",
+          "description": "Only check and report, write nothing."
+        },
+        "delete_file": {
+          "name": "Delete file",
+          "description": "Delete the import file after a successful import."
+        }
+      }
+    },
+    "apply_starter_pack": {
+      "name": "Create starter pack",
+      "description": "Create the common starter categories (German or English names).",
+      "fields": {
+        "names": {
+          "name": "Names",
+          "description": "Only these starter categories (empty = all)."
+        },
+        "language": {
+          "name": "Language",
+          "description": "de or en: language of the names that are created."
+        }
+      }
+    },
+    "set_demo_data": {
+      "name": "Demo data",
+      "description": "Load or remove made-up demo data (only in an empty installation).",
+      "fields": {
+        "enabled": {
+          "name": "Enabled",
+          "description": "Switch on or off."
+        },
+        "language": {
+          "name": "Language",
+          "description": "de or en: language of the names that are created."
+        }
+      }
+    },
+    "dismiss_onboarding": {
+      "name": "Hide first steps",
+      "description": "Hide or show the “First steps” checklist.",
+      "fields": {
+        "dismissed": {
+          "name": "Hidden",
+          "description": "true hides the checklist, false shows it again."
+        }
+      }
+    },
+    "set_default_rules": {
+      "name": "Default rules",
+      "description": "Switch the built-in assignment rules for German merchants on or off.",
+      "fields": {
+        "enabled": {
+          "name": "Enabled",
+          "description": "Switch on or off."
+        }
+      }
+    },
+    "import_prices": {
+      "name": "Import prices (CSV)",
+      "description": "Import prices of a position from CSV text (dry run by default).",
+      "fields": {
+        "position": {
+          "name": "Position",
+          "description": "ID of the position."
+        },
+        "csv": {
+          "name": "CSV text",
+          "description": "Content of the CSV file."
+        },
+        "dry_run": {
+          "name": "Dry run",
+          "description": "Only check and report, write nothing."
+        },
+        "date_col": {
+          "name": "Date column",
+          "description": "Index of the date column (starting at 0); detected automatically if empty."
+        },
+        "price_col": {
+          "name": "Price column",
+          "description": "Index of the price column (starting at 0); detected automatically if empty."
+        },
+        "date_order": {
+          "name": "Date order",
+          "description": "dmy = day.month.year, mdy = month/day/year."
         }
       }
     }

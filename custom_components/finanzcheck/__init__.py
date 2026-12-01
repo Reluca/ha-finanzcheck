@@ -329,8 +329,8 @@ SCHEMAS = {
         }
     ),
     "set_default_rules": vol.Schema({vol.Required("enabled"): cv.boolean}),
-    "apply_starter_pack": vol.Schema({vol.Optional("names"): [cv.string]}),
-    "set_demo_data": vol.Schema({vol.Required("enabled"): cv.boolean}),
+    "apply_starter_pack": vol.Schema({vol.Optional("names"): [cv.string], vol.Optional("language"): cv.string}),
+    "set_demo_data": vol.Schema({vol.Required("enabled"): cv.boolean, vol.Optional("language"): cv.string}),
     "dismiss_onboarding": vol.Schema({vol.Optional("dismissed", default=True): cv.boolean}),
     "import_bookings": vol.Schema(
         {
@@ -376,6 +376,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     store = FinanzStore(hass)
     await store.async_load()
     store.ensure_default_pnl_start(dt_util.now().date().isoformat())
+    store.ensure_default_language(hass.config.language)
     coordinator: DataUpdateCoordinator = DataUpdateCoordinator(
         hass, _LOGGER, config_entry=entry, name=DOMAIN
     )
@@ -619,14 +620,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     def apply_starter_pack(call):
         try:
-            return onboarding.apply_starter(store, call.data.get("names"))
+            return onboarding.apply_starter(store, call.data.get("names"), call.data.get("language"))
         except ValueError as err:
             raise HomeAssistantError(str(err)) from err
 
     def set_demo_data(call):
         try:
             if call.data["enabled"]:
-                return onboarding.apply_demo(store, dt_util.now().date())
+                return onboarding.apply_demo(store, dt_util.now().date(), call.data.get("language"))
             return onboarding.remove_demo(store)
         except ValueError as err:
             raise HomeAssistantError(str(err)) from err

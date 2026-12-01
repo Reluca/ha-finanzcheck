@@ -32,7 +32,13 @@ jobs:
           python-version: "3.13"
       - name: Unit-Tests (reine Logik, ohne Home Assistant)
         run: |
-          for t in rhythm depot prices_accounts series_snapshot importer paneldata bookings csvimport upload_flow onboarding currency pricecsv altsource; do
+          for t in rhythm depot prices_accounts series_snapshot importer paneldata bookings csvimport upload_flow onboarding currency pricecsv altsource translations; do
             python -X utf8 -I tests/test_$t.py
           done
           python -X utf8 -I tests/test_grafana_sql.py
+      - name: Panel-Rauchtests (Oberfläche mit DOM-Attrappe, Übersetzungen)
+        run: |
+          python -X utf8 -I tests/panel_smoke/make_data.py "$RUNNER_TEMP/daten.json"
+          node tests/panel_smoke/smoke.mjs custom_components/finanzcheck/frontend/panel.js "$RUNNER_TEMP/daten.json" "$RUNNER_TEMP/daten.json.empty.json"
+          node tests/panel_smoke/card_smoke.mjs custom_components/finanzcheck/frontend/cards.js
+          node tests/panel_smoke/i18n_smoke.mjs custom_components/finanzcheck/frontend/panel.js "$RUNNER_TEMP/daten.json" "$RUNNER_TEMP/daten.json.empty.json"
