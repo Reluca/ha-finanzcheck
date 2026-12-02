@@ -62,6 +62,7 @@ Alle Bilder zeigen erfundene Demo-Daten.
 - [Ansicht in Home Assistant](docs/DASHBOARD.md) · [Grafana](docs/GRAFANA.md)
 - [Dienste](docs/DIENSTE.md) – alle Aktionen mit Feldern (für Automationen und Skripte)
 - [Änderungen](CHANGELOG.md)
+- [Blogbeitrag: Wie FinanzCheck mit Claude Code entstanden ist](https://blog.reluca-ha-v8.de/finanzcheck-integration/)
 
 ## Datenschutz
 Alle Daten liegen in `/config/.storage/finanzcheck.data`. Es werden keine Beträge ins Internet gesendet; für Kurse gehen nur ISIN und Börsenkürzel an Yahoo bzw. OpenFIGI.

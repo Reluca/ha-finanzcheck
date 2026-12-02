@@ -61,6 +61,7 @@ All images show invented demo data. The user interface follows the language of t
 - [View in Home Assistant](docs/DASHBOARD.en.md) · [Grafana](docs/GRAFANA.en.md)
 - [Services](docs/SERVICES.md) – all actions with their fields (for automations and scripts)
 - [Changes](CHANGELOG.md)
+- [Blog post (German): how FinanzCheck was built with Claude Code](https://blog.reluca-ha-v8.de/finanzcheck-integration/)
 
 ## Privacy
 All data is stored in `/config/.storage/finanzcheck.data`. No amounts are sent to the internet; for prices only the ISIN and ticker go to Yahoo, OpenFIGI or (optionally) Alpha Vantage.
