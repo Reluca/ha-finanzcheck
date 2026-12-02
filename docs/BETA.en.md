@@ -12,7 +12,7 @@ Thank you for trying FinanzCheck! This page says what you need, what should be t
 - **No amounts are sent to the internet.** For prices, ISIN and ticker go to Yahoo or OpenFIGI (and optionally Alpha Vantage).
 
 ## Installation
-See the [README](../README.en.md): HACS → Custom repository → `https://github.com/Reluca/ha-finanzcheck`, category *Integration* → install → restart Home Assistant → add the integration → Ctrl+F5.
+See the [README](../README.en.md): Settings → Marketplace → Browse → **Add from link** → `https://github.com/Reluca/ha-finanzcheck` → search for FinanzCheck → install → restart Home Assistant → add the integration → Ctrl+F5.
 
 ## What I would like tested
 1. **First start:** welcome card, load and remove demo data, afterwards everything is empty.

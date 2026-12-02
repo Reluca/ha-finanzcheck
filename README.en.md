@@ -2,7 +2,7 @@
 
 **English** · [Deutsch](README.md)
 
-**Documentation:** [User manual](docs/MANUAL.md) · [Installation](#installation-hacs-custom-repository) · [Getting started](#getting-started) · [Calculation rules](docs/CALCULATION.md) · [Services](docs/SERVICES.md) · [Beta guide](docs/BETA.en.md)
+**Documentation:** [User manual](docs/MANUAL.md) · [Installation](#installation) · [Getting started](#getting-started) · [Calculation rules](docs/CALCULATION.md) · [Services](docs/SERVICES.md) · [Beta guide](docs/BETA.en.md)
 
 > **Status: beta.** Runs continuously at the author's home but is not yet hardened for other installations (see [CHANGELOG](CHANGELOG.md)).
 > Please back up `/config/.storage/finanzcheck.data` before using it. **Testers:** guide, test wishes and known limits in [docs/BETA.en.md](docs/BETA.en.md).
@@ -19,11 +19,13 @@ FIFO gain calculation and savings plans, accounts, bank bookings with rule-based
 - **Evaluation:** sensors, long-term statistics (`finanzcheck:*`), a dashboard card to browse months, Grafana dashboard.
 - **Usability:** its own panel in the sidebar, no YAML needed. A welcome card with a guided setup (categories, accounts, portfolio with opening balances, items, bank statement), starter pack, demo data and a "Getting started" checklist.
 
-## Installation (HACS, custom repository)
-1. HACS → Integrations → menu → **Custom repositories** → `https://github.com/Reluca/ha-finanzcheck`, category *Integration*.
-2. Install **FinanzCheck** and restart Home Assistant.
+## Installation
+1. Settings → **Marketplace** → *Browse* → top right **Add from link** → enter `https://github.com/Reluca/ha-finanzcheck` and add it.
+2. Search for **FinanzCheck**, choose **Install** and restart Home Assistant.
 3. Settings → Devices & services → **Add integration** → *FinanzCheck*.
 4. Under **Configure** choose which regular users get access in addition to administrators.
+
+*Older Home Assistant versions with HACS:* HACS → Integrations → menu → **Custom repositories** → same URL, category *Integration*.
 
 ## Getting started
 1. After installing, open the **FinanzCheck** panel in the sidebar (press Ctrl+F5 once after the first start).

@@ -2,7 +2,7 @@
 
 [English](README.en.md) · **Deutsch**
 
-**Dokumentation:** [Benutzerhandbuch](docs/HANDBUCH.md) · [Installation](#installation-hacs-benutzerdefiniertes-repository) · [Erste Schritte](#erste-schritte) · [Rechenregeln](docs/RECHENREGELN.md) · [Dienste](docs/DIENSTE.md) · [Beta-Leitfaden](docs/BETA.md)
+**Dokumentation:** [Benutzerhandbuch](docs/HANDBUCH.md) · [Installation](#installation) · [Erste Schritte](#erste-schritte) · [Rechenregeln](docs/RECHENREGELN.md) · [Dienste](docs/DIENSTE.md) · [Beta-Leitfaden](docs/BETA.md)
 
 > **Status: Beta.** Funktioniert im Dauerbetrieb beim Autor, ist aber noch nicht für fremde Installationen gehärtet (siehe [CHANGELOG](CHANGELOG.md)).
 > Bitte vor der Nutzung ein Backup von `/config/.storage/finanzcheck.data` anlegen. **Tester:** Anleitung, Testwünsche und bekannte Grenzen in [docs/BETA.md](docs/BETA.md).
@@ -19,11 +19,13 @@ FIFO-Gewinnrechnung und Sparplänen, Konten, Kontoumsätze mit Regelzuordnung, S
 - **Auswertung:** Sensoren, Langzeitstatistik (`finanzcheck:*`), Dashboard-Karte zum Blättern durch die Monate, Grafana-Dashboard.
 - **Bedienung:** ein eigenes Panel in der Seitenleiste, Pflege ohne YAML. Eine Willkommenskarte mit geführter Einrichtung (Assistent für Kategorien, Konten, Depot mit Anfangsbeständen, Posten und Kontoauszug), Starterpaket, Demo-Daten und der Checkliste „Erste Schritte“ erleichtert den Einstieg.
 
-## Installation (HACS, benutzerdefiniertes Repository)
-1. HACS → Integrationen → Menü → **Benutzerdefinierte Repositories** → `https://github.com/Reluca/ha-finanzcheck`, Kategorie *Integration*.
-2. **FinanzCheck** installieren und Home Assistant neu starten.
+## Installation
+1. Einstellungen → **Marketplace** → *Durchstöbern* → oben rechts **Über Link hinzufügen** → `https://github.com/Reluca/ha-finanzcheck` eintragen und hinzufügen.
+2. Nach **FinanzCheck** suchen, **Installieren** wählen und Home Assistant neu starten.
 3. Einstellungen → Geräte & Dienste → **Integration hinzufügen** → *FinanzCheck*.
 4. Unter **Konfigurieren** festlegen, welche normalen Benutzer neben den Administratoren Zugriff haben.
+
+*Ältere Home-Assistant-Versionen mit HACS:* HACS → Integrationen → Menü → **Benutzerdefinierte Repositories** → dieselbe URL, Kategorie *Integration*.
 
 ## Erste Schritte
 1. Nach der Installation das Panel **FinanzCheck** in der Seitenleiste öffnen (nach dem ersten Start einmal Strg+F5).

@@ -12,7 +12,7 @@ Danke, dass du FinanzCheck ausprobierst! Diese Seite sagt, was du brauchst, was 
 - Es werden **keine Beträge ins Internet gesendet.** Für Kurse gehen ISIN und Börsenkürzel an Yahoo bzw. OpenFIGI (und optional Alpha Vantage).
 
 ## Installation
-Siehe [README](../README.md): HACS → Benutzerdefiniertes Repository → `https://github.com/Reluca/ha-finanzcheck`, Kategorie *Integration* → installieren → Home Assistant neu starten → Integration hinzufügen → Strg+F5.
+Siehe [README](../README.md): Einstellungen → Marketplace → Durchstöbern → **Über Link hinzufügen** → `https://github.com/Reluca/ha-finanzcheck` → nach FinanzCheck suchen → installieren → Home Assistant neu starten → Integration hinzufügen → Strg+F5.
 
 ## Was ich gern getestet hätte
 1. **Erster Start:** Willkommenskarte, Demo-Daten laden und wieder entfernen, danach ist alles leer.
