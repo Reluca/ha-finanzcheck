@@ -2,6 +2,8 @@
 
 **English** · [Deutsch](README.md)
 
+**Documentation:** [User manual](docs/MANUAL.md) · [Installation](#installation-hacs-custom-repository) · [Getting started](#getting-started) · [Calculation rules](docs/CALCULATION.md) · [Services](docs/SERVICES.md) · [Beta guide](docs/BETA.en.md)
+
 > **Status: beta.** Runs continuously at the author's home but is not yet hardened for other installations (see [CHANGELOG](CHANGELOG.md)).
 > Please back up `/config/.storage/finanzcheck.data` before using it. **Testers:** guide, test wishes and known limits in [docs/BETA.en.md](docs/BETA.en.md).
 
@@ -17,6 +19,19 @@ FIFO gain calculation and savings plans, accounts, bank bookings with rule-based
 - **Evaluation:** sensors, long-term statistics (`finanzcheck:*`), a dashboard card to browse months, Grafana dashboard.
 - **Usability:** its own panel in the sidebar, no YAML needed. A welcome card with a guided setup (categories, accounts, portfolio with opening balances, items, bank statement), starter pack, demo data and a "Getting started" checklist.
 
+## Installation (HACS, custom repository)
+1. HACS → Integrations → menu → **Custom repositories** → `https://github.com/Reluca/ha-finanzcheck`, category *Integration*.
+2. Install **FinanzCheck** and restart Home Assistant.
+3. Settings → Devices & services → **Add integration** → *FinanzCheck*.
+4. Under **Configure** choose which regular users get access in addition to administrators.
+
+## Getting started
+1. After installing, open the **FinanzCheck** panel in the sidebar (press Ctrl+F5 once after the first start).
+2. On the welcome card start the **guided setup**, apply the **starter pack** (typical categories) or load the **demo data** to try it out. Demo data is
+   fictional and can be removed completely with one click; while it is active no long-term statistics are written.
+3. The "Getting started" checklist leads through the rest (accounts, portfolio, items, importing bookings).
+4. Bank bookings: on the *Prices & import* tab upload a CSV file from your bank and map the columns (dry run first), or a PDF statement of German VR banks.
+
 ## Screenshots
 All images show invented demo data. The user interface follows the language of the signed-in user; the images show the German version.
 
@@ -30,13 +45,6 @@ All images show invented demo data. The user interface follows the language of t
 | ![Guided setup](docs/images/wizard.png)<br>**Guided setup** (step by step) | |
 
 
-## Getting started
-1. After installing, open the **FinanzCheck** panel in the sidebar (press Ctrl+F5 once after the first start).
-2. On the welcome card start the **guided setup**, apply the **starter pack** (typical categories) or load the **demo data** to try it out. Demo data is
-   fictional and can be removed completely with one click; while it is active no long-term statistics are written.
-3. The "Getting started" checklist leads through the rest (accounts, portfolio, items, importing bookings).
-4. Bank bookings: on the *Prices & import* tab upload a CSV file from your bank and map the columns (dry run first), or a PDF statement of German VR banks.
-
 ## View in Home Assistant
 - **Sidebar panel:** works right after installation.
 - **Own dashboard:** in the panel under *Prices & import* → *View in Home Assistant* → *Show dashboard template*, copy it and paste it into the raw editor. Only Home Assistant standard cards and the bundled month card, **nothing from HACS needed**. Requirements per card: [DASHBOARD.en.md](docs/DASHBOARD.en.md).
@@ -46,17 +54,11 @@ All images show invented demo data. The user interface follows the language of t
 *Dashboard from the template with month card, entity cards and history charts (demo data).*
 
 ## Documentation
+- [**User manual**](docs/MANUAL.md) – what you can do in which tab with which button, with typical workflows
 - [Calculation rules](docs/CALCULATION.md) – plan/actual, assigning bookings, FIFO, prices, statistics
 - [View in Home Assistant](docs/DASHBOARD.en.md) · [Grafana](docs/GRAFANA.en.md)
 - [Services](docs/SERVICES.md) – all actions with their fields (for automations and scripts)
-- [Grafana dashboard](dashboard/build_grafana.py) – builds the import JSON from the long-term statistics
 - [Changes](CHANGELOG.md)
-
-## Installation (HACS, custom repository)
-1. HACS → Integrations → menu → **Custom repositories** → `https://github.com/Reluca/ha-finanzcheck`, category *Integration*.
-2. Install **FinanzCheck** and restart Home Assistant.
-3. Settings → Devices & services → **Add integration** → *FinanzCheck*.
-4. Under **Configure** choose which regular users get access in addition to administrators.
 
 ## Privacy
 All data is stored in `/config/.storage/finanzcheck.data`. No amounts are sent to the internet; for prices only the ISIN and ticker go to Yahoo, OpenFIGI or (optionally) Alpha Vantage.

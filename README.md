@@ -2,6 +2,8 @@
 
 [English](README.en.md) · **Deutsch**
 
+**Dokumentation:** [Benutzerhandbuch](docs/HANDBUCH.md) · [Installation](#installation-hacs-benutzerdefiniertes-repository) · [Erste Schritte](#erste-schritte) · [Rechenregeln](docs/RECHENREGELN.md) · [Dienste](docs/DIENSTE.md) · [Beta-Leitfaden](docs/BETA.md)
+
 > **Status: Beta.** Funktioniert im Dauerbetrieb beim Autor, ist aber noch nicht für fremde Installationen gehärtet (siehe [CHANGELOG](CHANGELOG.md)).
 > Bitte vor der Nutzung ein Backup von `/config/.storage/finanzcheck.data` anlegen. **Tester:** Anleitung, Testwünsche und bekannte Grenzen in [docs/BETA.md](docs/BETA.md).
 
@@ -17,6 +19,20 @@ FIFO-Gewinnrechnung und Sparplänen, Konten, Kontoumsätze mit Regelzuordnung, S
 - **Auswertung:** Sensoren, Langzeitstatistik (`finanzcheck:*`), Dashboard-Karte zum Blättern durch die Monate, Grafana-Dashboard.
 - **Bedienung:** ein eigenes Panel in der Seitenleiste, Pflege ohne YAML. Eine Willkommenskarte mit geführter Einrichtung (Assistent für Kategorien, Konten, Depot mit Anfangsbeständen, Posten und Kontoauszug), Starterpaket, Demo-Daten und der Checkliste „Erste Schritte“ erleichtert den Einstieg.
 
+## Installation (HACS, benutzerdefiniertes Repository)
+1. HACS → Integrationen → Menü → **Benutzerdefinierte Repositories** → `https://github.com/Reluca/ha-finanzcheck`, Kategorie *Integration*.
+2. **FinanzCheck** installieren und Home Assistant neu starten.
+3. Einstellungen → Geräte & Dienste → **Integration hinzufügen** → *FinanzCheck*.
+4. Unter **Konfigurieren** festlegen, welche normalen Benutzer neben den Administratoren Zugriff haben.
+
+## Erste Schritte
+1. Nach der Installation das Panel **FinanzCheck** in der Seitenleiste öffnen (nach dem ersten Start einmal Strg+F5).
+2. Auf der Willkommenskarte entweder die **geführte Einrichtung** starten (Kategorien, Konto, Depot mit Anfangsbestand, Posten, Kontoauszug),
+   das **Starterpaket** (typische Kategorien) anwenden oder zum Ausprobieren die **Demo-Daten** laden. Demo-Daten sind frei erfunden und lassen sich
+   mit einem Klick restlos wieder entfernen; solange sie aktiv sind, wird keine Langzeitstatistik geschrieben.
+3. Die Checkliste „Erste Schritte“ führt durch den Rest (Konten, Depot, Posten, Kontoumsätze importieren).
+4. Kontoumsätze: im Reiter *Kurse & Import* eine CSV-Datei der Bank hochladen und die Spalten zuordnen (Probelauf zuerst), oder einen PDF-Auszug der VR-Banken.
+
 ## Screenshots
 Alle Bilder zeigen erfundene Demo-Daten.
 
@@ -30,14 +46,6 @@ Alle Bilder zeigen erfundene Demo-Daten.
 | ![Geführte Einrichtung](docs/images/wizard.png)<br>**Geführte Einrichtung** (Schritt für Schritt) | |
 
 
-## Erste Schritte
-1. Nach der Installation das Panel **FinanzCheck** in der Seitenleiste öffnen (nach dem ersten Start einmal Strg+F5).
-2. Auf der Willkommenskarte entweder die **geführte Einrichtung** starten (Kategorien, Konto, Depot mit Anfangsbestand, Posten, Kontoauszug),
-   das **Starterpaket** (typische Kategorien) anwenden oder zum Ausprobieren die **Demo-Daten** laden. Demo-Daten sind frei erfunden und lassen sich
-   mit einem Klick restlos wieder entfernen; solange sie aktiv sind, wird keine Langzeitstatistik geschrieben.
-3. Die Checkliste „Erste Schritte“ führt durch den Rest (Konten, Depot, Posten, Kontoumsätze importieren).
-4. Kontoumsätze: im Reiter *Kurse & Import* eine CSV-Datei der Bank hochladen und die Spalten zuordnen (Probelauf zuerst), oder einen PDF-Auszug der VR-Banken.
-
 ## Ansicht in Home Assistant
 - **Panel in der Seitenleiste:** funktioniert sofort nach der Installation.
 - **Eigenes Dashboard:** Im Panel unter *Kurse & Import* → *Ansicht in Home Assistant* → *Dashboard-Vorlage anzeigen* kopieren und im Raw-Editor einfügen. Nur Standardkarten von Home Assistant und die mitgelieferte Monatskarte, **nichts aus HACS nötig**. Voraussetzungen je Karte: [DASHBOARD.md](docs/DASHBOARD.md).
@@ -47,17 +55,11 @@ Alle Bilder zeigen erfundene Demo-Daten.
 *Dashboard aus der Vorlage mit Monatskarte, Entitätskarten und Verlaufsdiagrammen (Demo-Daten).*
 
 ## Dokumentation
+- [**Benutzerhandbuch**](docs/HANDBUCH.md) – was du in welchem Reiter mit welcher Schaltfläche tun kannst, mit typischen Abläufen
 - [Rechenregeln](docs/RECHENREGELN.md) – Plan/Ist, Zuordnung der Umsätze, FIFO, Kurse, Statistik
 - [Ansicht in Home Assistant](docs/DASHBOARD.md) · [Grafana](docs/GRAFANA.md)
 - [Dienste](docs/DIENSTE.md) – alle Aktionen mit Feldern (für Automationen und Skripte)
-- [Grafana-Dashboard](dashboard/build_grafana.py) – erzeugt das Import-JSON aus der Langzeitstatistik
 - [Änderungen](CHANGELOG.md)
-
-## Installation (HACS, benutzerdefiniertes Repository)
-1. HACS → Integrationen → Menü → **Benutzerdefinierte Repositories** → `https://github.com/Reluca/ha-finanzcheck`, Kategorie *Integration*.
-2. **FinanzCheck** installieren und Home Assistant neu starten.
-3. Einstellungen → Geräte & Dienste → **Integration hinzufügen** → *FinanzCheck*.
-4. Unter **Konfigurieren** festlegen, welche normalen Benutzer neben den Administratoren Zugriff haben.
 
 ## Datenschutz
 Alle Daten liegen in `/config/.storage/finanzcheck.data`. Es werden keine Beträge ins Internet gesendet; für Kurse gehen nur ISIN und Börsenkürzel an Yahoo bzw. OpenFIGI.
