@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.15.1
+- Nur Versionsnummer und Installationshinweise: Der Marketplace von Home Assistant soll die Version 0.15.1 statt eines Commit-Kürzels anzeigen. Keine Code- oder Datenänderung.
+
 ## Unveröffentlicht (Vorbereitung 1.0.0-Beta)
 - **Ansicht in Home Assistant (0.15.0):** Im Panel (Reiter „Kurse & Import“) gibt es die **Dashboard-Vorlage** (YAML mit den echten Entitäts-IDs der Installation, in der Sprache des Benutzers, zum Kopieren) und eine Kurzanleitung für **Grafana**. Die Vorlage nutzt nur Standardkarten von Home Assistant und die mitgelieferte Monatskarte. Neu im Repository: `grafana/FinanzCheck-Grafana.json` (fertiges Import-JSON), `docs/DASHBOARD.md` und `docs/GRAFANA.md` (jeweils auch englisch) mit Voraussetzungen je Karte und Fehlersuche. Keine Änderung am Datenformat.
 - **Dokumentation (Etappe 6):** README auf Deutsch und Englisch mit Erste-Schritte-Anleitung, `docs/RECHENREGELN.md` / `docs/CALCULATION.md` (Plan/Ist, Zuordnung der Umsätze, FIFO, Kurse, Statistik) und `docs/DIENSTE.md` / `docs/SERVICES.md` (alle 43 Dienste mit Feldern, aus `services.yaml` und den Übersetzungen erzeugt). Keine Code-Änderung.
