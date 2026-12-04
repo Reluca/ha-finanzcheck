@@ -36,7 +36,7 @@ Wichtig dazu:
 
 ## 3. Wer darf was sehen?
 
-Stand: im Code geprüft (0.16.0). „Berechtigt“ heißt: **Administratoren** und die in den Optionen der Integration gewählten Benutzer. Ohne Auswahl sind es nur die Administratoren. Die Prüfung läuft **auf dem Server**, nicht nur in der Oberfläche; ein Test (`tests/test_access.py`) stellt sicher, dass kein Websocket-Befehl, keine HTTP-Schnittstelle und kein Dienst ohne diese Prüfung hinzukommt.
+Stand: im Code geprüft (0.17.0). „Berechtigt“ heißt: **Administratoren** und die in den Optionen der Integration gewählten Benutzer. Ohne Auswahl sind es nur die Administratoren. Die Prüfung läuft **auf dem Server**, nicht nur in der Oberfläche; ein Test (`tests/test_access.py`) stellt sicher, dass kein Websocket-Befehl, keine HTTP-Schnittstelle und kein Dienst ohne diese Prüfung hinzukommt.
 
 | Was | Wer kann es |
 |---|---|

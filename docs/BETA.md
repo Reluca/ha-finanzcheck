@@ -21,7 +21,7 @@ Siehe [README](../README.md): Einstellungen → Marketplace → Durchstöbern �
 4. **Kurse:** „Kurse jetzt abrufen“ mit deutschen und ausländischen Wertpapieren; optional Alpha-Vantage-Schlüssel; Kurse per CSV für Fonds ohne Online-Kurs.
 5. **Sprache und Währung:** HA-Benutzerprofil auf Englisch, andere Währung in HA (nur Testinstanz!).
 6. **Dashboard-Vorlage** im Panel (Reiter „Einstellungen“): Funktioniert sie bei dir? Stimmen die Entitäten?
-7. **Neu in 0.16.0:** Importprotokoll (Dateien, „Rückgängig“), „Regeln neu anwenden“ mit Vorschau, CSV-Profile verwalten, Export und **Wiederherstellung** (nur mit Testdaten!), Hinweis bei fehlenden Kursen.
+7. **Neu in 0.17.0:** robustere Dublettenerkennung (mit Hinweis „mögliche Dubletten“), Regeln mit Reihenfolge und Herkunft, Regelvorschlag nach manueller Zuordnung, Miete und Nebenkosten im Starterpaket, aktueller Kurs im Depot-Assistenten. Neu in 0.16.0: Importprotokoll („Rückgängig“), „Regeln neu anwenden“, CSV-Profile, Export und **Wiederherstellung** (nur mit Testdaten!).
 8. **Alles, was unklar ist:** Texte, Beschriftungen, fehlende Erklärungen.
 
 ## Bekannte Grenzen

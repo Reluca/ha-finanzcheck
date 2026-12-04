@@ -174,7 +174,8 @@ class FinanzStore:
     DELETED_MAX = 5000  # so viele gelöschte Bank-Umsätze werden gemerkt
 
     def apply_import(self, add: list[dict[str, Any]], remove: list[str], stats: dict[str, int] | None = None,
-                     skipped: list[dict[str, Any]] | None = None, now: str | None = None, files: list[dict[str, Any]] | None = None) -> int:
+                     skipped: list[dict[str, Any]] | None = None, now: str | None = None, files: list[dict[str, Any]] | None = None,
+                     possible: list[dict[str, Any]] | None = None) -> int:
         """Umsätze übernehmen. Jeder Import bekommt eine Kennung (`import_id` an den Umsätzen) und einen Protokolleintrag;
         zusammengeführte manuelle Einträge werden darin aufbewahrt, damit der Import rückgängig gemacht werden kann."""
         iid = _new_id()
@@ -183,7 +184,7 @@ class FinanzStore:
             self.bookings[_new_id()] = {**rec, "import_id": iid}
         log = self.settings.setdefault("import_log", [])
         log.append({"id": iid, "time": now or datetime.now().isoformat(timespec="minutes"), "added": len(add), "stats": dict(stats or {}),
-                    "skipped": (skipped or [])[:30], "merged": merged, "files": list(files or [])})
+                    "skipped": (skipped or [])[:30], "merged": merged, "files": list(files or []), "possible": (possible or [])[:30]})
         del log[: -self.IMPORT_LOG_MAX]
         self._save()
         return len(add)
@@ -252,6 +253,29 @@ class FinanzStore:
             raise KeyError(f"Regel {rid} unbekannt")
         self.rules[rid].update(fields)
         self._save()
+
+    def move_rule(self, rid: str, direction: str) -> bool:
+        """Regel in der Reihenfolge eine Stelle nach oben ("up") oder unten ("down") schieben (T-004). Die erste passende Regel gilt;
+        archivierte Regeln zählen nicht mit und bleiben an ihrer Stelle. Rückgabe: False, wenn die Regel schon ganz oben/unten steht."""
+        if rid not in self.rules:
+            raise KeyError(f"Regel {rid} unbekannt")
+        if direction not in ("up", "down"):
+            raise ValueError("Richtung muss up oder down sein")
+        keys = list(self.rules)
+        slots = [n for n, k in enumerate(keys) if not self.rules[k].get("archived")]
+        order = [keys[n] for n in slots]
+        if rid not in order:
+            raise KeyError(f"Regel {rid} ist archiviert")
+        i = order.index(rid)
+        j = i - 1 if direction == "up" else i + 1
+        if j < 0 or j >= len(order):
+            return False
+        order[i], order[j] = order[j], order[i]
+        for n, k in zip(slots, order):
+            keys[n] = k
+        self.rules = {k: self.rules[k] for k in keys}
+        self._save()
+        return True
 
     def delete_rule(self, rid: str) -> None:
         if self.rules.pop(rid, None) is None:

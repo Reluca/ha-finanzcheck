@@ -71,6 +71,19 @@ class StarterTest(unittest.TestCase):
         self.assertEqual(len(s.categories), len(bk.CATEGORIES))
         self.assertFalse(ob.is_empty(s))
 
+    def test_starter_contains_rent_and_utilities(self):
+        """T-061: Miete und Nebenkosten stehen im Starterpaket, deutsch und englisch (ohne Doppelte)."""
+        s = new_store()
+        ob.apply_starter(s)
+        names = {c["name"] for c in s.categories.values()}
+        self.assertTrue({"Miete", "Nebenkosten"} <= names)
+        e = new_store()
+        ob.apply_starter(e, language="en")
+        self.assertTrue({"Rent", "Utilities and service charges"} <= {c["name"] for c in e.categories.values()})
+        e.category_by_name("Miete")  # deutscher Name findet die englische Kategorie
+        self.assertEqual(len(e.categories), len(bk.CATEGORIES))
+        self.assertEqual(ob.apply_starter(e)["angelegt"], 0)
+
     def test_starter_subset_and_unknown(self):
         s = new_store()
         self.assertEqual(ob.apply_starter(s, ["Gehalt", "Lebensmittel"])["angelegt"], 2)

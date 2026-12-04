@@ -68,6 +68,52 @@ for (const x of sent) console.log("  ->", x[0], JSON.stringify(x[1] ?? ""));
 const quick = sent.find((x) => x[0] === "add_booking");
 if (!quick || quick[1].amount !== 123.56 || quick[1].description !== "Einkaufen Edeka" || quick[1].direction !== "expense") { bad++; console.log("Schnellerfassung falsch"); }
 if (sent.filter((x) => x[0] === "add_booking").length !== 1) { bad++; console.log("leere Eingabe darf nichts senden"); }
+// Aktueller Kurs/Gesamtwert bei Position und Kurs setzen (T-062)
+{
+  const eq = (a, b, msg) => { if (a !== b && !(typeof a === "number" && typeof b === "number" && Math.abs(a - b) < 1e-9)) { bad++; console.log("T-062:", msg, "->", a, "statt", b); } };
+  const throwsMsg = (fn) => { try { fn(); return ""; } catch (e) { return e.message; } };
+  eq(el.currentPrice("", "", 5), null, "leer = kein aktueller Kurs");
+  eq(el.currentPrice("12,5", "", 0), 12.5, "Kurs mit Komma");
+  eq(el.currentPrice("", "1000", 8), 125, "Gesamtwert durch Stück");
+  eq(el.currentPrice("", "100", 3), 33.333333, "Gesamtwert gerundet");
+  if (!throwsMsg(() => el.currentPrice("1", "2", 3)).includes("nicht beides")) { bad++; console.log("T-062: Kurs und Wert zugleich muss abgelehnt werden"); }
+  if (!throwsMsg(() => el.currentPrice("", "100", 0)).includes("Stückzahl")) { bad++; console.log("T-062: Gesamtwert ohne Stück muss abgelehnt werden"); }
+  if (!throwsMsg(() => el.currentPrice("abc", "", 1)).includes("aktuellen Kurs")) { bad++; console.log("T-062: ungültiger Kurs muss abgelehnt werden"); }
+  // Assistent: Reihenfolge der Aufrufe
+  const keepCall = el.call, keepWiz = el.wizForm, wf = [];
+  el.wizForm = (step, o) => wf.push(o);
+  const dep = Object.keys(data.depots)[0];
+  el._wiz = {}; el.wiz_positions();
+  const calls = [];
+  el.call = async (svc, d) => { calls.push([svc, d]); return { id: "p9" }; };
+  const base = { depot: dep, name: "Beispiel-Fonds", isin: "", units: "10", price: "50", date: "2026-11-01", hist_pnl: "", cur_price: "", cur_value: "", cur_date: "2026-12-04" };
+  const run = async (over) => { calls.length = 0; await wf[0].onSubmit({ ...base, ...over }); return calls.filter((c) => c[0] === "set_price").map((c) => `${c[1].date}=${c[1].price}`); };
+  eq((await run({})).join(), "2026-11-01=50", "ohne aktuellen Wert gilt der Einstandskurs");
+  eq((await run({ cur_price: "55" })).join(), "2026-11-01=50,2026-12-04=55", "aktueller Kurs später: Einstandskurs und aktueller Kurs");
+  eq((await run({ cur_value: "600" })).join(), "2026-11-01=50,2026-12-04=60", "Gesamtwert 600 bei 10 Stück = 60");
+  eq((await run({ cur_price: "55", cur_date: "2026-11-01" })).join(), "2026-11-01=55", "gleicher Tag: nur der aktuelle Kurs");
+  let err = ""; try { await run({ cur_price: "55", cur_date: "2026-10-01" }); } catch (e) { err = e.message; }
+  if (!err.includes("vor dem Stichtag") || calls.some((c) => c[0] === "add_position")) { bad++; console.log("T-062: Datum vor dem Stichtag muss vor dem Anlegen abgelehnt werden"); }
+  // Neue Position (normales Formular) und Kurs setzen
+  const fs3 = []; const keepOpen = el.openForm; el.openForm = (f) => fs3.push(f);
+  el.do_pos_new();
+  const names = fs3[0].fields.map((f) => f.n);
+  if (!names.includes("cur_price") || !names.includes("cur_date")) { bad++; console.log("T-062: Neue Position ohne Feld für den aktuellen Kurs"); }
+  calls.length = 0; await fs3[0].onSubmit({ name: "X", isin: "", depot: dep, ud: "", group: "", hist_pnl: "", cur_price: "7,5", cur_date: "2026-12-04" });
+  eq(JSON.stringify(calls.map((c) => c[0])), JSON.stringify(["add_position", "set_price"]), "Neue Position: Kurs wird nach dem Anlegen gesetzt");
+  calls.length = 0; await fs3[0].onSubmit({ name: "X", isin: "", depot: dep, ud: "", group: "", hist_pnl: "", cur_price: "", cur_date: "2026-12-04" });
+  eq(JSON.stringify(calls.map((c) => c[0])), JSON.stringify(["add_position"]), "Neue Position ohne Kurs: kein set_price");
+  fs3.length = 0;
+  const held = data.portfolio.positions.find((x) => x.units > 0), pid = held.id;
+  el.do_price_set(pid);
+  const pf = fs3[0];
+  if (!pf.fields.some((f) => f.n === "value")) { bad++; console.log("T-062: Kurs setzen ohne Feld für den Gesamtwert"); }
+  calls.length = 0; await pf.onSubmit({ date: "2026-12-04", price: "", value: String(held.units * 2) });
+  eq(calls[0][1].price, 2, "Kurs setzen: Gesamtwert durch Stück");
+  let e2 = ""; try { await pf.onSubmit({ date: "2026-12-04", price: "", value: "" }); } catch (e) { e2 = e.message; }
+  if (!e2.includes("Kurs oder den Gesamtwert")) { bad++; console.log("T-062: leere Eingabe bei Kurs setzen muss abgelehnt werden"); }
+  el.call = keepCall; el.wizForm = keepWiz; el.openForm = keepOpen; el._wiz = null;
+}
 // Sortierung der Umsatz-Tabelle (Spaltenköpfe) und "+ Neue Kategorie …"
 {
   const dates = () => [...shadow.innerHTML.matchAll(/<td class="">(\d\d\.\d\d\.\d{4})<\/td>/g)].map((m) => m[1].split(".").reverse().join("-"));

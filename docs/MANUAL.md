@@ -119,7 +119,8 @@ Enter description, amount (always positive), date, category and expense/income, 
 ### The transaction table
 - Click a **column header** to sort; click again to reverse.
 - In the **Category / item** column you choose the category directly from the list (“+ New category …” creates it immediately). Rows with a **fixed item** show its name.
-- The **origin** tags: *Bank*, *manual*, *open*, *transfer*.
+- **Rule suggestion:** If you change the category or fixed item of a transaction by hand (selection field in the list or “Edit”) and there are more transactions with the same counterparty, FinanzCheck asks whether to create a **rule for similar transactions**. The window says how many transactions there are and how many of them would be assigned differently (ones set by hand never), and shows up to three examples. “Create rule” opens the rule form with the suggestion (editable); after saving, “Re-apply rules” opens with period and preview. Nothing changes until you confirm. No suggestion if there are no other transactions of that counterparty or the same rule already exists.
+- The **origin** tags: *Bank*, *manual*, *open*, *transfer* and, when a rule assigned it, *Rule: <search text>* (your rule), *Default: <category>* (built-in default rule) or *by hand* (set by you, never overwritten).
 
 | Button in the row | Purpose |
 |---|---|
@@ -189,6 +190,7 @@ A plan creates bookings automatically on the due day, e.g. “100 € monthly in
 | Section | Button | Purpose |
 |---|---|---|
 | **Rules** | **New rule** | Creates a rule by hand: “IF the transaction text contains … (several terms with `\|` for OR), THEN assign it to this category or fixed item”, for expenses, income or all. Saving does **not change existing transactions**. |
+| | **Up / Down** (per rule) | Changes the **order**: the rules are numbered and **the first matching rule applies**. If a general rule (“market”) sits before a more specific one (“edeka market”), move the specific one up. After that come your fixed items, then the default rules. Also available as service `move_rule`. The order affects new imports and “Re-apply rules”. |
 | | **Edit / Delete** (per rule) | Change or remove a rule. Your rules take precedence over the default rules. |
 | | **Re-apply rules** | First choose the **period** (presets such as Today, Current month, Last year, All transactions, or **Custom** with two calendars and “Apply”), then **Run**. A **preview** follows with current and new assignment per transaction and a checkbox (all ticked at first); **Change selected** applies only the ticked ones. Transactions you set by hand are never changed. |
 | | Checkbox **Use default rules for German merchants** | Turns the bundled assignment rules (REWE, Aldi, …) on or off. Turn it off if you are not in Germany or want only your own rules. |
@@ -220,7 +222,7 @@ Settings → Devices & services → **FinanzCheck** → **Configure**:
 1. **Import** tab → **Upload bank statement (PDF or CSV)** and choose one or more files (either only PDF or only CSV).
 2. **PDF (known layouts only: VR banks, Sparkasse with separate debit/credit columns):** PDF statements are built differently from bank to bank and even between branches of the same bank; we cannot guarantee that your PDF is read. **Your PDF is not read?** Send us an anonymised sample as an issue (all names, IBANs, account numbers, amounts and payment purposes replaced, layout and columns unchanged, never a real statement); we will then build the reader for an upcoming version. If it is not recognised, use the CSV (export in online banking) or convert the PDF to CSV with a converter. FinanzCheck strictly checks that the balances add up and that statements follow each other without gaps. On any deviation **nothing** is saved and the reason is shown.
 3. **CSV (any bank):** the dialog **CSV import: map columns** opens. Check the preview of the first rows and the automatically detected mapping (date, amount, counterparty, purpose …). Correct wrong columns, set **Date format** and **Reverse sign** if needed, click **Check again**, then **Create import file + dry run**. Below, **Detected transactions** lists all transactions of the file (up to 300) with date, amount and text before anything is written. The mapping is remembered for future files with the same column headers (manage it under Settings → **CSV profiles**). Sparkasse (CSV-CAMT, CSV-MT940) and VR bank exports are usually detected without any changes. Rows marked as pending (not yet booked) are not imported; the message gives their number, and they are included once booked in the next export. If the counterparty IBAN is missing but account number and bank code exist, the IBAN is built from them (only used to match your own accounts).
-4. The **dry run** shows how many transactions are new. FinanzCheck detects duplicates itself. Only **Import now** saves.
+4. The **dry run** shows how many transactions are new. FinanzCheck detects duplicates itself, even when the same transaction comes from another export variant (different spelling, reference in only one file, counterparty inside the purpose). Similar but uncertain cases (same amount, date at most 3 days apart, similar text) are **imported** and listed as **possible duplicates** in the dry run and in the import log; if one is a duplicate, delete it under “Transactions” (or undo the whole import). Only **Import now** saves.
 5. Afterwards, in the Transactions tab with the **Open** filter, go through the unassigned transactions: pick a category or create a permanent assignment with **Rule** (for existing transactions afterwards use Settings → **Re-apply rules**).
 
 ### Adding a new fixed item (e.g. a streaming subscription)
@@ -236,7 +238,7 @@ Month → pick the month → look at rows with deviations → enter the actual i
 Accounts → **New balance** on the account. Once a month is enough.
 
 ### Setting up a portfolio with an opening balance
-Portfolio → **+ New portfolio**; **+ New position** (with ISIN); **+ New booking** as a purchase with units and the price of the cut-off day. For gain calculation starting today use today's price as cost basis; enter an earlier result on the position as **historic gain/loss**.
+Portfolio → **+ New portfolio**; **+ New position** (with ISIN); **+ New booking** as a purchase with units and the price of the cut-off day. For gain calculation starting today use today's price as cost basis; enter an earlier result on the position as **historic gain/loss**. **Current value:** In the assistant (positions step) and with **+ New position** you can enter the **current price per unit**; in the assistant alternatively the **current total value** of the position (divided by the number of units), with a date. Without input the entry price counts as the current price; with an ISIN FinanzCheck fetches the price automatically, otherwise you can add it any time with **Set price** (which also accepts a price per unit or a total value).
 
 ### Setting up a savings plan
 Portfolio → **+ New plan** → type *Purchase*, position, amount, recurring, day of month.

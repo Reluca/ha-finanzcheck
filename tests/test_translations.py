@@ -111,6 +111,36 @@ class PanelDictionaryTest(unittest.TestCase):
         self.assertLess(keys.index("Letzter Kurs: {a} vom {b}"), keys.index("Letzter Kurs: {d}"))
         self.assertLess(keys.index("{n} neue/geänderte Kurse ({a}, Zwischenstand {b})"), keys.index("{n} neue/geänderte Kurse ({a})"))
 
+    def test_backend_texts_shown_in_panel_are_translated(self):
+        """T-060: Texte, die das Backend liefert und das Panel anzeigt (Checkliste „Erste Schritte“, Wiederherstellungs-Vorschau), brauchen einen EN-Eintrag."""
+        keys = {k for k, _ in self.pairs}
+        onboarding = (base / "onboarding.py").read_text(encoding="utf-8")
+        labels = re.findall(r'\{"key": "[a-z]+", "label": "([^"]+)"', onboarding)
+        self.assertEqual(len(labels), 6, "Checkliste hat sechs Schritte")
+        restore = (base / "restore.py").read_text(encoding="utf-8")
+        block = re.search(r"COLLECTIONS: dict\[str, str\] = \{(.*?)\n\}", restore, re.S).group(1)
+        labels += re.findall(r'"[a-z_]+": "([^"]+)"', block)
+        self.assertGreater(len(labels), 18)
+        for label in labels:
+            self.assertIn(label, keys, f"Kein englischer Text für {label!r}")
+
+    def test_current_price_texts_are_translated(self):
+        """T-062: Texte der Eingabe von aktuellem Kurs/Gesamtwert (Assistent, neue Position, Kurs setzen)."""
+        keys = {k for k, _ in self.pairs}
+        for text in (
+            "Aktueller Kurs pro Stück ({c}, optional)", "oder aktueller Gesamtwert der Position ({c}, optional)", "oder den Gesamtwert eintragen",
+            "wird durch die Stückzahl geteilt", "Der aktuelle Wert gilt für den", "Der aktuelle Kurs gilt für den", "Kurs pro Stück ({c})",
+            "oder aktueller Gesamtwert der Position ({c})", "wird durch die Stückzahl ({n}) geteilt", "Bitte den Kurs oder den Gesamtwert eintragen",
+            "Bitte entweder den aktuellen Kurs pro Stück oder den aktuellen Gesamtwert eintragen, nicht beides", "Für den Gesamtwert wird die Stückzahl gebraucht",
+            "Der aktuelle Wert kann nicht vor dem Stichtag liegen", "Ohne ISIN lässt sich der Kurs später mit „Kurs setzen“ ergänzen.",
+        ):
+            self.assertIn(text, keys, text)
+        js = (base / "frontend" / "panel.js").read_text(encoding="utf-8")
+        for text in ("Kennst du den aktuellen Wert, trage ihn unten ein", "Aktueller Kurs pro Stück (${CUR}, optional)", "oder aktueller Gesamtwert der Position (${CUR}, optional)"):
+            self.assertIn(text, js)
+        note = re.search(r'note: "(Trage den Bestand von heute ein\.[^"]*)"', js).group(1)
+        self.assertIn(note, keys)  # die Wizard-Notiz hat eine englische Fassung
+
     def test_panel_version_follows_manifest(self):
         const = (base / "const.py").read_text(encoding="utf-8")
         version = json.loads((base / "manifest.json").read_text(encoding="utf-8"))["version"]

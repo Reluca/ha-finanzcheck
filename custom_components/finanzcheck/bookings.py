@@ -36,6 +36,8 @@ CATEGORIES: dict[str, tuple[str, str]] = {
     "Körperpflege": ("expense", "mdi:face-woman-shimmer"),
     "Kleidung und Haushalt": ("expense", "mdi:hanger"),
     "Private Überweisungen": ("expense", "mdi:account-arrow-right"),
+    "Miete": ("expense", "mdi:home-city"),
+    "Nebenkosten": ("expense", "mdi:home-lightning-bolt"),
     "Versicherungen": ("expense", "mdi:shield-check"),
     "Energie": ("expense", "mdi:flash"),
     "Kommunikation und Abos": ("expense", "mdi:wifi"),
@@ -56,7 +58,7 @@ CATEGORY_EN: dict[str, str] = {
     "Online-Shopping": "Online shopping", "Gesundheit": "Health", "Mobilität": "Transport", "Restaurant und Freizeit": "Restaurants and leisure",
     "Post und Versand": "Postage and shipping", "Bargeld": "Cash withdrawals", "Bankgebühren": "Bank fees", "Steuern und Abgaben": "Taxes and fees",
     "Körperpflege": "Personal care", "Kleidung und Haushalt": "Clothing and household", "Private Überweisungen": "Private transfers",
-    "Versicherungen": "Insurance", "Energie": "Energy", "Kommunikation und Abos": "Communication and subscriptions",
+    "Miete": "Rent", "Nebenkosten": "Utilities and service charges", "Versicherungen": "Insurance", "Energie": "Energy", "Kommunikation und Abos": "Communication and subscriptions",
     "Mitgliedschaften und Beiträge": "Memberships and dues", "Sparen": "Savings", "Sonstige Ausgaben": "Other expenses", "Gehalt": "Salary",
     "Kindergeld": "Child benefit", "Erstattungen": "Refunds", "Bareinzahlung": "Cash deposits", "Sonstige Einnahmen": "Other income",
 }
@@ -95,6 +97,8 @@ DEFAULT_RULES: list[dict[str, str]] = [
     {"type": r"^einzahlung", "category": "Bareinzahlung"},
     {"type": r"^abschluss", "category": "Bankgebuhren"},
     {"type": r"^lohn gehalt", "category": "Gehalt"},
+    {"pattern": r"\bmiete\b|kaltmiete|warmmiete|wohnungsmiete|mietzahlung|\bmietvertrag", "category": "Miete", "sign": "out"},  # T-061
+    {"pattern": r"nebenkosten|betriebskosten|\bhausgeld\b|\bwohngeld\b|heizkosten", "category": "Nebenkosten", "sign": "out"},  # T-061
     {"pattern": r"familienkasse", "category": "Kindergeld", "sign": "in"},
     {"pattern": r"erstattung|krankenversicherung|krankenkasse|kirchensteueramt", "category": "Erstattungen", "sign": "in"},
     {"pattern": r"edeka|e center|aldi|lidl|rewe|norma|netto|penny|backerei|metzger|dorfladen|kaufland|tegut|biomarkt|denn s", "category": "Lebensmittel", "sign": "out"},
@@ -299,6 +303,59 @@ def booking_sig(b: dict[str, Any]) -> str:
     return f'{b["date"]}|{b["amount"]:.2f}|{b.get("type", "")}|{b.get("counterparty", "")}|{purpose[:60]}'
 
 
+REF_WORDS = {"eref", "mref", "cred", "svwz", "kref", "abwa", "end2end", "noref", "nonref", "iban", "bic", "kundenreferenz", "mandatsref", "glaeubiger", "id"}
+UMLAUTS = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss", "Ä": "ae", "Ö": "oe", "Ü": "ue", "ẞ": "ss"})
+POSSIBLE_DAYS = 3  # so viele Tage dürfen Buchungs- und Wertstellungsdatum zweier Exporte auseinanderliegen (mögliche Dublette)
+POSSIBLE_OVERLAP = 0.6  # so viel vom kürzeren Text muss im anderen vorkommen (mögliche Dublette)
+
+
+def text_tokens(b: dict[str, Any]) -> frozenset[str]:
+    """Gegenseite und Verwendungszweck als Wortmenge: ohne Groß-/Kleinschreibung, Umlaute, Satzzeichen, Referenzen und lange Nummern (T-059).
+    So wird derselbe Umsatz aus zwei Exportvarianten (andere Schreibweise, Referenz nur in einer Datei, Gegenseite im Zweck) gleich."""
+    purpose = re.split(r"erstellt am|Bitte beachten Sie|Kontonummer|Bu-Tag", b.get("purpose") or "")[0]
+    text = f'{b.get("counterparty") or ""} {purpose}'.translate(UMLAUTS)  # ä/ae, ü/ue usw. gelten als gleich (Exportvarianten schreiben beides)
+    words = fold(text).split()
+    return frozenset(w for w in words if len(w) >= 2 and w not in REF_WORDS and not (sum(c.isdigit() for c in w) >= 6))
+
+
+def norm_sig(b: dict[str, Any]) -> str:
+    """Signatur aus Datum, Betrag und normalisiertem Text (T-059): gleich = sicher derselbe Umsatz."""
+    return f'{b["date"]}|{b["amount"]:.2f}|{" ".join(sorted(text_tokens(b)))}'
+
+
+def text_overlap(a: frozenset[str], b: frozenset[str]) -> float:
+    """Anteil des kürzeren Textes, der im anderen vorkommt (0 bis 1); ohne Text auf einer Seite 0."""
+    if not a or not b:
+        return 0.0
+    return len(a & b) / min(len(a), len(b))
+
+
+def suggest_rule(bookings: dict[str, dict[str, Any]], rules: dict[str, dict[str, Any]], bid: str) -> dict[str, Any] | None:
+    """Regelvorschlag nach einer manuellen Zuordnung (T-005): "Wenn der Text <Gegenseite> enthält, dann <Kategorie/Posten>".
+    Kein Vorschlag (None), wenn der Umsatz keine Zuordnung oder keine brauchbare Gegenseite hat, eine Umbuchung ist, es keine weiteren
+    Umsätze mit dieser Gegenseite gibt oder eine gleiche Regel schon besteht. `aenderbar`: so viele weitere Umsätze hätten eine andere
+    Zuordnung (von Hand gesetzte zählen nie mit); `beispiele`: bis zu drei davon."""
+    b = bookings.get(bid)
+    if not b or b.get("kind") == "transfer":
+        return None
+    cat, item = b.get("category"), b.get("item")
+    pattern = fold(b.get("counterparty") or "")[:30].strip()
+    if not (cat or item) or len(pattern) < 3:
+        return None
+    for r in rules.values():
+        same_pattern = pattern in {fold(p) for p in (r.get("pattern") or "").split("|")}
+        if not r.get("archived") and same_pattern and (r.get("category") or None) == (cat or None) and (r.get("item") or None) == (item or None):
+            return None
+    neg = b["amount"] < 0
+    similar = [(i, x) for i, x in bookings.items() if i != bid and (x["amount"] < 0) == neg and x.get("kind") != "transfer" and pattern in text_of(x)]
+    if not similar:
+        return None
+    change = [x for _, x in similar if not x.get("locked") and ((x.get("category") or None, x.get("item") or None) != (cat or None, item or None))]
+    change.sort(key=lambda x: x["date"], reverse=True)
+    return {"pattern": pattern, "category": cat, "item": item, "sign": "out" if neg else "in", "aehnliche": len(similar), "aenderbar": len(change),
+            "beispiele": [{"date": x["date"], "amount": x["amount"], "text": (x.get("counterparty") or x.get("purpose") or "")[:40]} for x in change[:3]]}
+
+
 def import_files(statements: Any) -> list[dict[str, Any]]:
     """Quelldateien eines Imports für das Importprotokoll (T-055): nur Dateiname (ohne Pfad), Format, Layout, Zeitraum, Anzahl.
     Eingabe ist die Liste `statements` der Importdatei; unbrauchbare Einträge werden übergangen (höchstens 20 Dateien)."""
@@ -325,7 +382,7 @@ def plan_import(
     """Import vorbereiten: Duplikate überspringen, manuelle Einträge zuordnen, klassifizieren. Schreibt nichts.
 
     `deleted`: gemerkte gelöschte Bank-Umsätze ({"key", "sig"}); sie werden nicht wieder angelegt (T-036).
-    Rückgabe: add, remove, stats und `skipped` (übersprungene Umsätze mit Grund, für das Importprotokoll, T-003).
+    Rückgabe: add, remove, stats, `skipped` (übersprungene Umsätze mit Grund, für das Importprotokoll, T-003) und `possible` (importierte Umsätze, die einem vorhandenen sehr ähnlich sind: mögliche Dubletten, T-059).
     """
     known = {b.get("key") for b in existing.values() if b.get("source") == "bank"}
     gone_keys = {d.get("key") for d in (deleted or []) if d.get("key")}
@@ -343,22 +400,43 @@ def plan_import(
         if b.get("source") == "bank":
             sigs[booking_sig(b)] += 1
     manual = {i: b for i, b in existing.items() if b.get("source") == "manual" and not b.get("merged")}
+    # vorhandene Bank-Umsätze mit normalisiertem Text (T-059); `used`: schon einem neuen Umsatz zugeordnet
+    pool = [{"b": b, "tok": text_tokens(b), "nsig": norm_sig(b), "used": False} for b in existing.values() if b.get("source") == "bank"]
+    possible: list[dict[str, Any]] = []
+
+    def take(nb: dict[str, Any], nsig: str) -> None:
+        """Merkt, dass ein vorhandener Umsatz zu `nb` gehört (bevorzugt mit gleichem Text), damit er nicht noch einmal als mögliche Dublette zählt."""
+        same = [p for p in pool if not p["used"] and p["b"]["date"] == nb["date"] and abs(p["b"]["amount"] - nb["amount"]) < 0.005]
+        hit = next((p for p in same if p["nsig"] == nsig), same[0] if same else None)
+        if hit:
+            hit["used"] = True
+
     add: list[dict[str, Any]] = []
     remove: list[str] = []
     stats = defaultdict(int)
     for nb in new:
         sig = booking_sig(nb)
+        nsig = norm_sig(nb)
         if nb["key"] in known:
             sigs[sig] = max(0, sigs[sig] - 1)
+            take(nb, nsig)
             stats["duplikate"] += 1
             stats["duplikate_kennung"] += 1
             skip(nb, "bereits vorhanden (gleiche Kennung)")
             continue
         if sigs[sig] > 0:  # gleicher Umsatz, nur der Zweck-Text weicht am Ende ab (z. B. Seitenkopf im PDF)
             sigs[sig] -= 1
+            take(nb, nsig)
             stats["duplikate"] += 1
             stats["duplikate_umsatz"] += 1
             skip(nb, "bereits vorhanden (gleicher Umsatz)")
+            continue
+        same_text = next((p for p in pool if not p["used"] and p["nsig"] == nsig), None)
+        if same_text:  # gleicher Tag, Betrag und Text, nur anders geschrieben oder mit anderer Referenz (T-059)
+            same_text["used"] = True
+            stats["duplikate"] += 1
+            stats["duplikate_text"] += 1
+            skip(nb, "bereits vorhanden (gleicher Umsatz, Text anders geschrieben)")
             continue
         if nb["key"] in gone_keys or gone_sigs[sig] > 0:  # von dir gelöscht: nicht wieder anlegen
             if gone_sigs[sig] > 0:
@@ -367,8 +445,21 @@ def plan_import(
             skip(nb, "von dir gelöscht")
             continue
         rec = {**nb, "source": "bank", "locked": False, "posted": False, "note": ""}
-        # manuell erfassten Eintrag finden (gleicher Betrag, Datum +-7 Tage)
         d0 = date.fromisoformat(nb["date"])
+        # mögliche Dublette: gleicher Betrag, Datum höchstens POSSIBLE_DAYS auseinander, ähnlicher Text. Wird importiert, aber ausgewiesen (T-059).
+        ntok = text_tokens(nb)
+        near = [
+            (text_overlap(ntok, p["tok"]), p) for p in pool
+            if not p["used"] and abs(p["b"]["amount"] - nb["amount"]) < 0.005 and abs((date.fromisoformat(p["b"]["date"]) - d0).days) <= POSSIBLE_DAYS
+        ]
+        near = [x for x in near if x[0] >= POSSIBLE_OVERLAP]
+        if near:
+            _, hit = max(near, key=lambda x: x[0])
+            hit["used"] = True
+            stats["moegliche_dubletten"] += 1
+            possible.append({"date": nb["date"], "amount": nb["amount"], "text": (nb.get("counterparty") or nb.get("purpose") or "")[:40],
+                             "existing_date": hit["b"]["date"], "existing_text": (hit["b"].get("counterparty") or hit["b"].get("purpose") or "")[:40]})
+        # manuell erfassten Eintrag finden (gleicher Betrag, Datum +-7 Tage)
         mid = next(
             (
                 i for i, m in manual.items()
@@ -392,7 +483,7 @@ def plan_import(
         stats["umbuchungen"] += rec["kind"] == "transfer"
         stats["posten"] += bool(rec["item"])
         add.append(rec)
-    return {"add": add, "remove": remove, "stats": dict(stats), "skipped": skipped}
+    return {"add": add, "remove": remove, "stats": dict(stats), "skipped": skipped, "possible": possible}
 
 
 def in_range(b: dict[str, Any], date_from: str | None, date_to: str | None) -> bool:

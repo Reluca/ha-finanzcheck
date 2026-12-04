@@ -201,6 +201,19 @@ class ClassifyTests(unittest.TestCase):
         self.assertEqual(self.cl(counterparty="Unbekannt AG")["category_name"], "Sonstige Ausgaben")
         self.assertEqual(self.cl(counterparty="Unbekannt AG", amount=12.0)["category_name"], "Sonstige Einnahmen")
 
+    def test_rent_and_utilities_rules(self):
+        """T-061: Miete und Nebenkosten haben eigene Kategorien und Standardregeln (nur Ausgaben)."""
+        self.assertEqual(self.cl(counterparty="Beispiel Vermietung", purpose="Miete Dezember 2026")["category_name"], "Miete")
+        self.assertEqual(self.cl(counterparty="Hausverwaltung Muster", purpose="Kaltmiete und Nebenkosten Vorauszahlung")["category_name"], "Miete")
+        self.assertEqual(self.cl(counterparty="Hausverwaltung Muster", purpose="Nebenkostenabrechnung 2025")["category_name"], "Nebenkosten")
+        self.assertEqual(self.cl(counterparty="WEG Beispielstraße", purpose="Hausgeld 12/2026")["category_name"], "Nebenkosten")
+        self.assertEqual(self.cl(counterparty="Autovermietung Beispiel", purpose="Mietwagen Urlaub")["category_name"], "Sonstige Ausgaben")
+        self.assertEqual(self.cl(counterparty="Beispiel Vermietung", purpose="Miete Dezember", amount=500.0)["category_name"], "Sonstige Einnahmen")  # Einnahmen nicht
+        self.assertEqual(bk.CATEGORIES["Miete"][0], "expense")
+        self.assertEqual(bk.CATEGORIES["Nebenkosten"][0], "expense")
+        self.assertEqual((bk.CATEGORY_EN["Miete"], bk.CATEGORY_EN["Nebenkosten"]), ("Rent", "Utilities and service charges"))
+        self.assertEqual(set(bk.CATEGORIES), set(bk.CATEGORY_EN))
+
     def test_user_rule_wins(self):
         rules = {"r1": {"pattern": "Edeka", "category": "c_mine"}}
         c = bk.classify(bk_(counterparty="EDEKA Markt"), ITEMS, ACCOUNTS, rules)

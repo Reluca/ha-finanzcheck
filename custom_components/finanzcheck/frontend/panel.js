@@ -310,6 +310,16 @@ class FinanzCheckPanel extends HTMLElement {
     if (String(v).trim() === "" || !Number.isFinite(x) || (min !== null && x <= min)) throw new Error(`Bitte ${label} als Zahl eintragen${min !== null ? " (größer als " + min + ")" : ""}`);
     return x;
   }
+  /* Aktueller Kurs aus Eingabe (T-062): entweder Kurs pro Stück oder Gesamtwert der Position (dann geteilt durch die Stückzahl); leer = null */
+  currentPrice(price, value, units) {
+    const empty = (x) => x === undefined || x === null || String(x).trim() === "";
+    if (empty(price) && empty(value)) return null;
+    if (!empty(price) && !empty(value)) throw new Error("Bitte entweder den aktuellen Kurs pro Stück oder den aktuellen Gesamtwert eintragen, nicht beides");
+    if (!empty(price)) return this.wizNum(price, "den aktuellen Kurs", { min: 0 });
+    const total = this.wizNum(value, "den aktuellen Gesamtwert", { min: 0 });
+    if (!(units > 0)) throw new Error("Für den Gesamtwert wird die Stückzahl gebraucht");
+    return Math.round((total / units) * 1e6) / 1e6;
+  }
   wiz_categories() {
     if (Object.keys(this.D.categories).length) { this.wizNext("categories"); return; }
     const n = this.D.onboarding?.starter_count ?? 0;
@@ -337,17 +347,23 @@ class FinanzCheckPanel extends HTMLElement {
     if (!Object.keys(this.D.depots).length) { this.wizNext("positions"); return; }
     const dep = this._wiz.depot && this.D.depots[this._wiz.depot] ? this._wiz.depot : "";
     this.wizForm("positions", { again: "Danach noch eine Position anlegen",
-      note: "Trage den Bestand von heute ein. Der Einstandskurs ist der Kurs pro Stück, ab dem die Gewinnrechnung zählt: nimm den heutigen Kurs, dann beginnt sie bei null (früheres Ergebnis unten als historischen Gewinn/Verlust eintragen). Mit ISIN holt FinanzCheck den Kursverlauf automatisch.",
+      note: "Trage den Bestand von heute ein. Der Einstandskurs ist der Kurs pro Stück, ab dem die Gewinnrechnung zählt: nimm den heutigen Kurs, dann beginnt sie bei null (früheres Ergebnis unten als historischen Gewinn/Verlust eintragen). Mit ISIN holt FinanzCheck den Kursverlauf automatisch. Kennst du den aktuellen Wert, trage ihn unten ein, sonst gilt der Einstandskurs als aktueller Kurs und du kannst ihn später mit „Kurs setzen“ (Reiter Depot) ergänzen.",
       fields: [{ n: "depot", l: "Depot", t: "select", v: dep, o: this.depotOptions(false) }, { n: "name", l: "Name der Position", r: true }, { n: "isin", l: "ISIN", h: "für die automatische Kursabfrage (optional)" },
         { n: "units", l: "Stück", t: "number", r: true }, { n: "price", l: `Einstandskurs pro Stück (${CUR})`, t: "number", r: true }, { n: "date", l: "Stichtag", t: "date", v: todayIso() },
-        { n: "hist_pnl", l: `Gewinn/Verlust bis zum Stichtag (${CUR}, optional)`, t: "number", h: "Verlust mit Minus; leer = kein Wert" }],
+        { n: "hist_pnl", l: `Gewinn/Verlust bis zum Stichtag (${CUR}, optional)`, t: "number", h: "Verlust mit Minus; leer = kein Wert" },
+        { n: "cur_price", l: `Aktueller Kurs pro Stück (${CUR}, optional)`, t: "number", h: "oder den Gesamtwert eintragen" },
+        { n: "cur_value", l: `oder aktueller Gesamtwert der Position (${CUR}, optional)`, t: "number", h: "wird durch die Stückzahl geteilt" },
+        { n: "cur_date", l: "Der aktuelle Wert gilt für den", t: "date", v: todayIso() }],
       onSubmit: async (v) => {
         if (!v.name) throw new Error("Bitte den Namen der Position eintragen");
         const units = this.wizNum(v.units, "die Stückzahl", { min: 0 }), price = this.wizNum(v.price, "den Einstandskurs", { min: 0 });
         const hist = v.hist_pnl === "" ? null : this.wizNum(v.hist_pnl, "den historischen Gewinn/Verlust");
+        const cur = this.currentPrice(v.cur_price, v.cur_value, units), curDate = v.cur_date || v.date;
+        if (cur !== null && curDate < v.date) throw new Error("Der aktuelle Wert kann nicht vor dem Stichtag liegen");
         const pos = await this.call("add_position", { name: v.name, depot: v.depot, ...(v.isin ? { isin: v.isin } : {}), ...(hist !== null ? { hist_pnl: hist } : {}) });
         await this.call("add_transaction", { position: pos.id, date: v.date, side: "buy", units, price });
-        await this.call("set_price", { position: pos.id, date: v.date, price });
+        if (cur === null || curDate > v.date) await this.call("set_price", { position: pos.id, date: v.date, price });  // Einstandskurs am Stichtag
+        if (cur !== null) await this.call("set_price", { position: pos.id, date: curDate, price: cur });
         if (v.isin && this.D.online_prices) {
           try { const r = await this.call("refresh_prices", { position: pos.id }); this.toast(Object.values(r.report || {})[0] || "Kurse abgerufen"); } catch (e) { /* Kurs später oder von Hand */ }
         }
@@ -509,7 +525,7 @@ class FinanzCheckPanel extends HTMLElement {
       b.item ? `${esc(this.D.items[b.item]?.name || "Posten")}<span class="chip">Fixposten</span>`
         : `<select data-act="bcat" data-id="${id}" data-prev="${esc(b.category || "")}">${opts(b.category)}</select>`,
       (b.source === "manual" ? '<span class="chip">manuell</span>' : '<span class="chip">Bank</span>')
-        + (b.kind === "transfer" ? `<span class="chip">Umbuchung → ${esc(accName(b.account))}${b.posted ? " ✓" : ""}</span>` : "") + (open(b) ? '<span class="chip">offen</span>' : ""),
+        + (b.kind === "transfer" ? `<span class="chip">Umbuchung → ${esc(accName(b.account))}${b.posted ? " ✓" : ""}</span>` : "") + (open(b) ? '<span class="chip">offen</span>' : "") + this.ruleChip(b),
       (b.counterparty ? btn("Regel", "booking-rule", { id }) : "") + btn("Bearbeiten", "booking-edit", { id }) + btn("Löschen", "booking-del", { id }, "d")]);
     const card = (k, v) => `<div class="card"><div class="k">${esc(k)}</div><div class="v">${v}</div></div>`;
     const catRows = Object.entries(ov.by_category).sort((a, b) => b[1].sum - a[1].sum).map(([id, c]) => [esc(id === "-" ? "ohne Kategorie" : catName(id)), String(c.count), eur(c.sum)]);
@@ -557,12 +573,14 @@ class FinanzCheckPanel extends HTMLElement {
   }
 
   tab_tools() {
-    const ruleRows = Object.entries(this.D.rules).filter(([, r]) => !r.archived).map(([id, r]) => [esc(r.pattern), esc(r.category ? this.catName(r.category) : ""), esc(r.item ? (this.D.items[r.item]?.name || "") : ""),
-      esc(r.sign === "out" ? "Ausgaben" : r.sign === "in" ? "Einnahmen" : "alle"), btn("Bearbeiten", "rule-edit", { id }) + btn("Löschen", "rule-del", { id }, "d")]);
+    const activeRules = Object.entries(this.D.rules).filter(([, r]) => !r.archived);
+    const ruleRows = activeRules.map(([id, r], i) => [String(i + 1), esc(r.pattern) + (r.fallback ? '<span class="chip">erst nach Fixposten</span>' : ""), esc(r.category ? this.catName(r.category) : ""), esc(r.item ? (this.D.items[r.item]?.name || "") : ""),
+      esc(r.sign === "out" ? "Ausgaben" : r.sign === "in" ? "Einnahmen" : "alle"),
+      (i > 0 ? btn("▲ Hoch", "rule-up", { id }) : "") + (i < activeRules.length - 1 ? btn("▼ Runter", "rule-down", { id }) : "") + btn("Bearbeiten", "rule-edit", { id }) + btn("Löschen", "rule-del", { id }, "d")]);
     return `<h2>Regeln</h2><div class="bar">${btn("Neue Regel", "rule-new", {}, "p")}${btn("Regeln neu anwenden", "rules-apply")}
       <label style="margin-left:12px"><input type="checkbox" data-act="default-rules" ${this.D.default_rules !== false ? "checked" : ""}> Standardregeln für deutsche Händler verwenden</label></div>
-      ${table([["Wenn der Text enthält"], ["Kategorie"], ["Posten"], ["gilt für"], [""]], ruleRows)}
-      <div class="muted">Mehrere Begriffe trennst du mit | (oder). Deine Regeln haben Vorrang vor den Standardregeln; von Hand gesetzte Kategorien werden nie überschrieben.</div>
+      ${table([["Nr.", "r"], ["Wenn der Text enthält"], ["Kategorie"], ["Posten"], ["gilt für"], [""]], ruleRows)}
+      <div class="muted">Mehrere Begriffe trennst du mit | (oder). Die erste passende Regel in dieser Reihenfolge gilt; mit „Hoch“ und „Runter“ änderst du sie. Danach folgen deine Fixposten, dann die Standardregeln. Von Hand gesetzte Kategorien werden nie überschrieben. Welche Regel einen Umsatz zugeordnet hat, steht im Reiter Umsätze in der Spalte „Herkunft“.</div>
       ${this.csvProfilesHtml()}
       <h2>Online-Kursabfrage</h2><div class="bar"><label><input type="checkbox" data-act="online-prices" ${this.D.online_prices ? "checked" : ""}> Online-Kursabfrage verwenden (Yahoo, OpenFIGI, optional Alpha Vantage)</label>
       <span class="muted">Ausgeschaltet geht nichts ins Internet; Kurse dann von Hand oder per CSV eintragen. Was gesendet wird: „docs/DATENSCHUTZ.md“ im Repository.</span></div>
@@ -619,10 +637,11 @@ class FinanzCheckPanel extends HTMLElement {
     const s = e.stats || {};
     const sk = (e.skipped || []).map((x) => [dateDe(x.date), eur(x.amount), esc(x.text || ""), esc(x.reason)]);
     this.showInfo("Importprotokoll", `<div class="muted">${esc(dateDe(String(e.time).slice(0, 10)))} ${esc(String(e.time).slice(11, 16))}</div>
-      ${table([["Ergebnis"], ["Anzahl", "r"]], [["Neu importiert", String(e.added)], ["Dubletten (schon vorhanden)", String(s.duplikate || 0)], ["Von dir gelöscht, übersprungen", String(s.geloescht_uebersprungen || 0)],
+      ${table([["Ergebnis"], ["Anzahl", "r"]], [["Neu importiert", String(e.added)], ["Dubletten (schon vorhanden)", String(s.duplikate || 0)], ["Mögliche Dubletten (importiert)", String(s.moegliche_dubletten || 0)], ["Von dir gelöscht, übersprungen", String(s.geloescht_uebersprungen || 0)],
         ["Manuelle Einträge zugeordnet", String(s.manuell_zugeordnet || 0)], ["Umbuchungen", String(s.umbuchungen || 0)], ["Fixposten zugeordnet", String(s.posten || 0)]])}
       ${(e.files || []).length ? `<h3>Dateien</h3>${table([["Datei"], ["Format"], ["Zeitraum"], ["Umsätze", "r"]], e.files.map((x) => [esc(x.name), esc(this.importFormatLabel(x)),
         x.von && x.bis ? `${esc(dateDe(x.von))} – ${esc(dateDe(x.bis))}` : "", x.anzahl == null ? "" : String(x.anzahl)]))}` : '<div class="muted">Dateiname nicht gespeichert (Import vor dieser Version).</div>'}
+      ${this.possibleHtml(e.possible, s.moegliche_dubletten)}
       ${sk.length ? `<h3>Übersprungene Umsätze (bis zu 30)</h3>${table([["Datum"], ["Betrag", "r"], ["Text"], ["Grund"]], sk)}` : '<div class="muted">Es wurde nichts übersprungen.</div>'}`);
   }
   async do_import_undo(id) {
@@ -765,10 +784,10 @@ class FinanzCheckPanel extends HTMLElement {
     else if (act === "bcat" && t.value === NEW_CAT) {
       const b = this.D.bookings[t.dataset.id];
       this.newCategoryInline(t, { direction: b && b.amount > 0 ? "income" : "expense",
-        onDone: (cid) => this.call("update_booking", { id: t.dataset.id, category: cid }).then(() => this.toast("Kategorie gespeichert")) });
+        onDone: (cid) => this.call("update_booking", { id: t.dataset.id, category: cid }).then(() => { this.toast("Kategorie gespeichert"); this.offerRule(t.dataset.id); }) });
     }
     else if (act === "bcat") {
-      this.call("update_booking", { id: t.dataset.id, category: t.value || null }).then(() => this.toast("Kategorie gespeichert")).catch(() => {});
+      this.call("update_booking", { id: t.dataset.id, category: t.value || null }).then(() => { this.toast("Kategorie gespeichert"); if (t.value) this.offerRule(t.dataset.id); }).catch(() => {});
     } else if (t.id === "q_cat" && t.value === NEW_CAT) {
       this.newCategoryInline(t, { direction: this.shadowRoot.querySelector("#q_dir")?.value === "income" ? "income" : "expense" });
     } else if (act === "bfilter") { this._bfilter = t.value; this.render(); }
@@ -898,16 +917,28 @@ class FinanzCheckPanel extends HTMLElement {
       { n: "name", l: "Name", v: p?.name, r: true }, { n: "isin", l: "ISIN", v: p?.isin || "", h: "Für die automatische Kursabfrage" },
       { n: "depot", l: "Depot", t: "select", v: p?.depot || "", o: this.depotOptions() }, { n: "ud", l: "Unterdepot", v: p?.ud || "" }, { n: "group", l: "Gruppe (z. B. VermögenPlus)", v: p?.group || "" },
       { n: "hist_pnl", l: `Gewinn/Verlust bis Startdatum (${CUR}, historisch)`, t: "number", v: p?.hist_pnl ?? "", h: "Gesamt seit Kauf bis zum Tag vor dem Startdatum der Gewinnrechnung (Verlust mit Minus). Leer = kein Wert." },
-      ...(p ? [{ n: "symbol", l: "Kurssymbol (leer = neu suchen)", v: p.symbol || "" }, { n: "archived", l: "Archiviert", t: "check", v: p.archived }] : [])],
-    onSubmit: (v) => this.call(p ? "update_position" : "add_position", { ...(p ? { id, symbol: v.symbol, archived: v.archived } : {}), name: v.name,
-      ...(v.isin ? { isin: v.isin } : {}), ...(v.depot ? { depot: v.depot } : {}), ...(v.ud ? { ud: v.ud } : {}), ...(v.group ? { group: v.group } : {}),
-      ...(v.hist_pnl !== "" && v.hist_pnl !== undefined ? { hist_pnl: Number(v.hist_pnl) } : p ? { hist_pnl: null } : {}) }) });
+      ...(p ? [{ n: "symbol", l: "Kurssymbol (leer = neu suchen)", v: p.symbol || "" }, { n: "archived", l: "Archiviert", t: "check", v: p.archived }]
+        : [{ n: "cur_price", l: `Aktueller Kurs pro Stück (${CUR}, optional)`, t: "number", h: "Ohne ISIN lässt sich der Kurs später mit „Kurs setzen“ ergänzen." }, { n: "cur_date", l: "Der aktuelle Kurs gilt für den", t: "date", v: todayIso() }])],
+    onSubmit: async (v) => {
+      const cur = p ? null : this.currentPrice(v.cur_price, "", 0);
+      const r = await this.call(p ? "update_position" : "add_position", { ...(p ? { id, symbol: v.symbol, archived: v.archived } : {}), name: v.name,
+        ...(v.isin ? { isin: v.isin } : {}), ...(v.depot ? { depot: v.depot } : {}), ...(v.ud ? { ud: v.ud } : {}), ...(v.group ? { group: v.group } : {}),
+        ...(v.hist_pnl !== "" && v.hist_pnl !== undefined ? { hist_pnl: Number(v.hist_pnl) } : p ? { hist_pnl: null } : {}) });
+      if (cur !== null && r && r.id) await this.call("set_price", { position: r.id, date: v.cur_date || todayIso(), price: cur });
+      return r;
+    } });
   }
   do_price_set(id) {
     const p = this.D.positions[id], last = this.D.last_prices[id];
+    const units = (this.D.portfolio.positions.find((x) => x.id === id) || {}).units || 0;
     this.openForm({ title: `Kurs setzen: ${p.name}`, note: last ? `Letzter Kurs: ${numF(last.price, 4)} vom ${dateDe(last.date)}` : "Noch kein Kurs vorhanden.", fields: [
-      { n: "date", l: "Datum", t: "date", v: todayIso() }, { n: "price", l: `Kurs (${CUR})`, t: "number", r: true }],
-    onSubmit: (v) => this.call("set_price", { position: id, date: v.date, price: Number(v.price) }) });
+      { n: "date", l: "Datum", t: "date", v: todayIso() }, { n: "price", l: `Kurs pro Stück (${CUR})`, t: "number" },
+      ...(units > 0 ? [{ n: "value", l: `oder aktueller Gesamtwert der Position (${CUR})`, t: "number", h: `wird durch die Stückzahl (${numF(units, 4)}) geteilt` }] : [])],
+    onSubmit: (v) => {
+      const price = this.currentPrice(v.price, v.value, units);
+      if (price === null) throw new Error("Bitte den Kurs oder den Gesamtwert eintragen");
+      return this.call("set_price", { position: id, date: v.date, price });
+    } });
   }
   /* Kurse aus einer CSV-Datei (Rücknahmepreise einer Fondsgesellschaft, Börsen-/Portal-Export): Datei wählen, Probelauf, Spalten prüfen, importieren */
   do_price_csv(id) {
@@ -1046,7 +1077,49 @@ class FinanzCheckPanel extends HTMLElement {
     try { dry = await this.call("import_bookings", { dry_run: true }); } catch (e) { return; }
     this.showInfo("Kontoauszug geprüft", `${st}${r.hinweise && r.hinweise.length ? `<div class="err">Hinweis:</div>${list(r.hinweise)}` : ""}
       <h3>Probelauf Import</h3><pre>${esc(JSON.stringify(dry, null, 1))}</pre>
-      ${dry.neu ? "" : this.noNewHtml(dry)}`, dry.neu ? btn("Jetzt importieren", "bimport-real", {}, "p") : "");
+      ${this.possibleHtml(dry.moegliche, dry.moegliche_dubletten)}${dry.neu ? "" : this.noNewHtml(dry)}`, dry.neu ? btn("Jetzt importieren", "bimport-real", {}, "p") : "");
+  }
+
+  /* Regelvorschlag nach einer manuellen Zuordnung (T-005): fragt das Backend, zeigt bei einem Treffer das Angebot */
+  async offerRule(id) {
+    let r;
+    try { r = await this._hass.callWS({ type: "finanzcheck/call", service: "suggest_rule", data: { id } }); } catch (e) { return; }
+    const s = r && (r.response || r).vorschlag;
+    if (!s) return;
+    this._suggest = { id, s };
+    this.showInfo("Regel für ähnliche Umsätze anlegen?", this.suggestHtml(s), btn("Regel anlegen", "rule-suggest", { id }, "p"));
+  }
+  suggestHtml(s) {
+    const target = s.item ? (this.D.items[s.item]?.name || "") : this.catName(s.category);
+    const rows = (s.beispiele || []).map((x) => [dateDe(x.date), eur(x.amount), esc(x.text || "")]);
+    return `<div class="muted">Du hast die Zuordnung eines Umsatzes geändert. Es gibt ${esc(String(s.aehnliche))} weitere Umsätze mit „${esc(s.pattern)}“.</div>
+      <div class="muted">${s.aenderbar ? `${esc(String(s.aenderbar))} davon haben eine andere Zuordnung und würden mit der Regel geändert (von Hand gesetzte nie).` : "Alle haben schon diese Zuordnung; die Regel gilt künftig für neue Importe."}</div>
+      <h3>Vorgeschlagene Regel</h3><div>Wenn der Text „${esc(s.pattern)}“ enthält, dann „${esc(target)}“.</div>
+      ${rows.length ? `<h3>Beispiele (würden geändert)</h3>${table([["Datum"], ["Betrag", "r"], ["Text"]], rows)}` : ""}
+      <div class="muted">Mit „Regel anlegen“ siehst du die Regel noch einmal und kannst sie ändern. Danach kannst du sie mit Vorschau auf vorhandene Umsätze anwenden.</div>`;
+  }
+  do_rule_suggest() {
+    const sg = this._suggest; if (!sg) return;
+    this.shadowRoot.querySelectorAll(".overlay").forEach((o) => o.remove());
+    this.ruleForm({ pattern: sg.s.pattern, category: sg.s.category, item: sg.s.item, sign: sg.s.sign }, null, "Regel aus deiner Zuordnung",
+      "Wenn der Text eines Umsatzes den Suchtext enthält, wird ihm die gewählte Kategorie (oder der Fixposten) zugewiesen. Nach dem Speichern öffnet sich „Regeln neu anwenden“: dort wählst du den Zeitraum und siehst vorher, was sich ändert.", () => this.do_rules_apply());
+  }
+
+  /* Welche Regel hat den Umsatz zugeordnet (T-004): eigene Regel, Standardregel oder von Hand gesetzt */
+  ruleChip(b) {
+    const r = String(b.rule || "");
+    if (b.locked) return '<span class="chip" title="Kategorie oder Posten wurde von dir gesetzt und wird von Regeln nie überschrieben">von Hand</span>';
+    if (r.startsWith("Regel ")) return `<span class="chip" title="Zugeordnet durch deine Regel">Regel: ${esc(r.slice(6))}</span>`;
+    if (r.startsWith("Standard ")) return `<span class="chip" title="Zugeordnet durch eine eingebaute Standardregel">Standard: ${esc(r.slice(9))}</span>`;
+    return "";
+  }
+
+  /* Mögliche Dubletten (T-059): werden importiert, aber hier ausgewiesen, damit nichts still verworfen wird */
+  possibleHtml(list, count) {
+    if (!count) return "";
+    const rows = (list || []).map((x) => [dateDe(x.date), eur(x.amount), esc(x.text || ""), dateDe(x.existing_date), esc(x.existing_text || "")]);
+    return `<h3>Mögliche Dubletten (werden importiert)</h3><div class="muted">Diese Umsätze ähneln einem schon vorhandenen (gleicher Betrag, Datum höchstens 3 Tage versetzt, ähnlicher Text). Sie werden importiert und nichts wird verworfen; ist einer doppelt, lösche ihn unter „Umsätze“.</div>
+      ${rows.length ? table([["Datum"], ["Betrag", "r"], ["Text"], ["Vorhanden vom"], ["Vorhandener Text"]], rows) : ""}${count > rows.length ? `<div class="muted">${esc(String(count))} mögliche Dubletten, angezeigt werden die ersten ${esc(String(rows.length))}.</div>` : ""}`;
   }
 
   /* Warum es nichts zu importieren gibt: gelöscht, schon vorhanden oder beides */
@@ -1132,11 +1205,11 @@ class FinanzCheckPanel extends HTMLElement {
       { n: "kind", l: "Art der Buchung", t: "select", v: b.kind || "normal", o: [["normal", "normal"], ["transfer", "Umbuchung auf eigenes Konto"]] },
       { n: "account", l: "Zielkonto (nur Umbuchung)", t: "select", v: b.account || "", o: accs }, { n: "note", l: "Notiz", v: b.note || "" }],
     onSubmit: (v) => this.call("update_booking", { id, ...(manual ? { description: v.description, amount: Number(v.amount), direction: v.direction, date: v.date } : {}),
-      category: v.category || null, item: v.item || null, kind: v.kind, account: v.account || null, note: v.note }) });
+      category: v.category || null, item: v.item || null, kind: v.kind, account: v.account || null, note: v.note }).then(() => { if ((v.category || v.item) && ((v.category || "") !== (b.category || "") || (v.item || "") !== (b.item || ""))) this.offerRule(id); }) });
   }
   do_booking_del(id) { if (ask("Diesen Umsatz wirklich löschen? (Bei Bank-Umsätzen merkt sich FinanzCheck das: Er wird beim nächsten Import nicht wieder angelegt.)")) this.call("delete_booking", { id }).catch(() => {}); }
   /* Regelformular (neu, aus Umsatz, bearbeiten). pre: Vorbelegung, rid: bei Änderung die Regel-ID */
-  ruleForm(pre, rid = null, title = "Neue Regel", note = "") {
+  ruleForm(pre, rid = null, title = "Neue Regel", note = "", after = null) {
     const cats = this.catOptionsNew("– keine –");
     this.openForm({ title, note, submit: rid ? "Speichern" : "Regel anlegen", fields: [
       { n: "pattern", l: "WENN der Text des Umsatzes (Gegenseite oder Verwendungszweck) enthält:", v: pre.pattern || "", r: true, h: "z. B. edeka|rewe  –  Groß-/Kleinschreibung und Umlaute egal, ein Teil des Namens reicht, mehrere Begriffe mit | trennen (oder)." },
@@ -1149,6 +1222,7 @@ class FinanzCheckPanel extends HTMLElement {
       if (rid) await this.call("update_rule", { id: rid, pattern: v.pattern, category: v.category || null, item: v.item || null, sign: v.sign || null });
       else await this.call("add_rule", { pattern: v.pattern, ...(v.category ? { category: v.category } : {}), ...(v.item ? { item: v.item } : {}), ...(v.sign ? { sign: v.sign } : {}) });
       this.toast("Regel gespeichert. Auf vorhandene Umsätze wirkt sie erst mit „Regeln neu anwenden“.");
+      if (after) setTimeout(after, 80);
     } });
   }
   do_rule_new() { this.ruleForm({}, null, "Neue Regel", "Wenn der Text eines Umsatzes den Suchtext enthält, wird ihm die gewählte Kategorie (oder der Fixposten) zugewiesen. Das Speichern ändert noch nichts: Neue Importe nutzen die Regel sofort, vorhandene Umsätze erst mit „Regeln neu anwenden“ (mit Vorschau). Deine Regeln haben Vorrang vor den Standardregeln."); }
@@ -1158,6 +1232,8 @@ class FinanzCheckPanel extends HTMLElement {
     this.ruleForm({ pattern: fold(b.counterparty).slice(0, 30), category: b.category, item: b.item, sign: b.amount < 0 ? "out" : "in" }, null, "Regel aus diesem Umsatz",
       "Wenn der Text eines Umsatzes den Suchtext enthält, wird ihm die gewählte Kategorie (oder der Fixposten) zugewiesen. Das Speichern ändert noch nichts: Neue Importe nutzen die Regel sofort, vorhandene Umsätze erst mit „Regeln neu anwenden“ (mit Vorschau). Deine Regeln haben Vorrang vor den Standardregeln.");
   }
+  async do_rule_up(id) { try { await this.call("move_rule", { id, direction: "up" }); } catch (e) { /* Meldung kam schon */ } }
+  async do_rule_down(id) { try { await this.call("move_rule", { id, direction: "down" }); } catch (e) { /* Meldung kam schon */ } }
   do_rule_del(id) { if (ask("Regel löschen?")) this.call("delete_rule", { id }).catch(() => {}); }
   /* Regeln neu anwenden: erst Probelauf, dann Fenster mit allen betroffenen Umsätzen (Häkchen je Zeile), nur Gewähltes wird geändert */
   /* ---------- Zeitraum-Auswahl: Vorlagen links, zwei Kalender (Start/Ende), Übernehmen/Abbrechen ---------- */
@@ -1543,7 +1619,25 @@ const EN = {
   "Gelöschte Bank-Umsätze, die beim Import nicht wieder angelegt werden: {n}.": "Deleted bank transactions that are not re-created on import: {n}.", "Gelöschte Umsätze vergessen": "Forget deleted transactions",
   "Ergebnis": "Result", "Anzahl": "Count", "Neu importiert": "Newly imported", "Dubletten (schon vorhanden)": "Duplicates (already present)", "Von dir gelöscht, übersprungen": "Deleted by you, skipped",
   "Manuelle Einträge zugeordnet": "Manual entries matched", "Umbuchungen": "Transfers", "Fixposten zugeordnet": "Fixed items matched", "Übersprungene Umsätze (bis zu 30)": "Skipped transactions (up to 30)", "Grund": "Reason",
-  "Es wurde nichts übersprungen.": "Nothing was skipped.", "bereits vorhanden (gleiche Kennung)": "already present (same ID)", "bereits vorhanden (gleicher Umsatz)": "already present (same transaction)", "von dir gelöscht": "deleted by you",
+  "Es wurde nichts übersprungen.": "Nothing was skipped.", "Bitte entweder den aktuellen Kurs pro Stück oder den aktuellen Gesamtwert eintragen, nicht beides": "Please enter either the current price per unit or the current total value, not both",
+  "Für den Gesamtwert wird die Stückzahl gebraucht": "The number of units is needed for the total value", "Der aktuelle Wert kann nicht vor dem Stichtag liegen": "The current value cannot be before the reference date",
+  "Bitte den Kurs oder den Gesamtwert eintragen": "Please enter the price or the total value", "Aktueller Kurs pro Stück ({c}, optional)": "Current price per unit ({c}, optional)",
+  "oder den Gesamtwert eintragen": "or enter the total value", "oder aktueller Gesamtwert der Position ({c}, optional)": "or current total value of the position ({c}, optional)", "wird durch die Stückzahl geteilt": "is divided by the number of units",
+  "Der aktuelle Wert gilt für den": "The current value applies to", "Der aktuelle Kurs gilt für den": "The current price applies to", "Ohne ISIN lässt sich der Kurs später mit „Kurs setzen“ ergänzen.": "Without an ISIN you can add the price later with “Set price”.",
+  "Kurs pro Stück ({c})": "Price per unit ({c})", "oder aktueller Gesamtwert der Position ({c})": "or current total value of the position ({c})", "wird durch die Stückzahl ({n}) geteilt": "is divided by the number of units ({n})", "Regel für ähnliche Umsätze anlegen?": "Create a rule for similar transactions?", "Regel aus deiner Zuordnung": "Rule from your assignment",
+  "Du hast die Zuordnung eines Umsatzes geändert. Es gibt {n} weitere Umsätze mit „{p}“.": "You changed the assignment of a transaction. There are {n} more transactions with “{p}”.",
+  "{n} davon haben eine andere Zuordnung und würden mit der Regel geändert (von Hand gesetzte nie).": "{n} of them have a different assignment and would be changed by the rule (ones set by hand never).",
+  "Alle haben schon diese Zuordnung; die Regel gilt künftig für neue Importe.": "All of them already have this assignment; the rule will apply to future imports.",
+  "Vorgeschlagene Regel": "Suggested rule", "Wenn der Text „{p}“ enthält, dann „{k}“.": "If the text contains “{p}”, then “{k}”.", "Beispiele (würden geändert)": "Examples (would be changed)",
+  "Mit „Regel anlegen“ siehst du die Regel noch einmal und kannst sie ändern. Danach kannst du sie mit Vorschau auf vorhandene Umsätze anwenden.": "With “Create rule” you see the rule once more and can change it. After that you can apply it to existing transactions with a preview.",
+  "Wenn der Text eines Umsatzes den Suchtext enthält, wird ihm die gewählte Kategorie (oder der Fixposten) zugewiesen. Nach dem Speichern öffnet sich „Regeln neu anwenden“: dort wählst du den Zeitraum und siehst vorher, was sich ändert.": "If the text of a transaction contains the search text, the chosen category (or fixed item) is assigned to it. After saving, “Re-apply rules” opens: there you choose the period and see beforehand what changes.", "Nr.": "No.", "▲ Hoch": "▲ Up", "▼ Runter": "▼ Down", "erst nach Fixposten": "only after fixed items",
+  "von Hand": "by hand", "Regel: {p}": "Rule: {p}", "Standard: {c}": "Default: {c}",
+  "Kategorie oder Posten wurde von dir gesetzt und wird von Regeln nie überschrieben": "Category or item was set by you and is never overwritten by rules", "Zugeordnet durch deine Regel": "Assigned by your rule",
+  "Zugeordnet durch eine eingebaute Standardregel": "Assigned by a built-in default rule",
+  "Mehrere Begriffe trennst du mit | (oder). Die erste passende Regel in dieser Reihenfolge gilt; mit „Hoch“ und „Runter“ änderst du sie. Danach folgen deine Fixposten, dann die Standardregeln. Von Hand gesetzte Kategorien werden nie überschrieben. Welche Regel einen Umsatz zugeordnet hat, steht im Reiter Umsätze in der Spalte „Herkunft“.": "Separate several terms with | (or). The first matching rule in this order applies; use “Up” and “Down” to change it. After that come your fixed items, then the default rules. Categories set by hand are never overwritten. Which rule assigned a transaction is shown in the Transactions tab, column “Source”.", "Mögliche Dubletten (importiert)": "Possible duplicates (imported)", "Mögliche Dubletten (werden importiert)": "Possible duplicates (will be imported)",
+  "Diese Umsätze ähneln einem schon vorhandenen (gleicher Betrag, Datum höchstens 3 Tage versetzt, ähnlicher Text). Sie werden importiert und nichts wird verworfen; ist einer doppelt, lösche ihn unter „Umsätze“.": "These transactions resemble an existing one (same amount, date at most 3 days apart, similar text). They are imported and nothing is discarded; if one is a duplicate, delete it under “Transactions”.",
+  "{n} mögliche Dubletten, angezeigt werden die ersten {m}.": "{n} possible duplicates, the first {m} are shown.", "Vorhanden vom": "Existing from", "Vorhandener Text": "Existing text",
+  "bereits vorhanden (gleicher Umsatz, Text anders geschrieben)": "already present (same transaction, text written differently)", "bereits vorhanden (gleiche Kennung)": "already present (same ID)", "bereits vorhanden (gleicher Umsatz)": "already present (same transaction)", "von dir gelöscht": "deleted by you",
   "Import rückgängig machen (Vorschau)": "Undo import (preview)",
   "Es werden {n} Umsätze dieses Imports entfernt.": "{n} transactions of this import will be removed.",
   "Es werden {n} Umsätze dieses Imports entfernt und {m} manuelle Einträge wiederhergestellt.": "{n} transactions of this import will be removed and {m} manual entries restored.", "Jetzt rückgängig machen": "Undo now", "Diesen Import wirklich rückgängig machen?": "Really undo this import?",
@@ -1590,6 +1684,9 @@ const EN = {
   // --- Einrichtung / Assistent / Demo
   "Willkommen bei FinanzCheck": "Welcome to FinanzCheck", "Es sind noch keine Daten vorhanden. So kommst du am schnellsten los:": "There is no data yet. This is the fastest way to get started:",
   "Geführte Einrichtung starten": "Start guided setup", "Starterpaket anlegen": "Create starter pack", "Demo-Daten laden": "Load demo data", "Selbst anfangen": "Start on my own", "Erste Schritte": "First steps",
+  "Kategorien anlegen (Starterpaket oder eigene)": "Create categories (starter pack or your own)", "Konten mit aktuellem Stand eintragen": "Enter accounts with their current balance",
+  "Feste Posten anlegen (Miete, Gehalt, Versicherungen …)": "Create fixed items (rent, salary, insurance …)", "Kontoumsätze importieren (PDF oder CSV) oder Ausgaben von Hand erfassen": "Import bank transactions (PDF or CSV) or enter expenses by hand",
+  "Depot und Positionen anlegen (optional)": "Create portfolio and positions (optional)", "Kurse abrufen (optional)": "Fetch prices (optional)",
   "Assistent starten": "Start assistant", "Ausblenden": "Hide", "Öffnen": "Open", "Unter „Einstellungen“ → Einrichtung wieder einblenden.": "Show again under “Settings” → Setup.", "Unter „Einstellungen“ → Einrichtung wieder einblendbar.": "Can be shown again under “Settings” → Setup.",
   "Geführte Einrichtung: der Assistent fragt Schritt für Schritt nach Kategorien, Konten samt Stand, Depot mit Anfangsbeständen, festen Posten und den Kontoumsätzen. Jeder Schritt lässt sich überspringen.": "Guided setup: the assistant asks step by step for categories, accounts with balances, a depot with initial holdings, fixed items and the bank transactions. Every step can be skipped.",
   "Starterpaket: {n} gängige Kategorien (Lebensmittel, Energie, Gehalt …) anlegen. Du kannst sie jederzeit ändern, löschen oder eigene ergänzen.": "Starter pack: create {n} common categories (groceries, energy, salary …). You can change or delete them at any time or add your own.",
@@ -1611,7 +1708,7 @@ const EN = {
   "Danach noch ein Konto anlegen": "Then create another account", "Danach noch ein Depot anlegen": "Then create another depot", "Danach noch eine Position anlegen": "Then create another position", "Danach noch einen Posten anlegen": "Then create another item",
   "Girokonto": "Checking account", "Tagesgeld": "Savings account (instant access)", "Festgeld / Kündigungsgeld": "Fixed-term / notice deposit", "Sparkonto": "Savings account", "Bausparvertrag": "Building society contract", "Vorsorge / Rente": "Pension / retirement", "Bargeld": "Cash", "Sonstiges": "Other",
   "Stand ({c}) *": "Balance ({c}) *", "Hast du ein Wertpapierdepot? Sonst überspringen. Positionen (Fonds, ETFs, Aktien) folgen im nächsten Schritt.": "Do you have a securities depot? Otherwise skip. Positions (funds, ETFs, stocks) follow in the next step.",
-  "Trage den Bestand von heute ein. Der Einstandskurs ist der Kurs pro Stück, ab dem die Gewinnrechnung zählt: nimm den heutigen Kurs, dann beginnt sie bei null (früheres Ergebnis unten als historischen Gewinn/Verlust eintragen). Mit ISIN holt FinanzCheck den Kursverlauf automatisch.": "Enter today's holding. The entry price is the price per unit from which the gain calculation counts: use today's price and it starts at zero (enter earlier results below as historic gain/loss). With an ISIN, FinanzCheck fetches the price history automatically.",
+  "Trage den Bestand von heute ein. Der Einstandskurs ist der Kurs pro Stück, ab dem die Gewinnrechnung zählt: nimm den heutigen Kurs, dann beginnt sie bei null (früheres Ergebnis unten als historischen Gewinn/Verlust eintragen). Mit ISIN holt FinanzCheck den Kursverlauf automatisch. Kennst du den aktuellen Wert, trage ihn unten ein, sonst gilt der Einstandskurs als aktueller Kurs und du kannst ihn später mit „Kurs setzen“ (Reiter Depot) ergänzen.": "Enter today's holding. The entry price is the price per unit from which the gain calculation counts: use today's price and it starts at zero (enter earlier results below as historic gain/loss). With an ISIN, FinanzCheck fetches the price history automatically. If you know the current value, enter it below; otherwise the entry price counts as the current price and you can add it later with “Set price” (Depot tab).",
   "Einstandskurs pro Stück ({c})": "Entry price per unit ({c})", "Stichtag": "Reference date", "Gewinn/Verlust bis zum Stichtag ({c}, optional)": "Gain/loss until the reference date ({c}, optional)", "Verlust mit Minus; leer = kein Wert": "Loss as negative; empty = no value",
   "Feste Posten sind regelmäßige Einnahmen und Ausgaben (Miete, Gehalt, Versicherung …). Sie bilden den Plan; die Kategorie bestimmt, ob es eine Einnahme oder Ausgabe ist.": "Fixed items are regular income and expenses (rent, salary, insurance …). They form the plan; the category determines whether it is income or an expense.",
   "Lade einen Kontoauszug (PDF der VR-Bank) oder eine CSV-Datei deiner Bank hoch. Du siehst zuerst einen Probelauf; erst danach wird importiert. Doppelte Umsätze erkennt FinanzCheck selbst, du kannst später jederzeit weitere Auszüge laden.": "Upload a bank statement (PDF of a VR bank) or a CSV file from your bank. You see a dry run first; only then is it imported. FinanzCheck detects duplicates itself, and you can load more statements at any time later.",

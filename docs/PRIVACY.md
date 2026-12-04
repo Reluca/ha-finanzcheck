@@ -36,7 +36,7 @@ Please note:
 
 ## 3. Who can see what?
 
-Status: checked in the code (0.16.0). “Permitted” means: **administrators** and the users selected in the integration options. Without a selection it is administrators only. The check runs **on the server**, not only in the interface; a test (`tests/test_access.py`) ensures that no websocket command, HTTP endpoint or service is added without this check.
+Status: checked in the code (0.17.0). “Permitted” means: **administrators** and the users selected in the integration options. Without a selection it is administrators only. The check runs **on the server**, not only in the interface; a test (`tests/test_access.py`) ensures that no websocket command, HTTP endpoint or service is added without this check.
 
 | What | Who can do it |
 |---|---|

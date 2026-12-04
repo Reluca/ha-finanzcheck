@@ -12,7 +12,7 @@ const source = fs.readFileSync(panelPath, "utf-8");
 
 // Alles, was als Nutzerdaten im Datensatz steht (Namen, Gegenseiten, Verwendungszwecke ...), ist kein Oberflächentext.
 const dataStrings = new Set();
-(function walk(v) { if (typeof v === "string") dataStrings.add(v.trim()); else if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === "object") Object.values(v).forEach(walk); })(data);
+(function walk(v) { if (typeof v === "string") dataStrings.add(v.trim()); else if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === "object") Object.values(v).forEach(walk); })({ ...data, onboarding: undefined });  // Texte der Checkliste liefert das Backend: sie sind Oberflächentext, keine Nutzerdaten (T-060)
 
 // Dehnbare Attrappe für DOM-Elemente: nimmt innerHTML entgegen und tut sonst nichts
 const fakeEl = () => {
@@ -55,7 +55,8 @@ el._showArchived = true; for (const tab of ["items", "depot", "accounts"]) { el.
 el._openGroups.add("d1|01|"); el._tab = "depot"; el.render();
 // Einrichtungs-Zustände
 const D = el._data;
-const steps = [{ key: "a", label: "Kategorien anlegen (Starterpaket oder eigene)", done: false, tab: "items" }, { key: "b", label: "Konten mit aktuellem Stand eintragen", done: true, tab: "accounts" }];
+const steps = ["Kategorien anlegen (Starterpaket oder eigene)", "Konten mit aktuellem Stand eintragen", "Feste Posten anlegen (Miete, Gehalt, Versicherungen …)", "Kontoumsätze importieren (PDF oder CSV) oder Ausgaben von Hand erfassen", "Depot und Positionen anlegen (optional)", "Kurse abrufen (optional)"]
+  .map((label, i) => ({ key: "s" + i, label, done: i % 2 === 1, tab: ["items", "accounts", "items", "import", "depot", "import"][i] }));
 for (const o of [{ empty: true, demo: false, dismissed: false }, { empty: false, demo: false, dismissed: false }, { empty: false, demo: true, dismissed: false }, { empty: false, demo: false, dismissed: true }]) {
   D.onboarding = { ...o, steps, starter_count: 25 }; for (const tab of ["overview", "tools", "import", "bookings"]) { el._tab = tab; el.render(); }
 }
@@ -74,8 +75,34 @@ el._data = D; el._tab = "overview"; el.render();
       el.showInfo("Kontoauszug geprüft", html);
     }
     if (!only({ duplikate: 1, geloescht_uebersprungen: 1 }).includes("gelöschte")) { console.log("FEHLT: beide Gründe"); process.exitCode = 1; }
+    // mögliche Dubletten (T-059): Probelauf-Block mit Tabelle und Zählhinweis, leer ohne Treffer
+    const pl = [{ date: "2026-11-12", amount: -12.5, text: "Edeka", existing_date: "2026-11-10", existing_text: "Edeka" }];
+    const ph = el.possibleHtml(pl, 5);
+    if (!ph.includes("Mögliche Dubletten") || !ph.includes("5 mögliche Dubletten, angezeigt werden die ersten 1.") || !ph.includes("Edeka")) { console.log("FEHLT: mögliche Dubletten"); process.exitCode = 1; }
+    if (el.possibleHtml([], 0) !== "" || el.possibleHtml(undefined, undefined) !== "") { console.log("FALSCH: ohne mögliche Dubletten muss der Block leer sein"); process.exitCode = 1; }
+    el.showInfo("Kontoauszug geprüft", ph);
+    // Regelvorschlag nach manueller Zuordnung (T-005): Angebot mit und ohne änderbare Umsätze, Weg über das Backend, Regelformular
+    {
+      const cid = Object.keys(data.categories || {})[0];
+      const sug = (n) => ({ pattern: "edeka", category: cid, item: null, sign: "out", aehnliche: 4, aenderbar: n, beispiele: n ? [{ date: "2026-11-10", amount: -12.5, text: "Edeka" }] : [] });
+      for (const n of [2, 0]) {
+        const html = el.suggestHtml(sug(n));
+        if (!html.includes("Vorgeschlagene Regel") || !html.includes("edeka") || (n === 0) !== html.includes("Alle haben schon diese Zuordnung")) { console.log("FALSCH: Regelvorschlag", n); process.exitCode = 1; }
+        el.showInfo("Regel für ähnliche Umsätze anlegen?", html);
+      }
+      const keepWS = el._hass.callWS;
+      el._hass.callWS = async (m) => (m.service === "suggest_rule" ? { response: { vorschlag: sug(1) } } : keepWS(m));
+      await el.offerRule("b1");
+      if (!el._suggest || el._suggest.s.pattern !== "edeka") { console.log("FEHLT: Angebot nach suggest_rule"); process.exitCode = 1; }
+      el.do_rule_suggest();
+      el._hass.callWS = async (m) => (m.service === "suggest_rule" ? { response: { vorschlag: null } } : keepWS(m));
+      el._suggest = null; await el.offerRule("b1");
+      if (el._suggest) { console.log("FALSCH: ohne Vorschlag kein Angebot"); process.exitCode = 1; }
+      el._hass.callWS = keepWS;
+    }
   }
-  const e1 = { id: "i1", time: "2026-12-03T10:15", added: 12, merged: 1, stats: { duplikate: 3, geloescht_uebersprungen: 2, manuell_zugeordnet: 1, umbuchungen: 1, posten: 4 },
+  const e1 = { id: "i1", time: "2026-12-03T10:15", added: 12, merged: 1, stats: { duplikate: 3, geloescht_uebersprungen: 2, manuell_zugeordnet: 1, umbuchungen: 1, posten: 4, moegliche_dubletten: 2 },
+    possible: [{ date: "2026-11-12", amount: -12.5, text: "Edeka", existing_date: "2026-11-10", existing_text: "Edeka" }, { date: "2026-11-13", amount: -3, text: "", existing_date: "2026-11-12", existing_text: "" }],
     skipped: [{ date: "2026-11-02", amount: -12.5, text: "", reason: "bereits vorhanden (gleiche Kennung)" }, { date: "2026-11-03", amount: -3, text: "", reason: "von dir gelöscht" }, { date: "2026-11-04", amount: -4, text: "", reason: "bereits vorhanden (gleicher Umsatz)" }] };
   e1.files = [{ name: "Auszug_10.pdf", format: "pdf", layout: "sparkasse", von: "2026-10-01", bis: "2026-10-31", anzahl: 12 }, { name: "umsatz.csv", format: "csv", layout: "", von: "2026-11-01", bis: "2026-11-30", anzahl: 4 },
     { name: "alt.pdf", format: "pdf", layout: "vr", von: null, bis: null, anzahl: null }, { name: "x", format: "", layout: "", von: null, bis: null, anzahl: null }];
@@ -207,7 +234,7 @@ if (process.argv.includes("--static")) {
 }
 // Ergebnis
 const isData = (t) => dataStrings.has(t) || [...dataStrings].some((d) => d.length > 3 && t.includes(d));
-const left = [...missed].filter((t) => !isData(t) && !/^[{\[]/.test(t) && !/^\d+: /.test(t) && !/\.(pdf|csv)$/.test(t) && !/^(Enter|INPUT|SELECT|POST|NFD|Wer|Monate|Stk|keine Regel|\? r\.actual :|b \$\{extra\}|tab \$\{this\._tab === k \?|\} sortable|\(größer als|Lücke zwischen den Auszügen|Zweck)$/.test(t) && !/^[\d\s.,:;()\-–+/%€$*]+$/.test(t)).sort();
+const left = [...missed].filter((t) => !isData(t) && !/^[{\[]/.test(t) && !/^\d+: /.test(t) && !/\.(pdf|csv)$/.test(t) && !/^(Enter|INPUT|SELECT|POST|NFD|Wer|Monate|Stk|keine Regel|\? r\.actual :|b \$\{extra\}|tab \$\{this\._tab === k \?|\} sortable|\(größer als|Lücke zwischen den Auszügen|Zweck|Edeka)$/.test(t) && !/^[\d\s.,:;()\-–+/%€$*]+$/.test(t)).sort();
 if (listOnly) { console.log(left.map((t) => JSON.stringify(t)).join("\n")); process.exit(0); }
 for (const t of left) { bad++; console.log("ohne Übersetzung:", JSON.stringify(t)); }
 console.log(`Wörterbuch: ${Object.keys(EN).length} Einträge, ${left.length} Texte ohne Übersetzung`);

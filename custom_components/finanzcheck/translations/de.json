@@ -975,6 +975,30 @@
         }
       }
     },
+    "suggest_rule": {
+      "name": "Regel vorschlagen",
+      "description": "Schlägt zu einem von Hand zugeordneten Umsatz eine Regel für ähnliche Umsätze derselben Gegenseite vor. Ändert nichts.",
+      "fields": {
+        "id": {
+          "name": "Kennung",
+          "description": "Kennung des Eintrags."
+        }
+      }
+    },
+    "move_rule": {
+      "name": "Regel verschieben",
+      "description": "Schiebt eine Regel eine Stelle nach oben oder unten. Die erste passende Regel gilt.",
+      "fields": {
+        "id": {
+          "name": "Kennung",
+          "description": "Kennung des Eintrags."
+        },
+        "direction": {
+          "name": "Richtung",
+          "description": "up (wird früher geprüft) oder down (wird später geprüft)."
+        }
+      }
+    },
     "rename_csv_profile": {
       "name": "CSV-Profil umbenennen",
       "description": "Gibt einer gemerkten CSV-Spaltenzuordnung einen frei gewählten Namen.",

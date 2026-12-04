@@ -317,6 +317,8 @@ SCHEMAS = {
         }
     ),
     "delete_rule": vol.Schema({vol.Required("id"): cv.string}),
+    "suggest_rule": vol.Schema({vol.Required("id"): cv.string}),
+    "move_rule": vol.Schema({vol.Required("id"): cv.string, vol.Required("direction"): vol.In(["up", "down"])}),
     "rename_csv_profile": vol.Schema({vol.Required("id"): cv.string, vol.Required("name"): cv.string}),
     "delete_csv_profile": vol.Schema({vol.Required("id"): cv.string}),
     "apply_rules": vol.Schema({vol.Optional("dry_run", default=False): cv.boolean, vol.Optional("ids"): [cv.string],
@@ -614,6 +616,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     def delete_rule(call):
         store.delete_rule(call.data["id"])
 
+    def suggest_rule(call):
+        if call.data["id"] not in store.bookings:
+            raise HomeAssistantError(f"Umsatz {call.data['id']} unbekannt")
+        return {"vorschlag": bk.suggest_rule(store.bookings, store.rules, call.data["id"])}
+
+    def move_rule(call):
+        try:
+            return {"verschoben": store.move_rule(call.data["id"], call.data["direction"])}
+        except (KeyError, ValueError) as err:
+            raise HomeAssistantError(str(err.args[0])) from err
+
     def rename_csv_profile(call):
         try:
             store.rename_csv_profile(call.data["id"], call.data["name"])
@@ -709,7 +722,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         dry_run = call.data["dry_run"]
         resolver = (lambda name: f"name:{name}") if dry_run else store.category_by_name
         plan = bk.plan_import(store.bookings, payload["bookings"], store.items, store.accounts, store.rules, resolver, store.deleted_bookings())
-        result = {"dry_run": dry_run, **plan["stats"], "uebersprungen": plan["skipped"][:30]}
+        result = {"dry_run": dry_run, **plan["stats"], "uebersprungen": plan["skipped"][:30], "moegliche": plan["possible"][:30]}
         names: dict[str, int] = {}
         for rec in plan["add"]:
             label = rec["category"][5:] if str(rec.get("category", "")).startswith("name:") else store.categories.get(rec.get("category"), {}).get("name", "Posten" if rec.get("item") else "?")
@@ -719,7 +732,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         result["kategorien"] = dict(sorted(names.items(), key=lambda kv: -kv[1]))
         if not dry_run:
             files = bk.import_files(payload.get("statements"))
-            store.apply_import(plan["add"], plan["remove"], plan["stats"], plan["skipped"], dt_util.now().isoformat(timespec="minutes"), files)
+            store.apply_import(plan["add"], plan["remove"], plan["stats"], plan["skipped"], dt_util.now().isoformat(timespec="minutes"), files, plan["possible"])
             result["dateien"] = [f["name"] for f in files]
             result["protokoll_id"] = store.import_log()[-1]["id"]
             with_balance = [s for s in payload.get("statements", []) if s.get("endsaldo") is not None]
@@ -882,6 +895,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "add_rule": (add_rule, SupportsResponse.OPTIONAL),
         "update_rule": (update_rule, SupportsResponse.NONE),
         "delete_rule": (delete_rule, SupportsResponse.NONE),
+        "suggest_rule": (suggest_rule, SupportsResponse.ONLY),
+        "move_rule": (move_rule, SupportsResponse.OPTIONAL),
         "rename_csv_profile": (rename_csv_profile, SupportsResponse.NONE),
         "delete_csv_profile": (delete_csv_profile, SupportsResponse.NONE),
         "apply_rules": (apply_rules, SupportsResponse.OPTIONAL),

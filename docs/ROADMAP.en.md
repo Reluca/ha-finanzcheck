@@ -21,9 +21,10 @@ Ordered by benefit and demand, **with no dates promised**. A wish enters the pla
 |---|---|
 | Import: CSV of any bank, PDF (German VR banks) | available |
 | Import: Sparkasse (CSV and PDF statement), CAMT.053, MT940 | planned |
-| Undo an import, duplicates also against deleted bookings | planned |
-| Edit rules, derive a rule from a correction, local category suggestions | planned |
-| Split a booking across several categories | planned (concept first) |
+| Undo an import, duplicates also against deleted bookings | available |
+| Edit rules, change their order, derive a rule from a correction | available |
+| Local category suggestions | planned |
+| Split a booking across several categories | planned (concept available) |
 | Detect recurring payments, notices on deviation, budgets | planned |
 | Portfolio: transaction history, distributions, return figures | planned |
 | Second price source (Alpha Vantage) and notice on price outage | available |

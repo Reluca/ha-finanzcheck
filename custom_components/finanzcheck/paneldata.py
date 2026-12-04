@@ -41,7 +41,7 @@ def build_data(store: Any, month: str, today: date, currency: str = "EUR") -> di
         row["price_live"] = v["time"] if v and v.get("day") == row["last_price_date"] else None
     settings = getattr(store, "settings", None) or {}
     import_log = [  # neueste zuerst; die aufbewahrten manuellen Einträge ("merged") gehören nicht ins Panel, nur ihre Anzahl
-        {**{k: e.get(k) for k in ("id", "time", "added", "stats", "skipped", "undone", "files")}, "merged": len(e.get("merged") or {})}
+        {**{k: e.get(k) for k in ("id", "time", "added", "stats", "skipped", "undone", "files", "possible")}, "merged": len(e.get("merged") or {})}
         for e in reversed(settings.get("import_log", []))
     ]
     import hashlib

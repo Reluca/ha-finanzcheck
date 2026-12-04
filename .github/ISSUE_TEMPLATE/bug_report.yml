@@ -11,7 +11,7 @@ body:
     attributes:
       label: FinanzCheck-Version
       description: Einstellungen → Geräte & Dienste → FinanzCheck
-      placeholder: "0.16.0"
+      placeholder: "0.17.0"
     validations:
       required: true
   - type: input

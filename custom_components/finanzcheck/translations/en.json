@@ -975,6 +975,30 @@
         }
       }
     },
+    "suggest_rule": {
+      "name": "Suggest rule",
+      "description": "Suggests a rule for a transaction you assigned by hand (applies to similar transactions of the same counterparty). Changes nothing.",
+      "fields": {
+        "id": {
+          "name": "ID",
+          "description": "ID of the entry."
+        }
+      }
+    },
+    "move_rule": {
+      "name": "Move rule",
+      "description": "Moves a rule one place up or down. The first matching rule applies.",
+      "fields": {
+        "id": {
+          "name": "ID",
+          "description": "ID of the entry."
+        },
+        "direction": {
+          "name": "Direction",
+          "description": "up (checked earlier) or down (checked later)."
+        }
+      }
+    },
     "rename_csv_profile": {
       "name": "Rename CSV profile",
       "description": "Gives a remembered CSV column mapping a name of your choice.",

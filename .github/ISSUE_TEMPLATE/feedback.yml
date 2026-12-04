@@ -32,4 +32,4 @@ body:
     id: version
     attributes:
       label: FinanzCheck- und Home-Assistant-Version
-      placeholder: "0.16.0 / 2026.11.3"
+      placeholder: "0.17.0 / 2026.11.3"

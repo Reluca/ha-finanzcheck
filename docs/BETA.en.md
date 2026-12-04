@@ -21,7 +21,7 @@ See the [README](../README.en.md): Settings → Marketplace → Browse → **Add
 4. **Prices:** “Fetch prices now” with German and foreign securities; optionally an Alpha Vantage key; prices via CSV for funds without an online price.
 5. **Language and currency:** HA user profile set to English, another currency in HA (test instance only!).
 6. **Dashboard template** in the panel (tab “Settings”): does it work for you? Are the entities right?
-7. **New in 0.16.0:** import log (files, “Undo”), “Re-apply rules” with preview, managing CSV profiles, export and **restore** (test data only!), notice for missing prices.
+7. **New in 0.17.0:** more robust duplicate detection (with a “possible duplicates” notice), rules with order and origin, rule suggestion after a manual assignment, rent and utilities in the starter pack, current price in the portfolio wizard. New in 0.16.0: import log (“Undo”), “Re-apply rules”, CSV profiles, export and **restore** (test data only!).
 8. **Anything unclear:** texts, labels, missing explanations.
 
 ## Known limits

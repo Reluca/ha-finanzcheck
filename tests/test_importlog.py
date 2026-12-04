@@ -152,7 +152,7 @@ class Quelldateien(unittest.TestCase):
     def test_panel_daten_und_verdrahtung(self):
         src = (base / "__init__.py").read_text(encoding="utf-8")
         self.assertIn('bk.import_files(payload.get("statements"))', src)
-        self.assertIn('"undone", "files")', (base / "paneldata.py").read_text(encoding="utf-8"))
+        self.assertIn('"undone", "files", "possible")', (base / "paneldata.py").read_text(encoding="utf-8"))
 
 
 class Undo(unittest.TestCase):

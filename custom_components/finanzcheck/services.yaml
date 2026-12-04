@@ -239,6 +239,13 @@ update_rule:
 delete_rule:
   fields:
     id: {required: true, selector: {text: {}}}
+suggest_rule:
+  fields:
+    id: {required: true, selector: {text: {}}}
+move_rule:
+  fields:
+    id: {required: true, selector: {text: {}}}
+    direction: {required: true, selector: {select: {options: [up, down]}}}
 rename_csv_profile:
   fields:
     id: {required: true, selector: {text: {}}}

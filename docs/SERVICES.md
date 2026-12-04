@@ -39,6 +39,8 @@ All services are in the `finanzcheck` domain and can be called in Home Assistant
 | [`add_rule`](#add_rule) | Add rule |
 | [`update_rule`](#update_rule) | Update rule |
 | [`delete_rule`](#delete_rule) | Delete rule |
+| [`suggest_rule`](#suggest_rule) | Suggest rule |
+| [`move_rule`](#move_rule) | Move rule |
 | [`rename_csv_profile`](#rename_csv_profile) | Rename CSV profile |
 | [`delete_csv_profile`](#delete_csv_profile) | Delete CSV profile |
 | [`apply_rules`](#apply_rules) | Apply rules |
@@ -469,6 +471,23 @@ No fields.
 | Field | Type | Description |
 |---|---|---|
 | **`id`** | text | ID of the entry. |
+
+## suggest_rule
+
+**Suggest rule** – Suggests a rule for a transaction you assigned by hand (applies to similar transactions of the same counterparty). Changes nothing.
+
+| Field | Type | Description |
+|---|---|---|
+| **`id`** | text | ID of the entry. |
+
+## move_rule
+
+**Move rule** – Moves a rule one place up or down. The first matching rule applies.
+
+| Field | Type | Description |
+|---|---|---|
+| **`id`** | text | ID of the entry. |
+| **`direction`** | choice | up (checked earlier) or down (checked later). |
 
 ## rename_csv_profile
 

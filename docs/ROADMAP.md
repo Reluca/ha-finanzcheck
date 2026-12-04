@@ -21,9 +21,10 @@ Reihenfolge nach Nutzen und Nachfrage, **ohne Terminzusagen**. Ein Wunsch kommt 
 |---|---|
 | Import: CSV jeder Bank, PDF (VR-Banken) | vorhanden |
 | Import: Sparkasse (CSV- und PDF-Auszug), CAMT.053, MT940 | geplant |
-| Import rückgängig machen, Dubletten auch gegen gelöschte Buchungen | geplant |
-| Regeln bearbeiten, Regel aus Korrektur ableiten, lokale Kategorievorschläge | geplant |
-| Buchung auf mehrere Kategorien aufteilen | geplant (zuerst ein Konzept) |
+| Import rückgängig machen, Dubletten auch gegen gelöschte Buchungen | vorhanden |
+| Regeln bearbeiten, Reihenfolge ändern, Regel aus Korrektur ableiten | vorhanden |
+| Lokale Kategorievorschläge | geplant |
+| Buchung auf mehrere Kategorien aufteilen | geplant (Konzept liegt vor) |
 | Wiederkehrende Zahlungen erkennen, Hinweise bei Abweichung, Budgets | geplant |
 | Depot: Transaktionshistorie, Ausschüttungen, Renditekennzahlen | geplant |
 | Zweite Kursquelle (Alpha Vantage) und Hinweis bei Kursausfall | vorhanden |

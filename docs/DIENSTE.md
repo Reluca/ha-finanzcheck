@@ -39,6 +39,8 @@ Alle Dienste liegen unter der Domain `finanzcheck` und sind in Home Assistant un
 | [`add_rule`](#add_rule) | Regel anlegen |
 | [`update_rule`](#update_rule) | Regel ändern |
 | [`delete_rule`](#delete_rule) | Regel löschen |
+| [`suggest_rule`](#suggest_rule) | Regel vorschlagen |
+| [`move_rule`](#move_rule) | Regel verschieben |
 | [`rename_csv_profile`](#rename_csv_profile) | CSV-Profil umbenennen |
 | [`delete_csv_profile`](#delete_csv_profile) | CSV-Profil löschen |
 | [`apply_rules`](#apply_rules) | Regeln anwenden |
@@ -469,6 +471,23 @@ Keine Felder.
 | Feld | Typ | Beschreibung |
 |---|---|---|
 | **`id`** | Text | Kennung des Eintrags. |
+
+## suggest_rule
+
+**Regel vorschlagen** – Schlägt zu einem von Hand zugeordneten Umsatz eine Regel für ähnliche Umsätze derselben Gegenseite vor. Ändert nichts.
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`id`** | Text | Kennung des Eintrags. |
+
+## move_rule
+
+**Regel verschieben** – Schiebt eine Regel eine Stelle nach oben oder unten. Die erste passende Regel gilt.
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`id`** | Text | Kennung des Eintrags. |
+| **`direction`** | Auswahl | up (wird früher geprüft) oder down (wird später geprüft). |
 
 ## rename_csv_profile
 
