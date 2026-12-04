@@ -40,13 +40,13 @@ Den genauen Stand der Aufgaben pflegt der Projektinhaber in einem privaten Backl
 ## Weg zur stabilen Version
 FinanzCheck ist **Beta**. Der Wechsel zu einer stabilen Version hängt nicht an einem Datum, sondern an Kriterien:
 
-- [ ] **Datenformat mit Versionsnummer und Migrationen,** die mit Tests belegt sind (heute gibt es keine Migrationen, siehe [Datenformat und Sicherung](DATENFORMAT.md)).
-- [ ] **Wiederherstellung** aus dem Export oder einer Sicherung ist dokumentiert und getestet.
+- [x] **Datenformat mit Versionsnummer und Migrationen,** die mit Tests belegt sind (heute gibt es keine Migrationen, siehe [Datenformat und Sicherung](DATENFORMAT.md)).
+- [x] **Wiederherstellung** aus dem Export oder einer Sicherung ist dokumentiert und getestet.
 - [ ] **Bankformate geprüft** mit anonymisierten echten Beispieldateien mindestens der Sparkasse und einer weiteren Bank (heute nur erfundene CSV-Beispiele).
 - [ ] **Zugriffsschutz geklärt** und dokumentiert.
-- [ ] **Kursquelle mit Ausfallverhalten:** fällt eine Quelle aus, gibt es einen Hinweis statt falscher Werte.
+- [x] **Kursquelle mit Ausfallverhalten:** fällt eine Quelle aus, gibt es einen Hinweis statt falscher Werte.
 - [ ] **Mehrere Tester** über einen längeren Zeitraum ohne offene schwere Fehler.
-- [ ] **Tests und Prüfungen** laufen bei jedem Stand grün (automatisch auf GitHub), jede Version hat Tag, Changelog und Versionsnummer.
+- [x] **Tests und Prüfungen** laufen bei jedem Stand grün (automatisch auf GitHub), jede Version hat Tag, Changelog und Versionsnummer.
 
 Was davon erreicht ist, steht in dieser Liste und im [Changelog](../CHANGELOG.md).
 

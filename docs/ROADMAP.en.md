@@ -40,13 +40,13 @@ The project owner keeps the detailed task list in a private backlog. Please send
 ## The way to a stable version
 FinanzCheck is **beta**. The move to a stable version does not depend on a date but on criteria:
 
-- [ ] **Data format with a version number and migrations** proven by tests (today there are no migrations, see [Data format and backup](DATA.md)).
-- [ ] **Restore** from the export or a backup is documented and tested.
+- [x] **Data format with a version number and migrations** proven by tests (today there are no migrations, see [Data format and backup](DATA.md)).
+- [x] **Restore** from the export or a backup is documented and tested.
 - [ ] **Bank formats checked** with anonymised real sample files from at least the Sparkasse and one further bank (today only invented CSV examples).
 - [ ] **Access protection clarified** and documented.
-- [ ] **Price source with outage behaviour:** if a source fails there is a notice instead of wrong values.
+- [x] **Price source with outage behaviour:** if a source fails there is a notice instead of wrong values.
 - [ ] **Several testers** over a longer period without open serious errors.
-- [ ] **Tests and checks** are green for every version (automatically on GitHub); every version has a tag, changelog and version number.
+- [x] **Tests and checks** are green for every version (automatically on GitHub); every version has a tag, changelog and version number.
 
 What has been reached is shown in this list and in the [changelog](../CHANGELOG.md).
 
