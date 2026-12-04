@@ -123,7 +123,8 @@ class ImportBuildTests(unittest.TestCase):
     def test_foreign_text_is_rejected(self):
         res = bs.build_import([("x.pdf", "Das ist kein Kontoauszug")])
         self.assertIsNone(res["payload"])
-        self.assertIn("kein VR-Bank-Kontoauszug", res["problems"][0])
+        self.assertIn("PDF-Layout wird nicht erkannt", res["problems"][0])
+        self.assertIn("CSV", res["problems"][0])
 
     def test_last_statement_hints_and_merge_with_existing_file(self):
         res = bs.build_import([("feb.pdf", RAW2)], last={"date": "2026-01-30", "closing": 3947.8})
@@ -304,11 +305,73 @@ class ImportTests(unittest.TestCase):
         bks = {
             "a": bk_(source="bank", counterparty="EDEKA", category=None, locked=False),
             "b": bk_(source="bank", counterparty="EDEKA", category="mine", locked=True),
-            "c": bk_(source="manual", counterparty="EDEKA", category=None),
+            "c": bk_(source="manual", counterparty="EDEKA", category=None, locked=False),
+            "d": bk_(source="manual", counterparty="EDEKA", category="mine", locked=True),
         }
         res = bk.reclassify(bks, ITEMS, ACCOUNTS, {}, self.resolver)
+        self.assertEqual(res["geaendert"], 2)
+        self.assertEqual((bks["a"]["category"], bks["b"]["category"], bks["c"]["category"], bks["d"]["category"]), ("cat:Lebensmittel", "mine", "cat:Lebensmittel", "mine"))
+
+    def test_reclassify_manual_user_rule(self):
+        bks = {"m": bk_(source="manual", counterparty="Musterfirma", category="sonst", locked=False)}
+        rules = {"r1": {"pattern": "Musterfirma", "category": "cat_muster", "sign": None, "archived": False}}
+        res = bk.reclassify(bks, ITEMS, ACCOUNTS, rules, self.resolver)
+        self.assertEqual((res["geaendert"], bks["m"]["category"]), (1, "cat_muster"))
+
+
+class ReclassifyPlanTests(unittest.TestCase):
+    """T-050/T-051: Probelauf, Auswahl einzelner Umsätze, Zeitraum."""
+
+    def resolver(self, name):
+        return f"cat:{name}"
+
+    def finder(self, name):
+        return None  # keine Kategorie vorhanden: Probelauf darf nichts anlegen
+
+    def data(self):
+        return {
+            "a": bk_(source="bank", counterparty="EDEKA", category=None, locked=False, date="2026-03-05"),
+            "b": bk_(source="bank", counterparty="EDEKA", category="mine", locked=True, date="2026-03-06"),
+            "c": bk_(source="manual", counterparty="EDEKA", category=None, locked=False, date="2026-04-01"),
+            "d": bk_(source="bank", counterparty="Musterfirma", category="alt", locked=False, date="2026-03-20"),
+        }
+
+    RULES = {"r1": {"pattern": "Musterfirma", "category": "cat_muster", "sign": None, "archived": False}}
+
+    def test_plan_changes_nothing_and_skips_locked(self):
+        bks = self.data()
+        before = {k: dict(v) for k, v in bks.items()}
+        plan = bk.reclassify_plan(bks, ITEMS, ACCOUNTS, self.RULES, self.finder)
+        self.assertEqual(bks, before)
+        self.assertEqual(sorted(x["id"] for x in plan), ["a", "c", "d"])
+        d = next(x for x in plan if x["id"] == "d")
+        self.assertEqual((d["von"]["category"], d["nach"]["category"], d["rule"]), ("alt", "cat_muster", "Regel Musterfirma"))
+        a = next(x for x in plan if x["id"] == "a")
+        self.assertEqual((a["nach"]["category"], a["nach"]["category_name"]), (None, "Lebensmittel"))  # Kategorie gibt es noch nicht
+
+    def test_plan_matches_apply(self):
+        bks = self.data()
+        plan = bk.reclassify_plan(bks, ITEMS, ACCOUNTS, self.RULES, self.resolver)
+        res = bk.reclassify(bks, ITEMS, ACCOUNTS, self.RULES, self.resolver)
+        self.assertEqual(res["geaendert"], len(plan))
+
+    def test_only_ids(self):
+        bks = self.data()
+        res = bk.reclassify(bks, ITEMS, ACCOUNTS, self.RULES, self.resolver, {"d"})
         self.assertEqual(res["geaendert"], 1)
-        self.assertEqual((bks["a"]["category"], bks["b"]["category"], bks["c"]["category"]), ("cat:Lebensmittel", "mine", None))
+        self.assertEqual((bks["a"]["category"], bks["c"]["category"], bks["d"]["category"]), (None, None, "cat_muster"))
+        self.assertEqual(bk.reclassify(bks, ITEMS, ACCOUNTS, self.RULES, self.resolver, set())["geaendert"], 0)
+
+    def test_date_range_inclusive(self):
+        bks = self.data()
+        plan = bk.reclassify_plan(bks, ITEMS, ACCOUNTS, self.RULES, self.finder, "2026-03-05", "2026-03-20")
+        self.assertEqual(sorted(x["id"] for x in plan), ["a", "d"])  # beide Randtage zählen mit
+        plan = bk.reclassify_plan(bks, ITEMS, ACCOUNTS, self.RULES, self.finder, "2026-03-06", "2026-03-19")
+        self.assertEqual(plan, [])
+        plan = bk.reclassify_plan(bks, ITEMS, ACCOUNTS, self.RULES, self.finder, "2026-04-01", None)
+        self.assertEqual([x["id"] for x in plan], ["c"])
+        res = bk.reclassify(bks, ITEMS, ACCOUNTS, self.RULES, self.resolver, None, None, "2026-03-31")
+        self.assertEqual((res["geaendert"], bks["c"]["category"]), (2, None))
 
 
 class CategoryMonthTests(unittest.TestCase):
@@ -402,6 +465,60 @@ class DefaultRulesSwitchTests(unittest.TestCase):
         finally:
             bk.set_default_rules_enabled(True)
         self.assertEqual(bk.classify(b, {}, {}, {})["category_name"], "Lebensmittel")
+
+
+# Sparkasse (Layout mit getrennten Spalten Soll/Haben; Text wie pypdf ihn liefert). Alles erfunden.
+SPK_PDF = """Kontoauszug 10/2026
+Girokonto 123456, DE02120300000000202051
+Datum Erluterung Betrag Soll EUR Betrag Haben EUR
+ Kontostand am 30.09.2026, Auszug Nr.    9                100,00
+01.10.2026 Lastschrift
+Muster Wohnungsbau Miete Oktober
+             -500,00
+02.10.2026 Zahlungseingang
+Muster GmbH Gehalt Oktober
+4711-1
+            2.000,50
+05.10.2026 06.10.2026 Kartenzahlung
+DORFLADEN//Musterstadt/DE
+2026-10-05T08:45:19 Karte2 2027-12
+              -12,34
+12.10.2026, 12.34 UHR kein Datumskopf
+Seite 1 von 2
+ Kontostand am 31.10.2026 um 20:03 Uhr               1.588,16
+Der Kontostand kann Betrge mit spterer Wertstellung enthalten.
+"""
+
+
+class SparkasseLayout(unittest.TestCase):
+    def test_soll_haben_layout(self):
+        res = bs.build_import([("spk.pdf", SPK_PDF)])
+        self.assertEqual(res["problems"], [])
+        r = res["statements"][0]
+        self.assertEqual((r["layout"], r["anzahl"], r["anfangssaldo"], r["endsaldo"], r["saldo_ok"]), ("sparkasse", 3, 100.0, 1588.16, True))
+        b = res["payload"]["bookings"]
+        self.assertEqual([x["amount"] for x in b], [-500.0, 2000.5, -12.34])
+        self.assertEqual((b[2]["date"], b[2]["valuta"], b[2]["type"]), ("2026-10-05", "2026-10-06", "Kartenzahlung"))
+        self.assertIn("4711-1", b[1]["purpose"])
+        self.assertNotIn("Seite 1 von 2", b[2]["purpose"])
+        self.assertEqual(b[0]["counterparty"], "")  # Sparkasse trennt Gegenseite und Zweck im PDF nicht
+
+    def test_saldo_wird_geprueft(self):
+        res = bs.build_import([("spk.pdf", SPK_PDF.replace("1.588,16", "1.588,17"))])
+        self.assertIsNone(res["payload"])
+        self.assertTrue(any("Saldo weicht" in p for p in res["problems"]))
+
+    def test_betrag_mit_nachgestelltem_vorzeichen(self):
+        # Schreibweise "500,00-" / "2.000,50+" (nur nach Screenshots bekannt, nicht an einem echten PDF geprüft)
+        text = SPK_PDF.replace("-500,00", "500,00-").replace("2.000,50", "2.000,50+").replace("-12,34", "12,34-")
+        res = bs.build_import([("spk.pdf", text)])
+        self.assertEqual(res["problems"], [])
+        self.assertEqual([x["amount"] for x in res["payload"]["bookings"]], [-500.0, 2000.5, -12.34])
+
+    def test_vr_wird_weiter_erkannt(self):
+        self.assertEqual(bs.build_import([("jan.pdf", RAW)])["statements"][0]["layout"], "vr")
+        self.assertEqual(bs.parse_any("Kontostand am 30.09.2026, Auszug Nr. 9 1,00")[0], "sparkasse")
+        self.assertIsNone(bs.parse_any("irgendein Text")[0])
 
 
 if __name__ == "__main__":

@@ -39,12 +39,18 @@ Alle Dienste liegen unter der Domain `finanzcheck` und sind in Home Assistant un
 | [`add_rule`](#add_rule) | Regel anlegen |
 | [`update_rule`](#update_rule) | Regel ändern |
 | [`delete_rule`](#delete_rule) | Regel löschen |
+| [`rename_csv_profile`](#rename_csv_profile) | CSV-Profil umbenennen |
+| [`delete_csv_profile`](#delete_csv_profile) | CSV-Profil löschen |
 | [`apply_rules`](#apply_rules) | Regeln anwenden |
 | [`import_prices`](#import_prices) | Kurse importieren (CSV) |
 | [`set_default_rules`](#set_default_rules) | Standardregeln |
+| [`set_online_prices`](#set_online_prices) | Online-Kursabfrage |
+| [`export_data`](#export_data) | Daten exportieren |
 | [`apply_starter_pack`](#apply_starter_pack) | Starterpaket anlegen |
 | [`set_demo_data`](#set_demo_data) | Demo-Daten |
 | [`dismiss_onboarding`](#dismiss_onboarding) | Erste Schritte ausblenden |
+| [`undo_import`](#undo_import) | Import rückgängig machen |
+| [`forget_deleted_bookings`](#forget_deleted_bookings) | Gelöschte Umsätze vergessen |
 | [`import_bookings`](#import_bookings) | Umsätze importieren |
 | [`post_transfers`](#post_transfers) | Umbuchungen verbuchen |
 
@@ -52,43 +58,95 @@ Alle Dienste liegen unter der Domain `finanzcheck` und sind in Home Assistant un
 
 **Kategorie anlegen** – Legt eine Kategorie für Posten und Umsätze an.
 
-Keine Felder.
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| `auto_actual` | Ja/Nein | Plan-Betrag gilt ab Fälligkeit als Ist. |
+| **`name`** | Text | Name des Eintrags. |
+| **`direction`** | Text | expense, income, saving oder provision. (Beispiel: `expense`) |
+| `group` | Text | Optionaler Gruppenname. |
+| `icon` | Symbol | Symbol, zum Beispiel mdi:home. |
+| `color` | Text | Optionale Farbe der Kategorie. |
+| `extra_fields` | Objekt (JSON/YAML) | Namen zusätzlicher Felder für Posten dieser Kategorie. |
 
 ## update_category
 
 **Kategorie ändern** – Ändert Name, Symbol oder Archivierung einer Kategorie.
 
-Keine Felder.
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| `auto_actual` | Ja/Nein | Plan-Betrag gilt ab Fälligkeit als Ist. |
+| **`id`** | Text | Kennung des Eintrags. |
+| `name` | Text | Name des Eintrags. |
+| `group` | Text | Optionaler Gruppenname. |
+| `icon` | Symbol | Symbol, zum Beispiel mdi:home. |
+| `color` | Text | Optionale Farbe der Kategorie. |
+| `extra_fields` | Objekt (JSON/YAML) | Namen zusätzlicher Felder für Posten dieser Kategorie. |
+| `archived` | Ja/Nein | Archiviert den Eintrag (ausgeblendet, Verlauf bleibt). |
 
 ## add_item
 
 **Posten anlegen** – Legt einen regelmäßigen Posten mit Betrag, Rhythmus und Fälligkeit an.
 
-Keine Felder.
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| `auto_actual` | Ja/Nein | Plan-Betrag gilt ab Fälligkeit als Ist. |
+| **`name`** | Text | Name des Eintrags. |
+| **`category`** | Text | Kennung oder Name der Kategorie. |
+| **`amount`** | Zahl | Betrag in der eingestellten Währung. |
+| **`amount_from`** | Text | Monat (JJJJ-MM), ab dem der Betrag gilt. (Beispiel: `2026-01`) |
+| **`rhythm`** | Objekt (JSON/YAML) | Rhythmus, zum Beispiel monatlich oder alle N Monate. (Beispiel: `{"every": 1}`) |
+| `due_day` | Text | Tag im Monat (1–31) oder end für Monatsende. (Beispiel: `1`) |
+| `direction` | Text | expense, income, saving oder provision. |
+| `start` | Text | Erster Monat oder erstes Datum. |
+| `end` | Text | Letzter Monat oder letztes Datum (optional). |
+| `extra` | Objekt (JSON/YAML) | Freie Zusatzangaben wie die Vertragsnummer. |
+| `note` | Text | Freie Notiz. |
 
 ## update_item
 
 **Posten ändern** – Ändert einen Posten (Name, Kategorie, Rhythmus, Fälligkeit, Gültigkeit).
 
-Keine Felder.
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| `auto_actual` | Ja/Nein | Plan-Betrag gilt ab Fälligkeit als Ist. |
+| `due_day` | Text | Tag im Monat (1–31) oder end für Monatsende. (Beispiel: `1`) |
+| **`id`** | Text | Kennung des Eintrags. |
+| `name` | Text | Name des Eintrags. |
+| `category` | Text | Kennung oder Name der Kategorie. |
+| `rhythm` | Objekt (JSON/YAML) | Rhythmus, zum Beispiel monatlich oder alle N Monate. |
+| `start` | Text | Erster Monat oder erstes Datum. |
+| `end` | Text | Letzter Monat oder letztes Datum (optional). |
+| `extra` | Objekt (JSON/YAML) | Freie Zusatzangaben wie die Vertragsnummer. |
+| `note` | Text | Freie Notiz. |
+| `archived` | Ja/Nein | Archiviert den Eintrag (ausgeblendet, Verlauf bleibt). |
 
 ## set_amount
 
 **Betrag ändern** – Setzt einen neuen Plan-Betrag ab einem Monat (frühere Monate bleiben).
 
-Keine Felder.
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`id`** | Text | Kennung des Eintrags. |
+| **`amount_from`** | Text | Monat (JJJJ-MM), ab dem der Betrag gilt. (Beispiel: `2026-07`) |
+| **`amount`** | Zahl | Betrag in der eingestellten Währung. |
 
 ## set_actual
 
 **Ist-Betrag setzen** – Trägt den Ist-Betrag eines Postens für einen Monat ein oder entfernt ihn.
 
-Keine Felder.
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`id`** | Text | Kennung des Eintrags. |
+| **`month`** | Text | Monat (JJJJ-MM). (Beispiel: `2026-11`) |
+| `amount` | Zahl | Betrag in der eingestellten Währung. |
 
 ## get_month
 
 **Monat abrufen** – Liefert Plan und Ist je Posten für einen Monat.
 
-Keine Felder.
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`month`** | Text | Monat (JJJJ-MM). (Beispiel: `2026-11`) |
 
 ## list_data
 
@@ -100,67 +158,153 @@ Keine Felder.
 
 **Depot anlegen** – Legt ein Wertpapierdepot mit Inhabern an.
 
-Keine Felder.
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`name`** | Text | Name des Eintrags. |
+| **`owners`** | Objekt (JSON/YAML) | Liste der Inhaber. (Beispiel: `["Anna", "Ben"]`) |
+| `number` | Text | Konto- oder Depotnummer. |
+| `bank` | Text | Name der Bank. |
+| `kind` | Text | Art des Eintrags. |
 
 ## update_depot
 
 **Depot ändern** – Ändert oder archiviert ein Depot.
 
-Keine Felder.
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`id`** | Text | Kennung des Eintrags. |
+| `name` | Text | Name des Eintrags. |
+| `owners` | Objekt (JSON/YAML) | Liste der Inhaber. |
+| `number` | Text | Konto- oder Depotnummer. |
+| `bank` | Text | Name der Bank. |
+| `kind` | Text | Art des Eintrags. |
+| `archived` | Ja/Nein | Archiviert den Eintrag (ausgeblendet, Verlauf bleibt). |
 
 ## add_position
 
 **Position anlegen** – Legt eine Position (Fonds, ETF, Aktie) an, optional mit ISIN und Depot.
 
-Keine Felder.
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| `depot` | Text | Kennung des Depots. |
+| `ud` | Text | Nummer des Unterdepots. |
+| `group` | Text | Optionaler Gruppenname. |
+| `hist_pnl` | Zahl | Ergebnis bis zum Startdatum der Gewinnrechnung. |
+| **`name`** | Text | Name des Eintrags. |
+| `isin` | Text | ISIN für die automatische Kursabfrage. |
+| `asset_class` | Text | Zum Beispiel Fonds, ETF oder Aktie. |
+| `owner` | Text | Inhaber des Eintrags. |
 
 ## update_position
 
 **Position ändern** – Ändert oder archiviert eine Position.
 
-Keine Felder.
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| `depot` | Text | Kennung des Depots. |
+| `ud` | Text | Nummer des Unterdepots. |
+| `group` | Text | Optionaler Gruppenname. |
+| `hist_pnl` | Zahl | Ergebnis bis zum Startdatum der Gewinnrechnung. |
+| `symbol` | Text | Symbol für die Kursabfrage. |
+| **`id`** | Text | Kennung des Eintrags. |
+| `name` | Text | Name des Eintrags. |
+| `isin` | Text | ISIN für die automatische Kursabfrage. |
+| `asset_class` | Text | Zum Beispiel Fonds, ETF oder Aktie. |
+| `owner` | Text | Inhaber des Eintrags. |
+| `archived` | Ja/Nein | Archiviert den Eintrag (ausgeblendet, Verlauf bleibt). |
 
 ## set_price
 
 **Kurs setzen** – Setzt den Kurs einer Position für einen Tag von Hand.
 
-Keine Felder.
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`position`** | Text | Kennung der Position. |
+| **`date`** | Text | Datum (JJJJ-MM-TT). (Beispiel: `2026-11-28`) |
+| **`price`** | Zahl | Kurs pro Stück. |
 
 ## add_transaction
 
 **Buchung anlegen** – Erfasst einen Kauf oder Verkauf einer Position (es wird keine Order ausgelöst).
 
-Keine Felder.
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`position`** | Text | Kennung der Position. |
+| **`date`** | Text | Datum (JJJJ-MM-TT). (Beispiel: `2026-01-15`) |
+| **`side`** | Auswahl | buy (Kauf) oder sell (Verkauf). |
+| **`units`** | Zahl | Anzahl der Stücke. |
+| **`price`** | Zahl | Kurs pro Stück. |
+| `fees` | Zahl | Gebühren in der eingestellten Währung. |
+| `tax` | Zahl | Abgerechnete Steuern (nur Information). |
+| `note` | Text | Freie Notiz. |
 
 ## update_transaction
 
 **Buchung ändern** – Korrigiert eine Buchung.
 
-Keine Felder.
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`id`** | Text | Kennung des Eintrags. |
+| `date` | Text | Datum (JJJJ-MM-TT). |
+| `units` | Zahl | Anzahl der Stücke. |
+| `price` | Zahl | Kurs pro Stück. |
+| `fees` | Zahl | Gebühren in der eingestellten Währung. |
+| `note` | Text | Freie Notiz. |
+| `recompute_pair` | Ja/Nein | Berechnet den Kaufteil einer Umschichtung neu. |
 
 ## delete_transaction
 
 **Buchung löschen** – Löscht eine Buchung.
 
-Keine Felder.
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`id`** | Text | Kennung des Eintrags. |
 
 ## add_plan
 
 **Plan anlegen** – Legt einen Sparplan, eine einmalige Buchung oder eine Umschichtung an.
 
-Keine Felder.
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`kind`** | Auswahl | Art des Eintrags. |
+| **`position`** | Text | Kennung der Position. |
+| `to_position` | Text | Ziel einer Umschichtung. |
+| **`size`** | Objekt (JSON/YAML) | Betrag, Stückzahl oder Prozent. (Beispiel: `{"amount": 150}`) |
+| `date` | Text | Datum (JJJJ-MM-TT). |
+| `rhythm` | Objekt (JSON/YAML) | Rhythmus, zum Beispiel monatlich oder alle N Monate. (Beispiel: `{"every": 1}`) |
+| `day` | Zahl | Tag im Monat. |
+| `start` | Text | Erster Monat oder erstes Datum. |
+| `end` | Text | Letzter Monat oder letztes Datum (optional). |
+| `price_mode` | Auswahl | Welcher Kurs für den Plan gilt. |
+| `overrides` | Objekt (JSON/YAML) | Einzelne vom Plan abweichende Termine. |
+| `fees` | Zahl | Gebühren in der eingestellten Währung. |
 
 ## update_plan
 
 **Plan ändern** – Ändert oder archiviert einen Plan.
 
-Keine Felder.
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`id`** | Text | Kennung des Eintrags. |
+| `size` | Objekt (JSON/YAML) | Betrag, Stückzahl oder Prozent. |
+| `to_position` | Text | Ziel einer Umschichtung. |
+| `date` | Text | Datum (JJJJ-MM-TT). |
+| `rhythm` | Objekt (JSON/YAML) | Rhythmus, zum Beispiel monatlich oder alle N Monate. |
+| `day` | Zahl | Tag im Monat. |
+| `start` | Text | Erster Monat oder erstes Datum. |
+| `end` | Text | Letzter Monat oder letztes Datum (optional). |
+| `price_mode` | Auswahl | Welcher Kurs für den Plan gilt. |
+| `overrides` | Objekt (JSON/YAML) | Einzelne vom Plan abweichende Termine. |
+| `fees` | Zahl | Gebühren in der eingestellten Währung. |
+| `archived` | Ja/Nein | Archiviert den Eintrag (ausgeblendet, Verlauf bleibt). |
 
 ## run_plans
 
 **Pläne ausführen** – Erzeugt die Buchungen aller fälligen Pläne.
 
-Keine Felder.
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| `upto` | Text | Bis zu diesem Datum berechnen. (Beispiel: `2026-12-01`) |
 
 ## get_portfolio
 
@@ -172,37 +316,64 @@ Keine Felder.
 
 **Kurse abrufen** – Ruft aktuelle Kurse ab (Yahoo, optional Alpha Vantage).
 
-Keine Felder.
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| `position` | Text | Kennung der Position. |
 
 ## add_account
 
 **Konto anlegen** – Legt ein Konto an, optional mit aktuellem Stand.
 
-Keine Felder.
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`name`** | Text | Name des Eintrags. |
+| `bank` | Text | Name der Bank. |
+| `number` | Text | Konto- oder Depotnummer. |
+| `owner` | Text | Inhaber des Eintrags. |
+| `kind` | Text | Art des Eintrags. (Beispiel: `Sparkonto`) |
+| `balance` | Zahl | Kontostand in der eingestellten Währung. |
+| `date` | Text | Datum (JJJJ-MM-TT). |
 
 ## update_account
 
 **Konto ändern** – Ändert oder archiviert ein Konto.
 
-Keine Felder.
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`id`** | Text | Kennung des Eintrags. |
+| `name` | Text | Name des Eintrags. |
+| `bank` | Text | Name der Bank. |
+| `number` | Text | Konto- oder Depotnummer. |
+| `owner` | Text | Inhaber des Eintrags. |
+| `kind` | Text | Art des Eintrags. |
+| `archived` | Ja/Nein | Archiviert den Eintrag (ausgeblendet, Verlauf bleibt). |
 
 ## set_balance
 
 **Kontostand setzen** – Trägt einen neuen Kontostand ein (der Verlauf bleibt).
 
-Keine Felder.
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`account`** | Text | Kennung des Kontos. |
+| **`balance`** | Zahl | Kontostand in der eingestellten Währung. |
+| `date` | Text | Datum (JJJJ-MM-TT). (Beispiel: `2026-11-29`) |
 
 ## delete_balance
 
 **Kontostand löschen** – Löscht einen Stand aus dem Verlauf eines Kontos.
 
-Keine Felder.
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`account`** | Text | Kennung des Kontos. |
+| **`date`** | Text | Datum (JJJJ-MM-TT). |
 
 ## get_accounts
 
 **Konten abrufen** – Liefert Konten mit Stand und Verlauf.
 
-Keine Felder.
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| `upto` | Text | Bis zu diesem Datum berechnen. |
 
 ## rebuild_statistics
 
@@ -214,65 +385,151 @@ Keine Felder.
 
 **Importplan einspielen** – Spielt Anfangsdaten aus finanzcheck_import/import_plan.json ein (Standard: Probelauf).
 
-Keine Felder.
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| `dry_run` | Ja/Nein | Nur prüfen und berichten, nichts schreiben. |
+| `delete_file` | Ja/Nein | Löscht die Importdatei nach erfolgreichem Import. |
 
 ## set_pnl_start
 
 **Startdatum der Gewinnrechnung** – Setzt das Startdatum der Gewinn-/Verlustrechnung (alles wird neu berechnet).
 
-Keine Felder.
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`date`** | Text | Datum (JJJJ-MM-TT). (Beispiel: `2026-11-29`) |
 
 ## add_booking
 
 **Umsatz erfassen** – Erfasst eine Ausgabe oder Einnahme von Hand.
 
-Keine Felder.
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`description`** | Text | Kurzbeschreibung des Umsatzes. (Beispiel: `Einkaufen Edeka`) |
+| **`amount`** | Zahl | Betrag in der eingestellten Währung. |
+| **`date`** | Text | Datum (JJJJ-MM-TT). (Beispiel: `2026-11-20`) |
+| `direction` | Auswahl | expense, income, saving oder provision. |
+| `category` | Text | Kennung oder Name der Kategorie. |
+| `note` | Text | Freie Notiz. |
 
 ## update_booking
 
 **Umsatz ändern** – Ändert Kategorie, Posten, Art, Konto oder Notiz eines Umsatzes.
 
-Keine Felder.
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`id`** | Text | Kennung des Eintrags. |
+| `description` | Text | Kurzbeschreibung des Umsatzes. |
+| `amount` | Zahl | Betrag in der eingestellten Währung. |
+| `direction` | Auswahl | expense, income, saving oder provision. |
+| `date` | Text | Datum (JJJJ-MM-TT). |
+| `category` | Text | Kennung oder Name der Kategorie. |
+| `item` | Text | Kennung des Fixpostens. |
+| `kind` | Auswahl | Art des Eintrags. |
+| `account` | Text | Kennung des Kontos. |
+| `note` | Text | Freie Notiz. |
 
 ## delete_booking
 
 **Umsatz löschen** – Löscht einen Umsatz.
 
-Keine Felder.
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`id`** | Text | Kennung des Eintrags. |
 
 ## add_rule
 
 **Regel anlegen** – Legt eine Zuordnungsregel an (Textmuster zu Kategorie oder Posten).
 
-Keine Felder.
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`pattern`** | Text | Text, der in Gegenseite oder Verwendungszweck vorkommen muss. (Beispiel: `edeka`) |
+| `category` | Text | Kennung oder Name der Kategorie. |
+| `item` | Text | Kennung des Fixpostens. |
+| `sign` | Auswahl | out = nur Ausgaben, in = nur Einnahmen. |
+| `fallback` | Ja/Nein | Regel nur anwenden, wenn kein Fixposten passt. |
 
 ## update_rule
 
 **Regel ändern** – Ändert oder archiviert eine Regel.
 
-Keine Felder.
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`id`** | Text | Kennung des Eintrags. |
+| `pattern` | Text | Text, der in Gegenseite oder Verwendungszweck vorkommen muss. |
+| `category` | Text | Kennung oder Name der Kategorie. |
+| `item` | Text | Kennung des Fixpostens. |
+| `sign` | Auswahl | out = nur Ausgaben, in = nur Einnahmen. |
+| `fallback` | Ja/Nein | Regel nur anwenden, wenn kein Fixposten passt. |
+| `archived` | Ja/Nein | Archiviert den Eintrag (ausgeblendet, Verlauf bleibt). |
 
 ## delete_rule
 
 **Regel löschen** – Löscht eine Regel.
 
-Keine Felder.
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`id`** | Text | Kennung des Eintrags. |
+
+## rename_csv_profile
+
+**CSV-Profil umbenennen** – Gibt einer gemerkten CSV-Spaltenzuordnung einen frei gewählten Namen.
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`id`** | Text | Kennung des Profils (steht in den Panel-Daten). |
+| **`name`** | Text | Neuer Name. |
+
+## delete_csv_profile
+
+**CSV-Profil löschen** – Vergisst eine gemerkte CSV-Spaltenzuordnung; die nächste Datei mit diesen Spalten wird wieder automatisch erkannt.
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`id`** | Text | Kennung des Profils (steht in den Panel-Daten). |
 
 ## apply_rules
 
-**Regeln anwenden** – Wendet alle Regeln erneut auf vorhandene Umsätze an.
+**Regeln anwenden** – Wendet alle Regeln erneut auf vorhandene Umsätze an. Mit Probelauf wird nur aufgelistet, was sich ändern würde; mit IDs werden nur diese Umsätze geändert.
 
-Keine Felder.
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| `dry_run` | Ja/Nein | Nur berichten, welche Umsätze sich ändern würden, nichts ändern. |
+| `ids` | Objekt (JSON/YAML) | Nur diese Umsatz-IDs ändern (Standard: alle). |
+| `date_from` | Text | Nur Umsätze ab diesem Tag (JJJJ-MM-TT, inklusive). |
+| `date_to` | Text | Nur Umsätze bis zu diesem Tag (JJJJ-MM-TT, inklusive). |
 
 ## import_prices
 
 **Kurse importieren (CSV)** – Übernimmt Kurse einer Position aus CSV-Text (Standard: Probelauf).
 
-Keine Felder.
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`position`** | Text | Kennung der Position. |
+| **`csv`** | Text | Inhalt der CSV-Datei. |
+| `dry_run` | Ja/Nein | Nur prüfen und berichten, nichts schreiben. |
+| `date_col` | Zahl | Nummer der Datumsspalte (ab 0); leer = automatisch erkennen. |
+| `price_col` | Zahl | Nummer der Kursspalte (ab 0); leer = automatisch erkennen. |
+| `date_order` | Auswahl | dmy = Tag.Monat.Jahr, mdy = Monat/Tag/Jahr. |
 
 ## set_default_rules
 
 **Standardregeln** – Schaltet die eingebauten Zuordnungsregeln für deutsche Händler ein oder aus.
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`enabled`** | Ja/Nein | Ein- oder ausschalten. |
+
+## set_online_prices
+
+**Online-Kursabfrage** – Schaltet die Online-Kursabfrage (Yahoo, OpenFIGI, optional Alpha Vantage) ein oder aus. Ausgeschaltet geht nichts ins Internet.
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`enabled`** | Ja/Nein | Ein- oder ausschalten. |
+
+## export_data
+
+**Daten exportieren** – Schreibt alle FinanzCheck-Daten als ZIP (JSON und je Tabelle eine CSV) in den Ordner finanzcheck_export der Home-Assistant-Konfiguration und gibt den Dateinamen zurück. Die Datei ist nicht verschlüsselt.
 
 Keine Felder.
 
@@ -280,17 +537,40 @@ Keine Felder.
 
 **Starterpaket anlegen** – Legt die gängigen Starter-Kategorien an (deutsche oder englische Namen).
 
-Keine Felder.
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| `names` | Objekt (JSON/YAML) | Nur diese Starter-Kategorien (leer = alle). (Beispiel: `["Lebensmittel", "Gehalt"]`) |
+| `language` | Text | de oder en: Sprache der angelegten Namen. (Beispiel: `en`) |
 
 ## set_demo_data
 
 **Demo-Daten** – Lädt oder entfernt erfundene Demo-Daten (nur in einer leeren Installation).
 
-Keine Felder.
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`enabled`** | Ja/Nein | Ein- oder ausschalten. |
+| `language` | Text | de oder en: Sprache der angelegten Namen. (Beispiel: `en`) |
 
 ## dismiss_onboarding
 
 **Erste Schritte ausblenden** – Blendet die Checkliste „Erste Schritte“ aus oder ein.
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| `dismissed` | Ja/Nein | true blendet die Checkliste aus, false wieder ein. |
+
+## undo_import
+
+**Import rückgängig machen** – Entfernt genau die Umsätze eines Imports und stellt die dabei zusammengeführten manuellen Einträge wieder her (Standard: Probelauf). Die Import-Kennung steht im Importprotokoll.
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`id`** | Text | Kennung des Imports aus dem Importprotokoll. |
+| `dry_run` | Ja/Nein | Nur prüfen und berichten, nichts ändern. |
+
+## forget_deleted_bookings
+
+**Gelöschte Umsätze vergessen** – Vergisst die gemerkten gelöschten Bank-Umsätze. Sie kommen beim nächsten Import derselben Datei wieder.
 
 Keine Felder.
 
@@ -298,11 +578,16 @@ Keine Felder.
 
 **Umsätze importieren** – Importiert Umsätze aus finanzcheck_import/bookings.json (Standard: Probelauf).
 
-Keine Felder.
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| `dry_run` | Ja/Nein | Nur prüfen und berichten, nichts schreiben. |
+| `delete_file` | Ja/Nein | Löscht die Importdatei nach erfolgreichem Import. |
 
 ## post_transfers
 
 **Umbuchungen verbuchen** – Verbucht Umbuchungen auf eigene Konten in den Kontoständen (Standard: Probelauf).
 
-Keine Felder.
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| `dry_run` | Ja/Nein | Nur prüfen und berichten, nichts schreiben. |
 

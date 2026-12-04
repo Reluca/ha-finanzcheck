@@ -71,9 +71,9 @@ def status(store: Any) -> dict[str, Any]:
         {"key": "categories", "label": "Kategorien anlegen (Starterpaket oder eigene)", "done": have("categories"), "tab": "items"},
         {"key": "accounts", "label": "Konten mit aktuellem Stand eintragen", "done": have("accounts"), "tab": "accounts"},
         {"key": "items", "label": "Feste Posten anlegen (Miete, Gehalt, Versicherungen …)", "done": have("items"), "tab": "items"},
-        {"key": "bookings", "label": "Kontoumsätze importieren (PDF oder CSV) oder Ausgaben von Hand erfassen", "done": have("bookings"), "tab": "bookings"},
+        {"key": "bookings", "label": "Kontoumsätze importieren (PDF oder CSV) oder Ausgaben von Hand erfassen", "done": have("bookings"), "tab": "import"},
         {"key": "depot", "label": "Depot und Positionen anlegen (optional)", "done": have("depots") or have("positions"), "tab": "depot"},
-        {"key": "prices", "label": "Kurse abrufen (optional)", "done": have("prices"), "tab": "tools"},
+        {"key": "prices", "label": "Kurse abrufen (optional)", "done": have("prices"), "tab": "import"},
     ]
     return {
         "empty": is_empty(store),

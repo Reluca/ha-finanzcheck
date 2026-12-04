@@ -20,11 +20,12 @@ Siehe [README](../README.md): Einstellungen → Marketplace → Durchstöbern �
 3. **Kontoumsätze importieren**, vor allem **CSV deiner Bank** (Spalten zuordnen, Probelauf lesen). Landen Umsätze fälschlich unter „Sonstige Ausgaben“? Stimmen Vorzeichen und Datumsformat?
 4. **Kurse:** „Kurse jetzt abrufen“ mit deutschen und ausländischen Wertpapieren; optional Alpha-Vantage-Schlüssel; Kurse per CSV für Fonds ohne Online-Kurs.
 5. **Sprache und Währung:** HA-Benutzerprofil auf Englisch, andere Währung in HA (nur Testinstanz!).
-6. **Dashboard-Vorlage** im Panel (Reiter „Kurse & Import“): Funktioniert sie bei dir? Stimmen die Entitäten?
-7. **Alles, was unklar ist:** Texte, Beschriftungen, fehlende Erklärungen.
+6. **Dashboard-Vorlage** im Panel (Reiter „Einstellungen“): Funktioniert sie bei dir? Stimmen die Entitäten?
+7. **Neu in 0.16.0:** Importprotokoll (Dateien, „Rückgängig“), „Regeln neu anwenden“ mit Vorschau, CSV-Profile verwalten, Export und **Wiederherstellung** (nur mit Testdaten!), Hinweis bei fehlenden Kursen.
+8. **Alles, was unklar ist:** Texte, Beschriftungen, fehlende Erklärungen.
 
 ## Bekannte Grenzen
-- Kontoauszüge als **PDF** nur für VR-Banken; für alle anderen Banken **CSV**. CSV-Zuordnungen wurden nur mit erfundenen Beispieldateien geprüft, nicht mit echten Bankexporten.
+- Kontoauszüge als **PDF** nur für bekannte Layouts (VR-Banken; Sparkasse mit getrennten Spalten Soll/Haben, nur an einem Demo-Auszug geprüft); PDFs sind je Bank und Filiale verschieden aufgebaut, für alle anderen Banken **CSV**. CSV-Zuordnungen (auch Sparkasse CSV-CAMT/CSV-MT940 und VR-Banken) wurden nur mit erfundenen Beispieldateien geprüft, nicht mit echten Bankexporten.
 - Kursquelle **Yahoo** ist inoffiziell und kann Anfragen blocken oder sich ändern. Die zweite Quelle **Alpha Vantage** ist nicht mit vielen deutschen Symbolen geprüft.
 - **Währungswechsel** in HA ändert die Einheit der Langzeitstatistik; nicht auf der Hauptinstanz ausprobieren.
 - Das **Grafana-Dashboard** ist nur gegen die SQL-Abfragen getestet, nicht gegen ein echtes Grafana. Es braucht MariaDB/MySQL.

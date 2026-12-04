@@ -30,7 +30,7 @@ Jeder importierte Umsatz wird in dieser Reihenfolge geprüft; der erste Treffer 
 3. **Eigene Regeln** mit „nur wenn kein Posten passt“, danach die **Standardregeln** (abschaltbar mit dem Dienst `set_default_rules`).
 4. Sonst **„Sonstige Ausgaben“** (Betrag < 0) bzw. **„Sonstige Einnahmen“**.
 
-Von Hand gesetzte Zuordnungen (Schloss) und manuell erfasste Umsätze überschreibt eine spätere Neuzuordnung (`apply_rules`) nie.
+Von Hand gesetzte Zuordnungen (Schloss) überschreibt eine spätere Neuzuordnung (`apply_rules`) nie. Manuell erfasste Umsätze ohne gewählte Kategorie werden dagegen von den Regeln zugeordnet (beim Erfassen und bei „Regeln neu anwenden“); wählst du beim Erfassen eine Kategorie, gilt sie als von Hand gesetzt. „Regeln neu anwenden“ kann auf einen Zeitraum begrenzt werden und zeigt vorher eine Vorschau; das Speichern einer Regel ändert vorhandene Umsätze nicht.
 Negativer Betrag = Ausgabe. Erstattungen mindern die Ausgaben der Kategorie.
 
 **Duplikate:** Ein Umsatz hat einen Schlüssel aus Datum, Betrag, Art, Empfänger und Zweck. Schon vorhandene Schlüssel werden beim Import übersprungen,

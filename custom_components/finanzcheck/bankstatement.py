@@ -39,6 +39,7 @@ class Statement:
     closing_date: str = ""
     closing: float = 0.0
     bookings: list[dict[str, Any]] = field(default_factory=list)
+    layout: str = ""
 
     def check(self) -> float:
         """Abweichung zwischen Endsaldo und Anfangssaldo + Summe der Buchungen (soll 0 sein)."""
@@ -153,6 +154,103 @@ def parse_statement(text: str) -> Statement:
     return st
 
 
+# --- Layout "Sparkasse": Kopf "Kontostand am TT.MM.JJJJ, Auszug Nr. n", Umsätze als "<Datum> <Buchungsart>", danach
+# Verwendungszweck und der Betrag in einer eigenen Zeile (Soll mit "-", Haben ohne Vorzeichen; auch "720,00-" / "1.440,00+").
+# Geprüft nur mit einem Demo-Auszug (Layout mit getrennten Spalten Soll/Haben); andere Sparkassen-Layouts können abweichen.
+SP_OPEN = re.compile(r"Kontostand am (\d{2})\.(\d{2})\.(\d{4}), Auszug Nr\.\s*(\d+)\s*(-?[\d.]+,\d{2}[+-]?)?\s*$")
+SP_CLOSE = re.compile(r"Kontostand am (\d{2})\.(\d{2})\.(\d{4}) um \d{2}:\d{2} Uhr\s*(-?[\d.]+,\d{2}[+-]?)?\s*$")
+SP_HEAD = re.compile(r"^(\d{2})\.(\d{2})\.(\d{4})(?: (\d{2})\.(\d{2})\.(\d{4}))? (\S.*)$")
+SP_AMOUNT = re.compile(r"^(-?)([\d.]+,\d{2})([+-]?)$")
+SP_NOISE = re.compile(r"^(Kontoauszug \d+/\d{4}|Seite \d+ von \d+|Datum\b.*Betrag|Übertrag\b)")
+
+
+def _sp_money(token: str) -> float | None:
+    m = SP_AMOUNT.match(token.strip())
+    if not m:
+        return None
+    value = float(m.group(2).replace(".", "").replace(",", "."))
+    return round(-value if (m.group(1) == "-" or m.group(3) == "-") else value, 2)
+
+
+def is_sparkasse(text: str) -> bool:
+    return any(SP_OPEN.search(l.strip()) for l in text.splitlines())
+
+
+def parse_sparkasse(text: str) -> Statement:
+    st = Statement()
+    cur: dict[str, Any] | None = None
+    block: list[str] = []
+    in_entries = False
+
+    def flush(amount: float | None) -> None:
+        nonlocal cur, block
+        if cur is not None and amount is not None:
+            cur["amount"] = amount
+            cur.update({"counterparty": "", "purpose": re.sub(r"\s+", " ", " ".join(block)).strip(), "iban": _iban(block)})
+            cur["key"] = booking_key(cur)
+            st.bookings.append(cur)
+        cur, block = None, []
+
+    for raw in text.splitlines():
+        s = raw.strip()
+        mo = SP_OPEN.search(s)
+        if mo and not in_entries:
+            in_entries = True
+            st.opening_date = f"{mo.group(3)}-{mo.group(2)}-{mo.group(1)}"
+            st.number = f"{int(mo.group(4))}"
+            if mo.group(5):
+                st.opening = _sp_money(mo.group(5)) or 0.0
+            continue
+        if not in_entries:
+            continue
+        mc = SP_CLOSE.search(s)
+        if mc:
+            flush(None)
+            st.closing_date = f"{mc.group(3)}-{mc.group(2)}-{mc.group(1)}"
+            if mc.group(4):
+                st.closing = _sp_money(mc.group(4)) or 0.0
+            break
+        if not s or SP_NOISE.match(s):
+            continue
+        if cur is None and not st.bookings and _sp_money(s) is not None and not st.opening:
+            st.opening = _sp_money(s) or 0.0  # Anfangssaldo auf eigener Zeile
+            continue
+        hm = SP_HEAD.match(s)
+        if hm:
+            flush(None)
+            d, mth, y, vd, vm, vy, kind = hm.groups()
+            cur = {"date": f"{y}-{mth}-{d}", "valuta": f"{vy}-{vm}-{vd}" if vd else f"{y}-{mth}-{d}", "type": kind.strip()}
+            continue
+        amt = _sp_money(s)
+        if cur is not None and amt is not None:
+            flush(amt)
+        elif cur is not None:
+            block.append(s)
+    if st.closing_date:
+        st.number = f"{st.number}/{st.closing_date[:4]}" if st.number else ""
+    return st
+
+
+# Erkannte Layouts: (Kennung, Anzeigename, Erkennung, Parser). Neue Layouts hier ergänzen (siehe CONTRIBUTING).
+LAYOUTS = (
+    ("vr", "VR-Bank", lambda t: bool(BALANCE_OLD.search(t)), parse_statement),
+    ("sparkasse", "Sparkasse", is_sparkasse, parse_sparkasse),
+)
+UNKNOWN_LAYOUT = (
+    "Dieses PDF-Layout wird nicht erkannt. PDF-Auszüge sind von Bank zu Bank und sogar zwischen Filialen derselben Bank unterschiedlich "
+    "aufgebaut; gelesen werden nur die bekannten Layouts (VR-Banken, Sparkasse mit getrennten Spalten Soll/Haben). "
+    "Bitte die Umsätze als CSV aus dem Online-Banking exportieren oder das PDF mit einem Konverter in CSV umwandeln und die CSV hochladen."
+)
+
+
+def parse_any(text: str) -> tuple[str | None, Statement]:
+    """Layout erkennen und lesen. (Kennung, Auszug); Kennung None, wenn kein bekanntes Layout passt."""
+    for key, _name, detect, parse in LAYOUTS:
+        if detect(text):
+            return key, parse(text)
+    return None, Statement()
+
+
 def assign_unique_keys(bookings: list[dict[str, Any]]) -> None:
     """Identische Umsätze (gleicher Schlüssel) bekommen eine laufende Nummer, damit jeder Schlüssel eindeutig bleibt."""
     seen: dict[str, int] = {}
@@ -190,10 +288,11 @@ def build_import(
     hinweise: list[str] = []
     parsed: list[tuple[str, Statement]] = []
     for name, text in files:
-        st = parse_statement(text)
-        if not st.bookings or not st.opening_date or not st.closing_date:
-            problems.append(f"{name}: kein VR-Bank-Kontoauszug erkannt (keine Umsätze oder Salden gefunden)")
+        layout, st = parse_any(text)
+        if layout is None or not st.bookings or not st.opening_date or not st.closing_date:
+            problems.append(f"{name}: {UNKNOWN_LAYOUT}")
             continue
+        st.layout = layout
         parsed.append((name, st))
     parsed.sort(key=lambda x: x[1].opening_date)
     reports: list[dict[str, Any]] = []
@@ -213,7 +312,7 @@ def build_import(
             elif st.opening_date > last.get("date", ""):
                 hinweise.append(f"{name}: Zwischen dem zuletzt importierten Auszug (bis {last['date']}) und diesem (ab {st.opening_date}) fehlt vermutlich ein Auszug")
         reports.append({"datei": name, "von": st.opening_date, "bis": st.closing_date, "anzahl": len(st.bookings),
-                        "anfangssaldo": st.opening, "endsaldo": st.closing, "saldo_ok": ok, "anschluss_ok": chain})
+                        "anfangssaldo": st.opening, "endsaldo": st.closing, "saldo_ok": ok, "anschluss_ok": chain, "layout": st.layout})
         bookings.extend(st.bookings)
         prev = st
     assign_unique_keys(bookings)

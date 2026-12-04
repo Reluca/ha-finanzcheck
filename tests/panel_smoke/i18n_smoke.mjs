@@ -32,7 +32,7 @@ let Cls = null;
 class HTMLElement { attachShadow() { this.shadowRoot = shadow; return shadow; } }
 const ctx = {
   HTMLElement, customElements: { get: () => undefined, define: (_n, c) => { Cls = c; } }, Intl, console, setTimeout, TextDecoder, globalThis: null, __fcTrack: true,
-  document: { createElement: () => fakeEl() }, confirm: () => false, FormData: class { append() {} },
+  document: { body: { appendChild() {} }, createElement: () => fakeEl() }, URL: { createObjectURL: () => "blob:x", revokeObjectURL() {} }, confirm: () => false, FormData: class { append() {} },
 };
 ctx.globalThis = ctx;
 vm.createContext(ctx);
@@ -44,11 +44,11 @@ const missed = ctx.__fcMissed;
 let bad = 0;
 const el = new Cls();
 const sent = [];
-el._hass = { language: "en", locale: { language: "en" }, callWS: async (m) => { sent.push(m); return m.type === "finanzcheck/data" ? data : { id: "x1", report: {}, geaendert: 0, geprueft: 0, angelegt: 0, vorhanden: 0 }; } };
+el._hass = { language: "en", locale: { language: "en" }, fetchWithAuth: async () => ({ ok: true, status: 200, blob: async () => ({}), json: async () => ({ ok: true }) }), callWS: async (m) => { sent.push(m); return m.type === "finanzcheck/data" ? data : { id: "x1", report: {}, geaendert: 0, geprueft: 0, angelegt: 0, vorhanden: 0 }; } };
 await el.load();
 
 // 1. Alle Reiter und Filter
-for (const tab of ["overview", "month", "bookings", "items", "depot", "accounts", "tools"]) { el._tab = tab; el.render(); }
+for (const tab of ["overview", "month", "bookings", "items", "depot", "accounts", "import", "tools"]) { el._tab = tab; el.render(); }
 el._tab = "bookings";
 for (const f of ["all", "open", "variable", "fixed", "transfer", "income", "manual"]) { el._bfilter = f; el.render(); }
 el._showArchived = true; for (const tab of ["items", "depot", "accounts"]) { el._tab = tab; el.render(); } el._showArchived = false;
@@ -57,10 +57,70 @@ el._openGroups.add("d1|01|"); el._tab = "depot"; el.render();
 const D = el._data;
 const steps = [{ key: "a", label: "Kategorien anlegen (Starterpaket oder eigene)", done: false, tab: "items" }, { key: "b", label: "Konten mit aktuellem Stand eintragen", done: true, tab: "accounts" }];
 for (const o of [{ empty: true, demo: false, dismissed: false }, { empty: false, demo: false, dismissed: false }, { empty: false, demo: true, dismissed: false }, { empty: false, demo: false, dismissed: true }]) {
-  D.onboarding = { ...o, steps, starter_count: 25 }; for (const tab of ["overview", "tools", "bookings"]) { el._tab = tab; el.render(); }
+  D.onboarding = { ...o, steps, starter_count: 25 }; for (const tab of ["overview", "tools", "import", "bookings"]) { el._tab = tab; el.render(); }
 }
-if (emptyPath) { const keep = el._data; el._data = JSON.parse(fs.readFileSync(emptyPath, "utf-8")); for (const tab of ["overview", "month", "bookings", "items", "depot", "accounts", "tools"]) { el._tab = tab; el.render(); } el._data = keep; }
+if (emptyPath) { const keep = el._data; el._data = JSON.parse(fs.readFileSync(emptyPath, "utf-8")); for (const tab of ["overview", "month", "bookings", "items", "depot", "accounts", "import", "tools"]) { el._tab = tab; el.render(); } el._data = keep; }
 el._data = D; el._tab = "overview"; el.render();
+// Importprotokoll, Rückgängig-Vorschau, gemerkte gelöschte Umsätze
+{
+  // Meldung "keine neuen Umsätze": je nach Grund (T-045)
+  {
+    const only = (d) => el.noNewHtml(d);
+    const checks = [[{ geloescht_uebersprungen: 2 }, "von dir gelöschte", "schon importiert"], [{ duplikate: 3 }, "schon importiert", "gelöschte"], [{ duplikate: 1, geloescht_uebersprungen: 1 }, "schon importiert", null], [{}, "in dieser Datei", "schon importiert"]];
+    for (const [d, must, mustNot] of checks) {
+      const html = only(d);
+      if (!html.includes(must)) { console.log("FEHLT:", JSON.stringify(d), must); process.exitCode = 1; }
+      if (mustNot && html.includes(mustNot)) { console.log("FALSCH:", JSON.stringify(d), mustNot); process.exitCode = 1; }
+      el.showInfo("Kontoauszug geprüft", html);
+    }
+    if (!only({ duplikate: 1, geloescht_uebersprungen: 1 }).includes("gelöschte")) { console.log("FEHLT: beide Gründe"); process.exitCode = 1; }
+  }
+  const e1 = { id: "i1", time: "2026-12-03T10:15", added: 12, merged: 1, stats: { duplikate: 3, geloescht_uebersprungen: 2, manuell_zugeordnet: 1, umbuchungen: 1, posten: 4 },
+    skipped: [{ date: "2026-11-02", amount: -12.5, text: "", reason: "bereits vorhanden (gleiche Kennung)" }, { date: "2026-11-03", amount: -3, text: "", reason: "von dir gelöscht" }, { date: "2026-11-04", amount: -4, text: "", reason: "bereits vorhanden (gleicher Umsatz)" }] };
+  e1.files = [{ name: "Auszug_10.pdf", format: "pdf", layout: "sparkasse", von: "2026-10-01", bis: "2026-10-31", anzahl: 12 }, { name: "umsatz.csv", format: "csv", layout: "", von: "2026-11-01", bis: "2026-11-30", anzahl: 4 },
+    { name: "alt.pdf", format: "pdf", layout: "vr", von: null, bis: null, anzahl: null }, { name: "x", format: "", layout: "", von: null, bis: null, anzahl: null }];
+  D.import_log = [e1, { ...e1, id: "i2", undone: "2026-12-03T11:00", skipped: [] }, { ...e1, id: "i3", files: undefined }]; D.deleted_count = 2;
+  el._tab = "tools"; el.render();
+  el.do_import_log_view("i1"); el.do_import_log_view("i2"); el.do_import_log_view("i3");
+  el.call = async () => ({ entfernt: 12, bearbeitet: 2, verbucht: 1, manuell_wiederhergestellt: 1, vergessen: 2, dry_run: true });
+  await el.do_import_undo("i1");
+  el.call = async () => ({ entfernt: 5, manuell_wiederhergestellt: 0, dry_run: true });
+  await el.do_import_undo("i1");
+  globalThis.confirm = () => true; await el.do_import_undo_go("i1"); await el.do_forget_deleted(); globalThis.confirm = () => false;
+  ["MyBank", "Shop · x", "colA · colB · colC · colD · colE · colF …"].forEach((t) => dataStrings.add(t)); // Beispiel-Daten des Tests, keine Oberflächentexte
+  D.csv_profiles = [{ id: "ab12cd34", name: "MyBank", columns: ["colA", "colB", "colC", "colD", "colE", "colF", "colG"], used: "2026-12-04" }, { id: "ef56", name: "", columns: [], used: null }];
+  el._tab = "tools"; el.render();
+  el.do_csvprof_rename("ab12cd34"); el.shadowRoot.querySelectorAll(".overlay").forEach((o) => o.remove());
+  globalThis.confirm = () => true; el.call = async () => ({}); el.do_csvprof_del("ab12cd34"); globalThis.confirm = () => false;
+  D.csv_profiles = []; el.render(); delete D.csv_profiles; el.render();
+  D.deleted_count = 0; D.import_log = []; el.render();
+  delete D.import_log; delete D.deleted_count; el.render();
+}
+// Regeln neu anwenden (T-050/T-051): Zeitraum-Formular und Vorschaufenster mit Auswahl
+{
+  const cs = Object.keys(D.categories), keepCall = el.call, cp0 = Object.values(D.bookings)[0].counterparty;
+  el.do_rules_apply();
+  const side = (c) => ({ category: c, item: null, kind: "normal", account: null });
+  el.call = async () => ({ geprueft: 3, aenderungen: [
+    { id: "x1", date: "2026-11-20", counterparty: cp0, purpose: "Zweck", amount: -12.5, von: side(cs[0]), nach: { ...side(cs[1]), category_name: null }, rule: "Regel edeka" },
+    { id: "x2", date: "2026-11-19", counterparty: cp0, purpose: "", amount: 50, von: side(null), nach: { ...side(null), category_name: "Neue Kategorie" }, rule: "Standard Lebensmittel" },
+    { id: "x3", date: "2026-11-18", counterparty: cp0, purpose: "", amount: -5, von: side(null), nach: { category: null, item: null, kind: "transfer", account: Object.keys(D.accounts)[0], category_name: null }, rule: "IBAN eigenes Konto" }] });
+  await el.runRulesPlan({ date_from: "2026-11-01", date_to: "2026-11-30" });
+  await el.runRulesPlan({});
+  el.call = async () => ({ geprueft: 1, aenderungen: [{ id: "x1", date: "2026-11-20", counterparty: cp0, purpose: "", amount: -1, von: side(cs[0]), nach: { ...side(cs[1]), category_name: null }, rule: "Regel edeka" }] });
+  await el.runRulesPlan({});
+  el.call = async () => ({ geprueft: 1, aenderungen: [] }); await el.runRulesPlan({});
+  { const st = el.rpNew(); el.rpHtml(st); el.rpHtml({ ...st, open: true }); el.rpHtml({ ...st, kind: "all", open: true }); el.rpHtml({ ...st, kind: "custom", editing: false, from: "2026-11-03", to: "2026-11-09" }); el.rpHtml({ ...st, kind: "custom", open: true, editing: true, from: "2026-11-10", to: "2026-11-20", v: { s: [2026, 10], e: [2026, 10] } }); try { el.rpResult({ kind: "custom", from: null, to: null }); } catch (e) { el.toast(e.message); } }
+  el.call = keepCall;
+}
+// Kurs-Hinweis (fehlend, veraltet, letzter Abruf ohne Kurs)
+{
+  const ids2 = Object.keys(D.positions || {}), pid = ids2[0] || "p1", other = ids2[1] || pid;
+  const nm = (id) => (D.positions[id] || {}).name || "Position";
+  D.price_health = { missing: [{ id: other, name: nm(other) }], stale: [{ id: pid, name: nm(pid), date: "2026-11-01", days: 30 }], last_run: { time: "2026-12-03T10:15", failed: { [pid]: "none" } } };
+  for (const tab of ["overview", "depot", "month"]) { el._tab = tab; el.render(); }
+  delete D.price_health; el._tab = "overview"; el.render();
+}
 
 // 2. Alle Aktionen (öffnen Formulare, Dialoge, Meldungen) mit allen plausiblen Kennungen durchprobieren
 el.call = async (service, d) => { sent.push([service, d]); return { id: "x1", report: {}, geaendert: 1, geprueft: 2, angelegt: 3, vorhanden: 1, neu: 1, count: 2, first: "2026-11-01", last: "2026-11-30", skipped: 0, headers: ["Datum", "Kurs"], date_col: 0, price_col: 1, beispiele: [["2026-11-30", 1.5]], dry_run: true, ok: true, statements: [], hinweise: [], problems: [] }; };
@@ -90,12 +150,26 @@ try { await el.priceCsvFile("p1", { name: "k.csv", size: 10, arrayBuffer: async 
   const stmts = [{ datei: "a.pdf", von: "2026-10-01", bis: "2026-10-31", anzahl: 3, saldo_ok: true, anschluss_ok: false }, { datei: "b.pdf", von: "2026-11-01", bis: "2026-11-30", anzahl: 2, saldo_ok: null, anschluss_ok: null }];
   el.postUpload = async () => ({ ok: true, field_labels: { date: "Buchungsdatum", amount: "Betrag (mit Vorzeichen)", purpose: "Verwendungszweck" }, field_order: ["date", "amount", "purpose"],
     analysis: { columns: ["Datum", "Betrag", "Zweck"], fields: { date: 0, amount: 1, purpose: [2, 0] }, options: { date_order: "dmy", invert: false }, mapping_source: "profil", encoding: "utf-8", delimiter: "\t",
-      preview: [["01.11.2026", "-5", "x"]], problems: ["Es ist keine Spalte für das Buchungsdatum zugeordnet."], count: 2, von: "2026-11-01", bis: "2026-11-02", summe: -5 } });
+      preview: [["01.11.2026", "-5", "x"]], listing: [["2026-11-01", -5, "Shop · x"], ["2026-11-02", 0, "y"]], problems: ["Es ist keine Spalte für das Buchungsdatum zugeordnet."], count: 400, von: "2026-11-01", bis: "2026-11-02", summe: -5 } });
   await el.uploadCsv([{ name: "a.csv" }]);
   el.postUpload = async () => ({ ok: false, error: "Das ist keine Textdatei (CSV)." });
   await el.uploadCsv([{ name: "b.csv" }]);
   await el.finishUpload({ ok: true, statements: stmts, hinweise: ["Lücke zwischen den Auszügen"], problems: [] });
   await el.finishUpload({ ok: false, error: "Nicht freigegeben", problems: ["a.pdf: schließt nicht am vorherigen Auszug an"], statements: stmts });
+}
+
+// 2b2. Wiederherstellung aus dem Export (Vorschau, Fehler, Anwenden)
+{
+  const rows = ["Kategorien", "Posten", "Umsätze", "Kurse", "Einstellungen"].map((label, i) => ({ key: "k" + i, label, now: i * 3, export: i * 5 }));
+  el.postRestore = async () => ({ ok: true, applied: false, exported: "2026-12-01T10:00:00+01:00", app_version: "0.16.0", rows, ignored: [] });
+  await el.restorePreview({ name: "finanzcheck_export_2026-12-01.zip" });
+  el.postRestore = async () => ({ ok: false, error: "Das ist kein FinanzCheck-Export (Formatkennung fehlt oder stimmt nicht)." });
+  await el.restorePreview({ name: "x.zip" });
+  el.postRestore = async () => ({ ok: true, applied: true, backup: "vor_wiederherstellung_2026-12-03_101500.zip", rows });
+  el._restore = { file: { name: "a.zip" } };
+  globalThis.confirm = () => true;
+  try { await el.do_restore_go(); } catch (e) { /* ignorieren */ }
+  globalThis.confirm = () => false;
 }
 
 // 2c. Muster mit Beispielen: deutsche Meldung -> erwartete englische Fassung

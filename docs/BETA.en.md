@@ -20,11 +20,12 @@ See the [README](../README.en.md): Settings → Marketplace → Browse → **Add
 3. **Importing bank bookings**, especially **your bank's CSV** (map the columns, read the dry run). Do bookings wrongly end up under “Other expenses”? Are signs and date format right?
 4. **Prices:** “Fetch prices now” with German and foreign securities; optionally an Alpha Vantage key; prices via CSV for funds without an online price.
 5. **Language and currency:** HA user profile set to English, another currency in HA (test instance only!).
-6. **Dashboard template** in the panel (tab “Prices & import”): does it work for you? Are the entities right?
-7. **Anything unclear:** texts, labels, missing explanations.
+6. **Dashboard template** in the panel (tab “Settings”): does it work for you? Are the entities right?
+7. **New in 0.16.0:** import log (files, “Undo”), “Re-apply rules” with preview, managing CSV profiles, export and **restore** (test data only!), notice for missing prices.
+8. **Anything unclear:** texts, labels, missing explanations.
 
 ## Known limits
-- Bank statements as **PDF** only for German VR banks; for all other banks use **CSV**. CSV mappings were only checked with invented sample files, not with real bank exports.
+- Bank statements as **PDF** only for known layouts (VR banks; Sparkasse with separate debit/credit columns, checked on one demo statement only); PDFs are built differently per bank and branch, for all other banks use **CSV**. CSV mappings (including Sparkasse CSV-CAMT/CSV-MT940 and VR banks) were only checked with invented sample files, not with real bank exports.
 - The **Yahoo** price source is unofficial and may block requests or change. The second source **Alpha Vantage** has not been checked with many German symbols.
 - **Changing the currency** in HA changes the unit of the long-term statistics; do not try it on your main instance.
 - The **Grafana dashboard** has only been tested at SQL level, not against a real Grafana. It needs MariaDB/MySQL.

@@ -128,5 +128,17 @@ class SummaryTest(unittest.TestCase):
         self.assertEqual(s["beispiele"], [["2026-11-01", 10.0], ["2026-11-02", 11.0], ["2026-11-03", 12.0]])
 
 
+class RefreshStatus(unittest.TestCase):
+    """T-033: jeder Misserfolg eines Kursabrufs wird für den Hinweis im Panel festgehalten (Quelltext-Prüfung, der Ablauf steckt in der HA-Einrichtung)."""
+
+    def test_every_failure_branch_is_recorded(self):
+        src = (base / "__init__.py").read_text(encoding="utf-8")
+        body = src[src.index("async def _refresh("):src.index("async def import_plan")]
+        for kind in ("limit", "none", "error"):
+            self.assertIn(f'failed[pid] = "{kind}"', body)
+        self.assertIn("store.price_status =", body)
+        self.assertLess(body.index("online_enabled"), body.index("store.price_status ="))  # ausgeschaltet: kein Lauf, kein Status
+
+
 if __name__ == "__main__":
     unittest.main()

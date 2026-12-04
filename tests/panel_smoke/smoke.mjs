@@ -14,7 +14,8 @@ const shadow = {
 class HTMLElement { attachShadow() { this.shadowRoot = shadow; return shadow; } }
 const ctx = {
   HTMLElement, customElements: { get: () => undefined, define: (_n, c) => { Cls = c; } }, Intl, console, setTimeout, TextDecoder,
-  document: { createElement: () => ({ className: "", appendChild() {}, remove() {}, set innerHTML(v) { this._h = v; }, addEventListener() {}, querySelector() { return null; } }) },
+  document: { body: { appendChild() {} }, createElement: () => ({ className: "", appendChild() {}, remove() {}, click() {}, set innerHTML(v) { this._h = v; }, addEventListener() {}, querySelector() { return null; } }) },
+  URL: { createObjectURL: () => "blob:x", revokeObjectURL() {} },
   confirm: () => true, FormData: class { constructor() { this.parts = []; } append(k, v, n) { this.parts.push([k, v, n]); } },
 };
 vm.createContext(ctx);
@@ -26,7 +27,7 @@ const el = new Cls();
 el._hass = { callWS: async (m) => { sent.push(m); return m.type === "finanzcheck/data" ? data : { geaendert: 1, geprueft: 2, report: {}, booked: 0 }; } };
 await el.load();
 let bad = 0;
-for (const tab of ["overview", "month", "bookings", "items", "depot", "accounts", "tools"]) {
+for (const tab of ["overview", "month", "bookings", "items", "depot", "accounts", "import", "tools"]) {
   el._tab = tab; el.render();
   const html = shadow.innerHTML;
   const problems = ["undefined", "NaN", "[object"].filter((p) => html.includes(p));
@@ -149,7 +150,7 @@ if (sent.filter((x) => x[0] === "add_booking").length !== 1) { bad++; console.lo
   if (emptyPath) {
     const keepData = el._data; el._data = JSON.parse(fs.readFileSync(emptyPath, "utf-8"));
     if (!el._data.onboarding.empty) { bad++; console.log("Leere Daten sind nicht als leer erkannt"); }
-    for (const tab of ["overview", "month", "bookings", "items", "depot", "accounts", "tools"]) {
+    for (const tab of ["overview", "month", "bookings", "items", "depot", "accounts", "import", "tools"]) {
       el._tab = tab; el.render();
       const hh = shadow.innerHTML;
       const pr = ["undefined", "NaN", "[object"].filter((x) => hh.includes(x));
@@ -166,7 +167,7 @@ if (sent.filter((x) => x[0] === "add_booking").length !== 1) { bad++; console.lo
   const calls = []; let infoShown = null, uploaded = 0, id = 0;
   el.openForm = (f) => forms3.push(f);
   el.call = async (srv, d) => { calls.push([srv, d]); return { id: "new" + (++id), report: { x: "3 neue Kurse" }, angelegt: 2 }; };
-  el.showInfo = (t, h) => { infoShown = [t, h]; }; el.do_upload_pdf = () => { uploaded++; }; el.toast = () => {};
+  el.showInfo = (t, h, r) => { infoShown = [t, h + (r || "")]; }; el.do_upload_pdf = () => { uploaded++; }; el.toast = () => {};
   const titles = () => forms3.map((f) => f.title.replace(/^Einrichtung, /, ""));
   const D = el._data; const savedOn = D.onboarding;
   D.onboarding = { empty: false, demo: false, dismissed: false, steps: [{ key: "a", label: "Konten", done: true, tab: "accounts" }], starter_count: 25 };
@@ -195,6 +196,7 @@ if (sent.filter((x) => x[0] === "add_booking").length !== 1) { bad++; console.lo
   calls.length = 0; err = null;
   try { await f().onSubmit({ depot: "d1", name: "Welt-ETF", isin: "", units: "0", price: "10", date: "2026-11-30", hist_pnl: "" }); } catch (e) { err = e; }
   if (!err || calls.length) { bad++; console.log("Assistent: Stückzahl 0 hätte abgelehnt werden müssen"); }
+  data.online_prices = true; // Kursabruf im Assistenten nur bei eingeschalteter Online-Kursabfrage (T-015)
   await f().onSubmit({ depot: "d1", name: "Welt-ETF", isin: "IE0000000001", units: "12.5", price: "88.1", date: "2026-11-30", hist_pnl: "-40" });
   const names = calls.map((c) => c[0]).join(",");
   if (names !== "add_position,add_transaction,set_price,refresh_prices") { bad++; console.log("Assistent: Reihenfolge der Dienste falsch:", names); }
@@ -230,6 +232,119 @@ if (sent.filter((x) => x[0] === "add_booking").length !== 1) { bad++; console.lo
   if (forms3.length) { bad++; console.log("Assistent darf bei aktiver Demo nicht starten"); }
   D.onboarding = savedOn; el.openForm = keepOpen; el.call = keepCall; el.showInfo = keepInfo; el.do_upload_pdf = keepUp; el.toast = keepToast;
 }
+// T-047/T-048: Reiter Einstellungen enthält Import und Regeln; Regelvorschau und Regelformular (neu/bearbeiten)
+{
+  el._tab = "tools"; el.render(); const h = shadow.innerHTML;
+  for (const t of ["data-act=\"rule-new\"", "Wartung", "Regeln neu anwenden", "Online-Kursabfrage"]) if (!h.includes(t)) { bad++; console.log("Einstellungen: fehlt", t); }
+  if (h.includes('data-act="upload-pdf"') || h.includes("Kurse jetzt abrufen")) { bad++; console.log("Einstellungen: Import gehört in den Reiter Import"); }
+  el._tab = "import"; el.render(); const hi = shadow.innerHTML;
+  for (const t of ["Kontoauszug hochladen", "Kurse jetzt abrufen", 'data-act="price-csv-pick"', "Importprotokoll"]) if (!hi.includes(t)) { bad++; console.log("Import: fehlt", t); }
+  if (/data-act="rule-edit"/.test(h) !== (Object.keys(data.rules || {}).length > 0)) { bad++; console.log("Einstellungen: Bearbeiten-Knopf je Regel"); }
+  el._tab = "bookings"; el.render();
+  if (shadow.innerHTML.includes("Eigene Regeln") || shadow.innerHTML.includes('data-act="upload-pdf"')) { bad++; console.log("Umsätze: Import und Regeln gehören in die Einstellungen"); }
+  const forms4 = [], sent4 = []; const kOpen = el.openForm, kCall = el.call;
+  el.openForm = (o) => forms4.push(o); el.call = async (s2, d2) => { sent4.push([s2, d2]); return { geaendert: 0 }; };
+  el.do_rule_new(); const f0 = forms4.pop();
+  let err0 = ""; try { await f0.onSubmit({ pattern: " | ", category: "c_food", item: "", sign: "" }); } catch (e) { err0 = e.message; }
+  if (!err0.includes("Suchtext")) { bad++; console.log("Regel: leeres Muster nicht abgelehnt"); }
+  err0 = ""; try { await f0.onSubmit({ pattern: "x", category: "", item: "", sign: "" }); } catch (e) { err0 = e.message; }
+  if (!err0.includes("Kategorie")) { bad++; console.log("Regel: fehlendes Ziel nicht abgelehnt"); }
+  await f0.onSubmit({ pattern: "a|b", category: "c_food", item: "", sign: "out" });
+  if (sent4.length !== 1 || sent4[0][0] !== "add_rule" || sent4[0][1].pattern !== "a|b") { bad++; console.log("Regel neu: darf nur speichern, nicht anwenden", JSON.stringify(sent4)); }
+  const rid = Object.keys(data.rules || {})[0];
+  if (rid) {
+    sent4.length = 0; el.do_rule_edit(rid); const f1 = forms4.pop();
+    if (f1.fields[0].v !== data.rules[rid].pattern) { bad++; console.log("Regel bearbeiten: Muster nicht vorbelegt"); }
+    await f1.onSubmit({ pattern: "neu", category: "", item: "i1", sign: "" });
+    if (sent4.length !== 1 || sent4[0][0] !== "update_rule" || sent4[0][1].id !== rid || sent4[0][1].sign !== null || sent4[0][1].category !== null) { bad++; console.log("Regel bearbeiten: darf nur speichern", JSON.stringify(sent4)); }
+  }
+  // T-051: Regeln neu anwenden = Probelauf, Fenster mit Auswahl, nur Gewähltes ändern
+  {
+    const cat1 = Object.keys(data.categories)[0], cat2 = Object.keys(data.categories)[1];
+    const plan = { geprueft: 7, aenderungen: [
+      { id: "p1", date: "2026-11-20", counterparty: "Edeka Mitte", purpose: "Einkauf", amount: -12.5, von: { category: cat1, item: null, kind: "normal", account: null }, nach: { category: cat2, item: null, kind: "normal", account: null, category_name: null }, rule: "Regel edeka" },
+      { id: "p2", date: "2026-11-19", counterparty: "Neu GmbH", purpose: "", amount: 99, von: { category: null, item: null, kind: "normal", account: null }, nach: { category: null, item: null, kind: "normal", account: null, category_name: "Brandneue Kategorie" }, rule: "Standard" }] };
+    sent4.length = 0; let shown = null; const keepInfo2 = el.showInfo;
+    el.call = async (s2, d2) => { sent4.push([s2, d2]); return s2 === "apply_rules" && d2.dry_run ? plan : { geaendert: (d2.ids || []).length }; };
+    el.showInfo = (t, html, right) => { shown = { t, html: html + (right || "") }; return { querySelectorAll: () => [], querySelector: () => null, addEventListener() {}, remove() {} }; };
+    await el.runRulesPlan({});
+    if (sent4[0]?.[0] !== "apply_rules" || sent4[0][1].dry_run !== true || sent4.length !== 1) { bad++; console.log("Regeln anwenden: erst Probelauf", JSON.stringify(sent4)); }
+    const h5 = shown?.html || "";
+    if (!shown || (h5.match(/data-pick="/g) || []).length !== 2 || (h5.match(/data-pick="[^"]*" checked/g) || []).length !== 2) { bad++; console.log("Regeln anwenden: alle Zeilen mit Häkchen erwartet"); }
+    for (const t of [data.categories[cat1].name.replace(/&/g, "&amp;"), data.categories[cat2].name.replace(/&/g, "&amp;"), "Brandneue Kategorie", "Edeka Mitte", "Aktuell", "Wird geändert zu", "Ausgewählte ändern"]) if (!h5.includes(t)) { bad++; console.log("Regeln anwenden: fehlt im Fenster:", t); }
+    sent4.length = 0; if (await el.applyRulesTo([])) { bad++; console.log("Regeln anwenden: ohne Auswahl nichts senden"); }
+    if (sent4.length) { bad++; console.log("Regeln anwenden: leere Auswahl darf nichts aufrufen"); }
+    await el.applyRulesTo(["p2"]);
+    if (JSON.stringify(sent4[0]) !== JSON.stringify(["apply_rules", { ids: ["p2"] }])) { bad++; console.log("Regeln anwenden: nur gewählte IDs", JSON.stringify(sent4)); }
+    // Zeitraum-Vorlagen (T-050), Stichtag Donnerstag 3.12.2026: Grenzen inklusive, Woche Mo-So
+    const rp = (k, t) => JSON.stringify(el.rangePreset(k, t || "2026-12-03"));
+    const exp = [["all", "{}"], ["today", '{"date_from":"2026-12-03","date_to":"2026-12-03"}'], ["yesterday", '{"date_from":"2026-12-02","date_to":"2026-12-02"}'],
+      ["week", '{"date_from":"2026-11-30","date_to":"2026-12-06"}'], ["lastweek", '{"date_from":"2026-11-23","date_to":"2026-11-29"}'], ["month", '{"date_from":"2026-12-01","date_to":"2026-12-31"}'],
+      ["lastmonth", '{"date_from":"2026-11-01","date_to":"2026-11-30"}'], ["year", '{"date_from":"2026-01-01","date_to":"2026-12-31"}'], ["lastyear", '{"date_from":"2025-01-01","date_to":"2025-12-31"}']];
+    for (const [k, w] of exp) if (rp(k) !== w) { bad++; console.log("Vorlage falsch", k, rp(k), "erwartet", w); }
+    if (rp("lastmonth", "2026-01-15") !== '{"date_from":"2025-12-01","date_to":"2025-12-31"}' || rp("month", "2028-02-10") !== '{"date_from":"2028-02-01","date_to":"2028-02-29"}' || rp("week", "2026-11-29") !== '{"date_from":"2026-11-23","date_to":"2026-11-29"}') { bad++; console.log("Vorlagen: Jahreswechsel/Schaltjahr/Sonntag falsch"); }
+    // Zeitraum-Dialog: schmal mit "Zeitraum: Aktuelles Jahr" + "Zeitraum ändern"; Vorlagen gelten sofort; nur Benutzerdefiniert zeigt zwei Kalender
+    const days = (st2) => (el.rpHtml(st2).match(/data-rp="day"/g) || []).length;
+    const st = el.rpNew(); const h = (ds, v) => el.rpHandle(st, ds, v);
+    const yr = new Date().getFullYear();
+    if (st.kind !== "year" || st.open || st.from !== `${yr}-01-01` || st.to !== `${yr}-12-31`) { bad++; console.log("Dialog: Standard ist Aktuelles Jahr, Liste zu", JSON.stringify(st)); }
+    let hh = el.rpHtml(st);
+    if (days(st) !== 0 || !hh.includes("Zeitraum:") || !hh.includes("Aktuelles Jahr") || !hh.includes("Zeitraum ändern") || !hh.includes("Ausführen") || !hh.includes("Abbrechen") || hh.includes("Übernehmen") || hh.includes('data-rp="preset"')) { bad++; console.log("Dialog: Startansicht (kein Kalender, keine Liste, Ausführen/Abbrechen) falsch"); }
+    if (!hh.includes(`01.01.${yr}`.replace(/^/, "") ) && !/01\.01\.\d{4}|1\/1\/\d{4}|01\/01\/\d{4}/.test(hh)) { bad++; console.log("Dialog: Datum des Zeitraums fehlt"); }
+    h({ rp: "toggle" });
+    hh = el.rpHtml(st);
+    const presetKeys = (hh.match(/data-k="([a-z]+)"/g) || []).map((x) => x.slice(8, -1));
+    if (!st.open || presetKeys.join(",") !== "today,yesterday,week,lastweek,month,lastmonth,year,lastyear,all,custom" || days(st) !== 0 || !/class="b on" data-rp="preset" data-k="year"/.test(hh)) { bad++; console.log("Dialog: Liste aufklappen falsch", presetKeys.join(",")); }
+    h({ rp: "preset", k: "lastmonth" });
+    if (st.kind !== "lastmonth" || st.open || el.rpHtml(st).includes('data-rp="preset"') || days(st) !== 0 || !st.from || st.from > st.to) { bad++; console.log("Dialog: Vorlage gilt sofort und klappt zu", JSON.stringify(st)); }
+    h({ rp: "toggle" }); h({ rp: "toggle" });
+    if (st.open) { bad++; console.log("Dialog: Zeitraum ändern öffnet/schließt die Liste"); }
+    h({ rp: "preset", k: "all" });
+    if (JSON.stringify(el.rpResult(st)) !== "{}" || !el.rpHtml(st).includes("Alle Umsätze")) { bad++; console.log("Dialog: Alle Umsätze = kein Zeitraum"); }
+    h({ rp: "preset", k: "custom" });
+    if (st.kind !== "custom" || !st.open || !st.editing || days(st) !== 84) { bad++; console.log("Dialog: Benutzerdefiniert zeigt Liste und zwei Kalender (84 Tage)", days(st)); }
+    hh = el.rpHtml(st);
+    if (!hh.includes("Start:") || !hh.includes("Ende:") || !hh.includes("Vorlagen") || !hh.includes('data-rp="accept"') || !hh.includes("Übernehmen") || hh.includes("Ausführen")) { bad++; console.log("Dialog: Benutzerdefiniert: Start/Ende/Vorlagen/Übernehmen fehlen"); }
+    // Kalender (Benutzerdefiniert): Start/Ende klicken, Ende nie vor Start
+    h({ rp: "day", side: "s", d: "2026-11-10" }); h({ rp: "day", side: "e", d: "2026-11-20" });
+    if (st.kind !== "custom" || st.from !== "2026-11-10" || st.to !== "2026-11-20") { bad++; console.log("Kalender: Start/Ende falsch", JSON.stringify(st)); }
+    h({ rp: "day", side: "s", d: "2026-11-25" });
+    if (st.from !== "2026-11-25" || st.to !== "2026-11-25") { bad++; console.log("Kalender: Ende muss mit nach hinten", JSON.stringify(st)); }
+    h({ rp: "day", side: "e", d: "2026-11-02" });
+    if (st.from !== "2026-11-02" || st.to !== "2026-11-02") { bad++; console.log("Kalender: Start muss mit nach vorn", JSON.stringify(st)); }
+    const m0 = st.v.s.slice(); h({ rp: "nav", side: "s", dir: "-1" }); const v0 = JSON.stringify(st.v.s); h({ rp: "nav", side: "s", dir: "1" });
+    const prev = m0[1] === 0 ? [m0[0] - 1, 11] : [m0[0], m0[1] - 1];
+    if (v0 !== JSON.stringify(prev) || JSON.stringify(st.v.s) !== JSON.stringify(m0)) { bad++; console.log("Kalender: Monatswechsel falsch", v0, JSON.stringify(st.v.s)); }
+    h({ rp: "nav", side: "e", dir: "-12" }); h({ rp: "month", side: "e" }, "0"); h({ rp: "year", side: "e" }, "2024");
+    if (JSON.stringify(st.v.e) !== JSON.stringify([2024, 0])) { bad++; console.log("Kalender: Monat/Jahr wählen falsch", JSON.stringify(st.v.e)); }
+    st.from = null; let thrown = false; try { el.rpResult(st); } catch (e) { thrown = true; }
+    if (!thrown) { bad++; console.log("Kalender: ohne Start/Ende nicht ausführen"); }
+    thrown = false; try { h({ rp: "accept" }); } catch (e) { thrown = true; }
+    if (!thrown || !st.editing) { bad++; console.log("Übernehmen ohne Start/Ende muss abgelehnt werden und die Kalender offen lassen"); }
+    h({ rp: "day", side: "s", d: "2026-11-03" }); h({ rp: "day", side: "e", d: "2026-11-09" });
+    if (h({ rp: "accept" }) !== "render" || st.editing || st.open || st.kind !== "custom" || st.from !== "2026-11-03" || st.to !== "2026-11-09") { bad++; console.log("Übernehmen: Kalender zu, Zeitraum bleibt", JSON.stringify(st)); }
+    hh = el.rpHtml(st);
+    if (days(st) !== 0 || hh.includes('data-rp="accept"') || !hh.includes("Benutzerdefiniert") || !hh.includes("Ausführen") || !hh.includes("Zeitraum ändern") || hh.includes('data-rp="preset"')) { bad++; console.log("Nach Übernehmen: schmal, Zeitraum oben, Ausführen"); }
+    if (JSON.stringify(el.rpResult(st)) !== JSON.stringify({ date_from: "2026-11-03", date_to: "2026-11-09" })) { bad++; console.log("Nach Übernehmen: falscher Zeitraum"); }
+    h({ rp: "toggle" }); h({ rp: "preset", k: "custom" });
+    if (!st.editing || days(st) !== 84 || st.from !== "2026-11-03") { bad++; console.log("Benutzerdefiniert erneut: Kalender mit dem bisherigen Zeitraum"); }
+    const ev0 = { kind: "custom", open: true, editing: true, from: "2026-12-01", to: "2026-12-03", v: { s: [2026, 11], e: [2026, 11] } };
+    const h2 = el.rpHtml(ev0);
+    const dcl = (side, d) => ((h2.match(new RegExp(`class="([^"]*)" data-rp="day" data-side="${side}" data-d="${d}"`)) || [])[1] || "").split(" ");
+    if (!dcl("s", "2026-12-01").includes("s") || !dcl("s", "2026-12-02").includes("in") || dcl("s", "2026-12-02").includes("s") || !dcl("e", "2026-12-03").includes("e") || dcl("s", "2026-12-04").includes("in")) { bad++; console.log("Kalender: Markierung Start/Bereich/Ende falsch"); }
+    if (!h2.includes(">49<")) { bad++; console.log("Kalender: Kalenderwoche fehlt"); }
+    // do_rules_apply öffnet den Kalender-Dialog und übernimmt den Zeitraum
+    sent4.length = 0; el.call = async (s2, d2) => { sent4.push([s2, d2]); return { geprueft: 0, aenderungen: [] }; };
+    await el.runRulesPlan(el.rpResult(el.rpNew()));  // Standard: Aktuelles Jahr
+    if (sent4[0]?.[0] !== "apply_rules" || sent4[0][1].dry_run !== true || sent4[0][1].date_from.slice(5) !== "01-01") { bad++; console.log("Zeitraum: Aktuelles Jahr sendet falsch", JSON.stringify(sent4)); }
+    // keine Änderungen: Meldung statt Fenster
+    shown = null; const toasts = []; const keepToast2 = el.toast; el.toast = (m) => toasts.push(m);
+    el.call = async () => ({ geprueft: 3, aenderungen: [] }); await el.runRulesPlan({});
+    if (shown || !toasts.some((m) => m.includes("nichts ändern"))) { bad++; console.log("Regeln anwenden: ohne Änderungen nur Meldung erwartet"); }
+    el.toast = keepToast2; el.showInfo = keepInfo2;
+  }
+  el.openForm = kOpen; el.call = kCall;
+}
 // Schalter "Standardregeln für deutsche Händler"
 {
   el._tab = "tools"; data.default_rules = true; el.render();
@@ -241,6 +356,37 @@ if (sent.filter((x) => x[0] === "add_booking").length !== 1) { bad++; console.lo
   await new Promise((r) => setTimeout(r, 1));
   if (JSON.stringify(sent2[0]) !== JSON.stringify(["set_default_rules", { enabled: false }])) { bad++; console.log("Schalter sendet falsch", JSON.stringify(sent2)); }
   el.call = keepCall2; data.default_rules = true;
+}
+// Datenexport (T-016): Schaltfläche vorhanden, Klick lädt /api/finanzcheck/export mit Anmeldung und startet einen Download
+{
+  el.render();
+  if (!/data-act="export"/.test(shadow.innerHTML)) { bad++; console.log("Schaltfläche Datenexport fehlt"); }
+  const urls = [];
+  const keepHass = el._hass, keepToastE = el.toast;
+  el._hass = { ...el._hass, fetchWithAuth: async (u) => { urls.push(u); return { ok: true, status: 200, blob: async () => ({}) }; } };
+  el.toast = () => {};
+  let clicked = 0;
+  const keepCreateE = ctx.document.createElement;
+  ctx.document.createElement = (tag) => { const n = keepCreateE.call(ctx.document, tag); if (tag === "a") n.click = () => { clicked++; }; return n; };
+  try { await el.do_export(); } catch (e) { bad++; console.log("do_export wirft", e.message); }
+  if (urls[0] !== "/api/finanzcheck/export") { bad++; console.log("Export ruft falsche Adresse", JSON.stringify(urls)); }
+  if (clicked !== 1) { bad++; console.log("Export startet keinen Download", clicked); }
+  ctx.document.createElement = keepCreateE; el._hass = keepHass; el.toast = keepToastE;
+}
+// Schalter "Online-Kursabfrage" (T-015): aus -> nicht angehakt; Klick sendet set_online_prices; "Kurse jetzt abrufen" ruft bei aus nichts auf
+{
+  data.online_prices = false; el.render();
+  if (/data-act="online-prices" checked/.test(shadow.innerHTML)) { bad++; console.log("Schalter Online-Kursabfrage sollte aus sein"); }
+  data.online_prices = true; el.render();
+  if (!/data-act="online-prices" checked/.test(shadow.innerHTML)) { bad++; console.log("Schalter Online-Kursabfrage fehlt oder nicht aktiv"); }
+  const sent3 = []; const keepCall3 = el.call; el.call = async (s3, d3) => { sent3.push([s3, d3]); return {}; };
+  el._onChange({ target: { dataset: { act: "online-prices" }, checked: false, tagName: "INPUT", value: "on" } });
+  await new Promise((r) => setTimeout(r, 1));
+  if (JSON.stringify(sent3[0]) !== JSON.stringify(["set_online_prices", { enabled: false }])) { bad++; console.log("Schalter Online-Kursabfrage sendet falsch", JSON.stringify(sent3)); }
+  data.online_prices = false; sent3.length = 0;
+  await el.do_refresh();
+  if (sent3.length) { bad++; console.log("Kurse abrufen ruft bei ausgeschalteter Online-Kursabfrage einen Dienst auf", JSON.stringify(sent3)); }
+  el.call = keepCall3; data.online_prices = true; el.render();
 }
 // CSV-Kursimport an der Position: Datei wählen, Probelauf, Spalten prüfen, importieren
 {
@@ -285,7 +431,7 @@ if (sent.filter((x) => x[0] === "add_booking").length !== 1) { bad++; console.lo
 let changeFn = null, clicked = false;
 ctx.document.createElement = () => ({ type: "", accept: "", multiple: false, files: [], addEventListener: (_e, fn) => { changeFn = fn; }, click: () => { clicked = true; } });
 const infos = [];
-el.showInfo = (title, html) => infos.push([title, html]);
+el.showInfo = (title, html, right) => infos.push([title, html + (right || "")]);
 el.toast = () => {};
 el.call = async (s, d) => ({ dry_run: true, neu: 3, umbuchungen: 1 });
 el._hass.fetchWithAuth = async (url, opt) => ({ json: async () => ({ ok: true, statements: [{ datei: "a.pdf", von: "2026-10-30", bis: "2026-11-27", anzahl: 3, saldo_ok: true, anschluss_ok: true }], hinweise: ["Lücke"], problems: [] }) });
@@ -351,5 +497,34 @@ if (/undefined|NaN|\t/.test(dy.yaml)) { bad++; console.log("Dashboard-Vorlage en
 if (process.env.FC_DUMP_YAML) fs.writeFileSync(process.env.FC_DUMP_YAML, dy.yaml);
 console.log("Blättern getestet:", calls.length, "Ladevorgänge");
 console.log("Upload getestet:", infos.length, "Meldungen");
+// T-053: einheitliche Fußzeile in allen Dialogen: rechts nebeneinander, zuerst Aktionen, dann Schließen/Abbrechen
+{
+  const src = fs.readFileSync(panelPath, "utf-8");
+  const inBody = src.match(/<div class="bar">\$\{btn\("(Jetzt [^"]+|In Zwischenablage kopieren|Importdatei erstellen[^"]*)"/g);
+  if (inBody) { bad++; console.log("Dialog: Aktionsknopf steht im Inhalt statt in der Fußzeile:", inBody.join(" | ")); }
+  const footOk = (h, what) => {
+    const m = /<div class="bar foot">([\s\S]*)<\/div>\s*(<\/form>)?\s*(<\/div>)?$/.exec(h.trim());
+    if (!m) { bad++; console.log("Dialog ohne Fußzeile:", what); return; }
+    const foot = m[1], iClose = foot.search(/data-close|data-rp="cancel"/), iAct = foot.search(/data-act=|data-rp="apply"|data-rp="accept"|type="submit"|data-extra=/);
+    if (iClose < 0 || iAct < 0 || iClose < iAct || (foot.match(/<button/g) || []).length < 2) { bad++; console.log("Dialog: Aktionen müssen vor Schließen/Abbrechen stehen, alle in einer Zeile:", what); }
+  };
+  const formStub = { addEventListener() {}, querySelectorAll: () => [], querySelector: () => ({}), dataset: {} };
+  const keepCE = ctx.document.createElement, keepApp = shadow.appendChild; let created = null;
+  ctx.document.createElement = () => { const n = { className: "", _h: "", set innerHTML(v) { this._h = v; }, get innerHTML() { return this._h; }, addEventListener() {}, remove() {}, querySelectorAll: () => [],
+    querySelector: (sel) => (sel === "form" ? formStub : sel === "input,select,textarea" ? { focus() {} } : null) }; created = n; return n; };
+  shadow.appendChild = () => {};
+  const info = Cls.prototype.showInfo.call(el, "Test", "<p>Inhalt</p>", '<button class="b p" data-act="x">Aktion</button>')._h;
+  footOk(info, "showInfo mit Aktion");
+  if (!/<div class="bar foot"><button class="b p" data-act="x">Aktion<\/button><button class="b" data-close>Schließen<\/button><\/div>/.test(info)) { bad++; console.log("showInfo: Aktion muss direkt vor Schließen stehen"); }
+  const info0 = Cls.prototype.showInfo.call(el, "Test", "<p>Inhalt</p>")._h;
+  if (!/<div class="bar foot"><button class="b p" data-close>Schließen<\/button><\/div>/.test(info0)) { bad++; console.log("showInfo ohne Aktion: nur Schließen erwartet"); }
+  Cls.prototype.openForm.call(el, { title: "F", fields: [{ n: "a", l: "A", v: "" }], extra: [{ label: "Zusatz", fn() {} }], onSubmit() {} });
+  const formHtml = created._h;
+  ctx.document.createElement = keepCE; shadow.appendChild = keepApp;
+  footOk(formHtml, "openForm");
+  if (!/<div class="bar foot"><button class="b" type="button" data-extra="0">Zusatz<\/button><button class="b p" type="submit">Speichern<\/button><button class="b" type="button" data-close>Abbrechen<\/button><\/div>/.test(formHtml)) { bad++; console.log("openForm: Reihenfolge Zusatz, Speichern, Abbrechen falsch"); }
+  footOk(`<div class="modal rp">${el.rpHtml(el.rpNew())}</div>`, "Zeitraum-Dialog");
+  { const sc = el.rpNew(); el.rpHandle(sc, { rp: "preset", k: "custom" }); footOk(`<div class="modal rp wide">${el.rpHtml(sc)}</div>`, "Zeitraum-Dialog (Benutzerdefiniert)"); }
+}
 console.log(bad || forms.length !== 3 ? "SMOKE-TEST FEHLGESCHLAGEN" : "SMOKE-TEST OK");
 process.exit(bad || forms.length !== 3 ? 1 : 0);

@@ -63,5 +63,19 @@ class PanelDataTests(unittest.TestCase):
         json.dumps(out)
 
 
+    def test_price_health_in_panel_data(self):
+        st = store()
+        ok = pd.build_data(st, "2026-11", date(2026, 11, 29))["price_health"]
+        self.assertEqual((ok["missing"], ok["stale"], ok["last_run"]), ([], [], None))
+        late = pd.build_data(st, "2026-12", date(2026, 12, 10))["price_health"]  # Kurs vom 27.11. ist 13 Tage alt
+        self.assertEqual([x["name"] for x in late["stale"]], ["P"])
+        st.prices = {}
+        st.price_status = {"time": "2026-12-10T10:00", "failed": {"p": "none"}}
+        gone = pd.build_data(st, "2026-12", date(2026, 12, 10))
+        self.assertEqual([x["name"] for x in gone["price_health"]["missing"]], ["P"])
+        self.assertEqual(gone["price_health"]["last_run"]["failed"], {"p": "none"})
+        json.dumps(gone)
+
+
 if __name__ == "__main__":
     unittest.main()

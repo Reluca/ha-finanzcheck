@@ -1,0 +1,118 @@
+"""Vollständiger Datenexport in offenen Formaten (Aufgabe T-016).
+
+Reine Logik ohne Home Assistant: aus dem Datenbestand (Wörterbuch wie in `Store._as_dict`) wird ein ZIP gebaut mit
+- `finanzcheck.json`: alles, maschinenlesbar, mit Formatkennung und Version,
+- `csv/<tabelle>.csv`: je Tabelle eine CSV-Datei (Semikolon, UTF-8 mit BOM, Dezimalpunkt) für Tabellenkalkulationen,
+- `LIESMICH.txt`: Beschreibung der Dateien.
+Nicht enthalten: die Langzeitstatistik im Recorder und der Alpha-Vantage-Schlüssel (liegt in der HA-Konfiguration).
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+import zipfile
+from typing import Any
+
+FORMAT = "finanzcheck-export"
+FORMAT_VERSION = 1
+
+# Sammlungen der Form {id: {Felder}} -> eine Zeile je Eintrag, Spalte "id" zuerst
+OBJECT_TABLES = (
+    "categories",
+    "items",
+    "accounts",
+    "depots",
+    "positions",
+    "transactions",
+    "plans",
+    "bookings",
+    "rules",
+)
+
+README = """FinanzCheck – Datenexport
+
+Dieser Export enthält alle Daten, die FinanzCheck in /config/.storage/finanzcheck.data speichert.
+
+finanzcheck.json   Alles in einer Datei (Format "{fmt}", Version {ver}); Schlüssel wie im Speicher von FinanzCheck.
+csv/*.csv          Je Tabelle eine Datei: Trennzeichen Semikolon, UTF-8 mit BOM, Dezimalpunkt, Datum als JJJJ-MM-TT.
+                   Verschachtelte Werte (Listen, Objekte) stehen als JSON in der Zelle.
+
+Tabellen:
+  categories, items, accounts, depots, positions, transactions, plans, bookings, rules
+                   eine Zeile je Eintrag, Spalte "id" ist die interne Kennung; andere Tabellen verweisen darauf
+  actuals          Ist-Beträge je Posten und Monat (item, month, amount)
+  prices           Kurse je Position und Tag (position, date, price)
+  balances         Kontostände je Konto und Tag (account, date, balance)
+
+Nicht enthalten: Langzeitstatistik (Home-Assistant-Datenbank) und der Alpha-Vantage-Schlüssel (HA-Konfiguration).
+Die Dateien sind NICHT verschlüsselt. Bewahre sie sicher auf (siehe docs/DATENSCHUTZ.md).
+
+Exportiert am {when} mit FinanzCheck {app}.
+"""
+
+
+def _cell(value: Any) -> Any:
+    """Zellenwert: Zahlen, Text und Wahrheitswerte bleiben, Listen und Objekte werden zu JSON, None zu leer."""
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+    return value
+
+
+def _object_table(rows: dict[str, Any]) -> tuple[list[str], list[list[Any]]]:
+    fields: list[str] = []
+    for row in rows.values():
+        if isinstance(row, dict):
+            for key in row:
+                if key != "id" and key not in fields:
+                    fields.append(key)
+    header = ["id", *fields]
+    body = [[rid, *[_cell(row.get(f)) for f in fields]] if isinstance(row, dict) else [rid] for rid, row in rows.items()]
+    return header, body
+
+
+def build_tables(data: dict[str, Any]) -> dict[str, tuple[list[str], list[list[Any]]]]:
+    """Alle Tabellen als {Name: (Spaltenköpfe, Zeilen)}, sortiert nach Kennung bzw. Datum."""
+    tables: dict[str, tuple[list[str], list[list[Any]]]] = {}
+    for name in OBJECT_TABLES:
+        header, body = _object_table(data.get(name) or {})
+        tables[name] = (header, sorted(body, key=lambda r: str(r[0])))
+    actuals = []
+    for key, amount in (data.get("actuals") or {}).items():
+        item, _, month = str(key).partition("|")
+        actuals.append([item, month, amount])
+    tables["actuals"] = (["item", "month", "amount"], sorted(actuals, key=lambda r: (r[0], r[1])))
+    for name, head, col in (("prices", ["position", "date", "price"], "prices"), ("balances", ["account", "date", "balance"], "balances")):
+        rows = [[owner, day, value] for owner, series in (data.get(col) or {}).items() for day, value in (series or {}).items()]
+        tables[name] = (head, sorted(rows, key=lambda r: (str(r[0]), str(r[1]))))
+    return tables
+
+
+def _csv_bytes(header: list[str], rows: list[list[Any]]) -> bytes:
+    buf = io.StringIO(newline="")
+    writer = csv.writer(buf, delimiter=";", quoting=csv.QUOTE_MINIMAL, lineterminator="\r\n")
+    writer.writerow(header)
+    writer.writerows(rows)
+    return b"\xef\xbb\xbf" + buf.getvalue().encode("utf-8")
+
+
+def build_zip(data: dict[str, Any], when: str, app_version: str) -> bytes:
+    """ZIP-Inhalt (Bytes) für den Datenbestand `data`; `when` ist ein ISO-Zeitstempel."""
+    document = {"format": FORMAT, "version": FORMAT_VERSION, "exported": when, "app_version": app_version,
+                "schema_version": data.get("schema_version"), "data": data}
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("LIESMICH.txt", README.format(fmt=FORMAT, ver=FORMAT_VERSION, when=when, app=app_version).encode("utf-8"))
+        zf.writestr("finanzcheck.json", json.dumps(document, ensure_ascii=False, indent=1, sort_keys=True).encode("utf-8"))
+        for name, (header, rows) in build_tables(data).items():
+            zf.writestr(f"csv/{name}.csv", _csv_bytes(header, rows))
+    return out.getvalue()
+
+
+def file_name(day: str) -> str:
+    return f"finanzcheck_export_{day}.zip"

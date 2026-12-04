@@ -20,6 +20,11 @@ EXCHANGE_PREFERENCE = ("XETRA", "Frankfurt", "Stuttgart", "Tradegate", "Berlin",
 QUOTE_TYPES = {"EQUITY", "ETF", "MUTUALFUND"}
 
 
+def online_enabled(settings: dict[str, Any] | None) -> bool:
+    """Ist die Online-Kursabfrage (Yahoo, OpenFIGI, Alpha Vantage) eingeschaltet? Ohne Eintrag: aus."""
+    return bool((settings or {}).get("online_prices", False))
+
+
 class ProviderError(Exception):
     """Kursquelle lieferte nichts Brauchbares."""
 

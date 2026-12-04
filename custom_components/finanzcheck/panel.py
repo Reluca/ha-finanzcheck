@@ -22,7 +22,7 @@ from homeassistant.helpers.http import KEY_HASS, HomeAssistantView
 from homeassistant.requirements import async_process_requirements
 from homeassistant.util import dt as dt_util
 
-from . import bankstatement, bookings, csvimport, paneldata
+from . import bankstatement, bookings, csvimport, dataexport, paneldata, restore
 from .const import DOMAIN, PANEL_VERSION, currency, user_allowed
 
 PANEL_PATH = "finanzcheck"
@@ -227,7 +227,8 @@ class UploadView(HomeAssistantView):
                 return self.json({"ok": False, "error": f"CSV konnte nicht gelesen werden ({type(err).__name__})"}, HTTPStatus.UNPROCESSABLE_ENTITY)
             analysis = result.get("analysis") or {}
             if result["written"] and analysis.get("signature"):
-                runtime.store.save_csv_profile(analysis["signature"], analysis["fields"], analysis["options"])
+                runtime.store.save_csv_profile(analysis["signature"], analysis["fields"], analysis["options"],
+                                               [str(c)[:40] for c in analysis.get("columns", [])], os.path.splitext(files[0][0])[0] if files else "")
             ok = result["can_import"] if preview else result["written"]
             return self.json({"ok": ok, **result}, HTTPStatus.OK if (ok or preview) else HTTPStatus.UNPROCESSABLE_ENTITY)
         if (error := await _ensure_pypdf(hass)) is not None:
@@ -237,6 +238,88 @@ class UploadView(HomeAssistantView):
         except Exception as err:  # noqa: BLE001
             return self.json({"ok": False, "error": f"PDF konnte nicht gelesen werden ({type(err).__name__})"}, HTTPStatus.UNPROCESSABLE_ENTITY)
         return self.json({"ok": result["written"], **result}, HTTPStatus.OK if result["written"] else HTTPStatus.UNPROCESSABLE_ENTITY)
+
+
+class ExportView(HomeAssistantView):
+    """Alle Daten als ZIP herunterladen (JSON + CSV je Tabelle), nur für Admins und freigegebene Benutzer."""
+
+    url = "/api/finanzcheck/export"
+    name = "api:finanzcheck:export"
+    requires_auth = True
+
+    async def get(self, request: Any) -> Any:
+        from aiohttp import web
+
+        hass: HomeAssistant = request.app[KEY_HASS]
+        if not user_allowed(hass, request.get("hass_user")):
+            return self.json({"ok": False, "error": "Nicht freigegeben"}, HTTPStatus.FORBIDDEN)
+        now = dt_util.now()
+        data = _runtime(hass).store.export_dict()
+        body = await hass.async_add_executor_job(dataexport.build_zip, data, now.isoformat(timespec="seconds"), PANEL_VERSION)
+        return web.Response(
+            body=body,
+            content_type="application/zip",
+            headers={
+                "Content-Disposition": f'attachment; filename="{dataexport.file_name(now.date().isoformat())}"',
+                "Cache-Control": "no-store",
+            },
+        )
+
+
+class RestoreView(HomeAssistantView):
+    """Daten aus einem FinanzCheck-Export wiederherstellen (T-042): zuerst Probelauf (Standard), mit apply=1 anwenden."""
+
+    url = "/api/finanzcheck/restore"
+    name = "api:finanzcheck:restore"
+    requires_auth = True
+    max_body_size = 100 * 1024 * 1024
+
+    async def post(self, request: Any) -> Any:
+        hass: HomeAssistant = request.app[KEY_HASS]
+        if not user_allowed(hass, request.get("hass_user")):
+            return self.json({"ok": False, "error": "Nicht freigegeben"}, HTTPStatus.FORBIDDEN)
+        raw: bytes | None = None
+        apply = False
+        try:
+            reader = await request.multipart()
+            while (part := await reader.next()) is not None:
+                if getattr(part, "filename", None):
+                    raw = bytes(await part.read(decode=False))
+                elif part.name == "apply":
+                    apply = (await part.text())[:5] == "1"
+        except Exception:  # noqa: BLE001
+            return self.json({"ok": False, "error": "Der Upload konnte nicht gelesen werden"}, HTTPStatus.BAD_REQUEST)
+        if not raw:
+            return self.json({"ok": False, "error": "Keine Datei erhalten"}, HTTPStatus.BAD_REQUEST)
+        store = _runtime(hass).store
+        try:
+            export = await hass.async_add_executor_job(restore.read_export, raw)
+        except restore.RestoreError as err:
+            return self.json({"ok": False, "error": str(err)}, HTTPStatus.UNPROCESSABLE_ENTITY)
+        except Exception as err:  # noqa: BLE001
+            return self.json({"ok": False, "error": f"Der Export konnte nicht gelesen werden ({type(err).__name__})"}, HTTPStatus.UNPROCESSABLE_ENTITY)
+        rows = restore.compare(store.export_dict(), export["data"])
+        info = {"exported": export["exported"], "app_version": export["app_version"], "rows": rows, "ignored": export["ignored"]}
+        if not apply:
+            return self.json({"ok": True, "applied": False, **info})
+        now = dt_util.now()
+        backup = hass.config.path("finanzcheck_export", f"vor_wiederherstellung_{now.strftime('%Y-%m-%d_%H%M%S')}.zip")
+        try:
+            body = await hass.async_add_executor_job(dataexport.build_zip, store.export_dict(), now.isoformat(timespec="seconds"), PANEL_VERSION)
+
+            def _write() -> None:
+                os.makedirs(os.path.dirname(backup), exist_ok=True)
+                with open(backup, "wb") as fh:
+                    fh.write(body)
+
+            await hass.async_add_executor_job(_write)
+        except Exception as err:  # noqa: BLE001 - ohne Sicherung des jetzigen Stands wird nichts überschrieben
+            return self.json({"ok": False, "error": f"Die Sicherung des jetzigen Stands ist fehlgeschlagen ({type(err).__name__}); es wurde nichts geändert"}, HTTPStatus.INTERNAL_SERVER_ERROR)
+        try:
+            store.restore_all(export["data"])
+        except Exception as err:  # noqa: BLE001
+            return self.json({"ok": False, "error": f"Wiederherstellung fehlgeschlagen ({type(err).__name__}); der alte Stand ist unverändert"}, HTTPStatus.INTERNAL_SERVER_ERROR)
+        return self.json({"ok": True, "applied": True, "backup": os.path.basename(backup), **info})
 
 
 async def async_register(hass: HomeAssistant) -> None:
@@ -251,6 +334,8 @@ async def async_register(hass: HomeAssistant) -> None:
         # Eigene Dashboard-Karte (nur JS, keine Daten; die Daten kommen per Admin-Websocket) automatisch auf allen Seiten laden
         frontend.add_extra_js_url(hass, f"{STATIC_URL}/cards.js?v={PANEL_VERSION}")
         hass.http.register_view(UploadView())
+        hass.http.register_view(ExportView())
+        hass.http.register_view(RestoreView())
         hass.data[_FLAG] = True
     if PANEL_PATH not in hass.data.get(frontend.DATA_PANELS, {}):
         await panel_custom.async_register_panel(

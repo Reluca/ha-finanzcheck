@@ -13,7 +13,7 @@ This manual explains **what you can do where in the panel** and what each button
 6. [Transactions tab (account movements)](#6-transactions-tab-account-movements)
 7. [Accounts tab](#7-accounts-tab)
 8. [Portfolio tab](#8-portfolio-tab)
-9. [Prices & import tab](#9-prices--import-tab)
+9. [Import and Settings tabs](#9-import-and-settings-tabs)
 10. [Integration options](#10-integration-options)
 11. [Typical workflows](#11-typical-workflows)
 12. [FAQ and troubleshooting](#12-faq-and-troubleshooting)
@@ -53,7 +53,7 @@ Key terms:
 | **Load demo data** | Made-up sample data to try things out. A banner at the top offers **Remove demo data**, which deletes only the demo entries. While demo data is active, no long-term statistics are written. |
 | **Start on my own** | Hides the card; you create everything yourself. |
 
-3. The **“First steps” checklist** on the Overview then shows what is still missing; **Open** jumps to the right tab. **Hide** closes it; under *Prices & import* you can show it again.
+3. The **“First steps” checklist** on the Overview then shows what is still missing; **Open** jumps to the right tab. **Hide** closes it; under *Settings* you can show it again.
 
 > **Tip:** If you are unsure, start with the **demo data**, click through all tabs, remove the demo data again and then begin with the guided setup.
 
@@ -123,18 +123,13 @@ Enter description, amount (always positive), date, category and expense/income, 
 
 | Button in the row | Purpose |
 |---|---|
-| **Rule** | Turn this transaction into a **rule**: “if the text contains …, assign category/item …”. It applies automatically in future and is applied to existing transactions right away. |
+| **Rule** | Turn this transaction into a **rule**: “if the text contains …, assign category/item …”. The form explains in if-then wording what happens. The rule applies to future imports right away; **it does not change existing transactions** — use “Re-apply rules” (Settings tab) for that. |
 | **Edit** | Change category, fixed item, note. For **manual** transactions also amount, date, description. **Bank transactions stay unchanged** (only assignment and note). Here you can also mark a **transfer to one of your own accounts**. |
 | **Delete** | Remove the transaction. A bank transaction comes back when the same file is read again. |
 
-### Bank statement and tools
-- **Upload bank statement (PDF or CSV):** the main way in. See [Importing a bank statement](#importing-a-bank-statement).
-- **Re-apply rules:** applies all rules to all transactions you have not assigned by hand.
-- **Post transfers to accounts …:** transfers (e.g. checking → savings) change account balances. The dry run shows what would be posted; “included” means the amount is already part of the entered balance.
-- **Import of the uploaded file: dry run:** shows once more what the import would do.
+Bank statement import, rules and maintenance are in the **Import** and **Settings** tabs (section 9).
 
-### Own rules
-The table at the end lists your rules (text, category, item, applies to expenses/income/all). **Delete** removes a rule. Your rules take precedence over the default rules.
+Rules also apply to **manually entered** transactions as long as you do not pick a category when adding them (rule text = description). If you pick a category, the transaction counts as set by hand.
 
 ## 7. Accounts tab
 
@@ -179,20 +174,38 @@ Purchases, sales and switches with date, units, price, fee, tax. **Important:** 
 ### Plans (savings plans, switches)
 A plan creates bookings automatically on the due day, e.g. “100 € monthly into fund X on the 1st”. You choose the type (purchase, sale, switch), the size (amount, units or percent), one-off or recurring, and the price (e.g. the closing price of the same day). Automatically created bookings are listed on the Overview under **Bookings to confirm** until you check them.
 
-## 9. Prices & import tab
+## 9. Import and Settings tabs
 
+### Import tab
 | Section | Button | Purpose |
 |---|---|---|
-| **Prices** | **Fetch prices now** | Fetches prices immediately. Otherwise this runs every 3 hours by itself. You set up a second source (Alpha Vantage) in the [options](#10-integration-options). |
+| **Import bank statement** | **Upload bank statement (PDF or CSV)** | The main way in for transactions. See [Importing a bank statement](#importing-a-bank-statement). |
+| | **Import log** | Every import with time, **file(s)**, new transactions, duplicates and ones you deleted. **Undo …** removes exactly the transactions of one import (preview first, then confirmation). The “File(s)” column names the source files; **Details** shows format (CSV, PDF with the detected layout), period and count per file. Imports from earlier versions show “unknown”. |
+| **Prices** | **Fetch prices now** | Fetches prices immediately. Otherwise this runs every 3 hours by itself. Both only work if the **online price lookup** (Settings tab) is switched on (off at first on new installations; when off, nothing goes to the internet). You set up a second source (Alpha Vantage) in the [options](#10-integration-options). |
+| | **Prices from CSV file …** | Load a price history from a CSV file; you choose the position, see a preview and map the date and price columns. |
+| **Import** | **Dry run / Import** | For advanced users: reads an import file `finanzcheck_import/import_plan.json` in the HA configuration folder. Not needed day to day. |
+
+### Settings tab
+| Section | Button | Purpose |
+|---|---|---|
+| **Rules** | **New rule** | Creates a rule by hand: “IF the transaction text contains … (several terms with `\|` for OR), THEN assign it to this category or fixed item”, for expenses, income or all. Saving does **not change existing transactions**. |
+| | **Edit / Delete** (per rule) | Change or remove a rule. Your rules take precedence over the default rules. |
+| | **Re-apply rules** | First choose the **period** (presets such as Today, Current month, Last year, All transactions, or **Custom** with two calendars and “Apply”), then **Run**. A **preview** follows with current and new assignment per transaction and a checkbox (all ticked at first); **Change selected** applies only the ticked ones. Transactions you set by hand are never changed. |
+| | Checkbox **Use default rules for German merchants** | Turns the bundled assignment rules (REWE, Aldi, …) on or off. Turn it off if you are not in Germany or want only your own rules. |
+| **CSV profiles** | **Rename** / **Delete** | Shows the remembered CSV mappings (name, columns, last used; at most 10). The name starts as the file name and can be changed freely. **Delete** forgets a mapping that is no longer right; the next file with these columns is detected automatically again. |
+| **Online price lookup** | Checkbox **Use online price lookup** | Switches every internet price lookup on or off. |
 | **Setup** | **Guided setup** | Starts the assistant again (only creates new entries). |
 | | **Create starter pack (categories)** | Adds missing default categories. |
 | | **Load / Remove demo data** | Only possible on an empty installation. |
 | | **Show “First steps” checklist** | Brings back the hidden checklist. |
-| | Checkbox **Use default rules for German merchants** | Turns the bundled assignment rules (REWE, Aldi, …) on or off. Turn it off if you are not in Germany or want only your own rules. |
+| **Export data** | **Export all data (ZIP)** | Downloads all data as a ZIP: `finanzcheck.json` (everything) and one CSV file per table (semicolon, UTF-8). Not encrypted, keep it safe. The same for automations: service `export_data` (writes to `finanzcheck_export/` in the HA configuration folder). |
+| | **Restore from export …** | Preview first, then confirmation; replaces all data, the current state is backed up first. See [Data format](DATA.md). |
 | **View in Home Assistant** | **Show dashboard template** | Ready-made dashboard configuration to copy. See [Dashboard](DASHBOARD.en.md). |
 | | **Set up Grafana** | Instructions for Grafana. See [Grafana](GRAFANA.en.md). |
-| **Statistics for Grafana** | **Rebuild statistics** | Rewrites the long-term statistics. Otherwise this runs automatically shortly after every change. |
-| **Import** | **Dry run / Import** | For advanced users: reads an import file `finanzcheck_import/import_plan.json` in the HA configuration folder. Not needed day to day. |
+| **Maintenance** | **Post transfers to accounts …** | Transfers (e.g. checking → savings) change account balances. The dry run shows what would be posted; “included” means the amount is already part of the entered balance. |
+| | **Rebuild statistics** | Rewrites the long-term statistics. Otherwise this runs automatically shortly after every change. |
+
+In every window the buttons are at the bottom right in one row: the action, and “Cancel” or “Close” at the far right.
 
 ## 10. Integration options
 
@@ -204,11 +217,11 @@ Settings → Devices & services → **FinanzCheck** → **Configure**:
 ## 11. Typical workflows
 
 ### Importing a bank statement
-1. **Transactions** tab → **Upload bank statement (PDF or CSV)** and choose one or more files (either only PDF or only CSV).
-2. **PDF (VR banks):** FinanzCheck strictly checks that the balances add up and that statements follow each other without gaps. On any deviation **nothing** is saved and the reason is shown.
-3. **CSV (any bank):** the dialog **CSV import: map columns** opens. Check the preview of the first rows and the automatically detected mapping (date, amount, counterparty, purpose …). Correct wrong columns, set **Date format** and **Reverse sign** if needed, click **Check again**, then **Create import file + dry run**. The mapping is remembered for future files with the same column headers.
+1. **Import** tab → **Upload bank statement (PDF or CSV)** and choose one or more files (either only PDF or only CSV).
+2. **PDF (known layouts only: VR banks, Sparkasse with separate debit/credit columns):** PDF statements are built differently from bank to bank and even between branches of the same bank; we cannot guarantee that your PDF is read. **Your PDF is not read?** Send us an anonymised sample as an issue (all names, IBANs, account numbers, amounts and payment purposes replaced, layout and columns unchanged, never a real statement); we will then build the reader for an upcoming version. If it is not recognised, use the CSV (export in online banking) or convert the PDF to CSV with a converter. FinanzCheck strictly checks that the balances add up and that statements follow each other without gaps. On any deviation **nothing** is saved and the reason is shown.
+3. **CSV (any bank):** the dialog **CSV import: map columns** opens. Check the preview of the first rows and the automatically detected mapping (date, amount, counterparty, purpose …). Correct wrong columns, set **Date format** and **Reverse sign** if needed, click **Check again**, then **Create import file + dry run**. Below, **Detected transactions** lists all transactions of the file (up to 300) with date, amount and text before anything is written. The mapping is remembered for future files with the same column headers (manage it under Settings → **CSV profiles**). Sparkasse (CSV-CAMT, CSV-MT940) and VR bank exports are usually detected without any changes. Rows marked as pending (not yet booked) are not imported; the message gives their number, and they are included once booked in the next export. If the counterparty IBAN is missing but account number and bank code exist, the IBAN is built from them (only used to match your own accounts).
 4. The **dry run** shows how many transactions are new. FinanzCheck detects duplicates itself. Only **Import now** saves.
-5. Afterwards, in the Transactions tab with the **Open** filter, go through the unassigned transactions: pick a category or create a permanent assignment with **Rule**.
+5. Afterwards, in the Transactions tab with the **Open** filter, go through the unassigned transactions: pick a category or create a permanent assignment with **Rule** (for existing transactions afterwards use Settings → **Re-apply rules**).
 
 ### Adding a new fixed item (e.g. a streaming subscription)
 Items → **+ New item** → name, category, amount, rhythm, due day → Save. It appears in the plan immediately from the chosen month.
@@ -234,14 +247,14 @@ Portfolio → **+ New plan** → type *Purchase*, position, amount, recurring, d
 
 **I do not see FinanzCheck in the sidebar.** You are not an administrator and not selected under *Configure → Allowed users*.
 
-**My PDF statement is rejected.** The check is deliberately strict (balances, continuity with the previous statement). The message gives the reason. If a statement in between is missing, upload it first. PDF is currently only read for VR banks; otherwise use CSV.
+**My PDF statement is rejected.** The check is deliberately strict (balances, continuity with the previous statement). The message gives the reason. If a statement in between is missing, upload it first. PDF is only read for known layouts (VR banks, Sparkasse with separate debit/credit columns); otherwise use the CSV from online banking or convert the PDF to CSV with a converter.
 
 **A column is detected wrongly during CSV import.** Pick the right column in the dialog and click **Check again**. If expenses are positive in the file, tick **Reverse sign**.
 
 **A fund has no price.** It is listed on the Overview under *No price*. In the Portfolio tab use **Price** (by hand) or **Prices (CSV)** on the position, or enter the ISIN.
 
-**Values in Grafana or on the dashboard are wrong.** Go to *Prices & import* → **Rebuild statistics**. No statistics are written while demo data is active.
+**Values in Grafana or on the dashboard are wrong.** Go to *Settings* → **Rebuild statistics**. No statistics are written while demo data is active.
 
-**I deleted or changed something by mistake.** Bank transactions can be restored by uploading the file again. For everything else only a backup helps. **Make a copy of `/config/.storage/finanzcheck.data` before larger changes.**
+**I deleted or changed something by mistake.** Bank transactions can be restored by uploading the file again. For everything else only a backup helps. The data export (*Settings* → *Export all data*) is **not** a backup to restore from, but a readable copy of your data (e.g. for a spreadsheet or to switch programs). **Make a copy of `/config/.storage/finanzcheck.data` before larger changes.**
 
-**Where is my data?** Only locally in `/config/.storage/finanzcheck.data`. Nothing is sent to a server, except price lookups (ISIN/symbol to Yahoo, OpenFIGI or Alpha Vantage).
+**Where is my data?** Only locally in `/config/.storage/finanzcheck.data`. Nothing is sent to a server, except price lookups (ISIN/symbol to Yahoo, OpenFIGI or Alpha Vantage). The data is not encrypted; details, limits and recommendations: [Privacy](PRIVACY.md).

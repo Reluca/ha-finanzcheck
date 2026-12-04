@@ -157,5 +157,72 @@ class Zusammenfuehren(unittest.TestCase):
         self.assertEqual(plan2["stats"].get("neu", 0), 0)
 
 
+# Sparkasse CSV-CAMT (17 Spalten, ältere Fassung) mit vorgemerktem Umsatz und Kurzbeträgen; alles erfunden
+CAMT17 = (
+    '"Auftragskonto";"Buchungstag";"Valutadatum";"Buchungstext";"Verwendungszweck";"Glaeubiger ID";"Mandatsreferenz";"Kundenreferenz (End-to-End)";'
+    '"Sammlerreferenz";"Lastschrift Ursprungsbetrag";"Auslagenersatz Ruecklastschrift";"Beguenstigter/Zahlungspflichtiger";"Kontonummer/IBAN";'
+    '"BIC (SWIFT-Code)";"Betrag";"Waehrung";"Info"\n'
+    '"DE02120300000000202051";"03.11.26";"03.11.26";"KARTENZAHLUNG";"Einkauf Märkte";"";"";"";"";"";"";"Der Dorfladen";"";"";"-13,7";"EUR";"Umsatz gebucht"\n'
+    '"DE02120300000000202051";"06.11.26";"06.11.26";"ENTGELTABSCHLUSS";"Kontoführung";"";"";"";"";"";"";"";"";"";"-190";"EUR";"Umsatz gebucht"\n'
+    '"DE02120300000000202051";"08.11.26";"10.11.26";"FOLGELASTSCHRIFT";"Strom";"";"";"";"";"";"";"Stadtwerke";"DE89370400440532013000";"";"-84,00";"EUR";"Umsatz vorgemerkt"\n'
+).encode("cp1252")
+
+# Sparkasse CSV-MT940 (Kontonummer und BLZ statt IBAN)
+MT940 = (
+    "Auftragskonto;Buchungstag;Valutadatum;Buchungstext;Verwendungszweck;Beguenstigter/Zahlungspflichtiger;Kontonummer;BLZ;Betrag;Waehrung;Info\n"
+    "0202051;02.11.26;02.11.26;LASTSCHRIFT;Beitrag;Muster Verein;0532013000;37040044;-12,50;EUR;Umsatz gebucht\n"
+    "0202051;09.11.26;09.11.26;UEBERWEISUNG;Rate;Radhaus;;;-45;EUR;Umsatz vorgemerkt\n"
+).encode("cp1252")
+
+# VR-/Sparkasse-Fassung mit 18 Spalten (Kontodaten, Saldo, Datum ohne führende Null)
+CAMT18 = (
+    "Bezeichnung Auftragskonto;IBAN Auftragskonto;BIC Auftragskonto;Bankname Auftragskonto;Buchungstag;Valutadatum;Name Zahlungsbeteiligter;"
+    "IBAN Zahlungsbeteiligter;BIC (SWIFT-Code) Zahlungsbeteiligter;Buchungstext;Verwendungszweck;Betrag;Waehrung;Saldo nach Buchung;Bemerkung;"
+    "Gekennzeichneter Umsatz;Glaeubiger ID;Mandatsreferenz\n"
+    "Girokonto;DE02120300000000202051;BELADEBEXXX;Beispielbank;2.11.2026;2.11.2026;Muster GmbH;DE02500105170137075030;;Gutschrift;Gehalt;3.000,00;EUR;4.981,64;;;;\n"
+).encode("utf-8-sig")
+
+
+class Bankvarianten(unittest.TestCase):
+    def test_camt17_vorgemerkt_wird_uebersprungen(self):
+        a = cv.analyse(CAMT17)
+        self.assertTrue(a["ok"], a["problems"])
+        self.assertEqual((a["count"], a["pending"]), (2, 1))
+        self.assertEqual([b["amount"] for b in a["bookings"]], [-13.7, -190.0])
+        # "Lastschrift Ursprungsbetrag" ist keine Soll-Spalte
+        self.assertNotIn("debit", a["fields"])
+        self.assertEqual(a["bookings"][1]["counterparty"], "")
+
+    def test_hinweis_im_import(self):
+        r = cv.build_import([("camt.csv", CAMT17)])
+        self.assertEqual(r["new"], 2)
+        self.assertTrue(any("1 vorgemerkte" in h for h in r["hinweise"]), r["hinweise"])
+
+    def test_mt940_iban_aus_konto_und_blz(self):
+        a = cv.analyse(MT940)
+        self.assertTrue(a["ok"], a["problems"])
+        self.assertEqual((a["count"], a["pending"]), (1, 1))
+        self.assertEqual(a["bookings"][0]["iban"], "DE89370400440532013000")  # bekannte Beispiel-IBAN
+        self.assertEqual(a["fields"].get("account"), 6)
+        self.assertEqual(a["fields"].get("bankcode"), 7)
+
+    def test_iban_ableitung(self):
+        self.assertEqual(cv.iban_from_bank("0532013000", "37040044"), "DE89370400440532013000")
+        self.assertEqual(cv.iban_from_bank("202051", "12030000"), "DE02120300000000202051")
+        for bad in (("", "37040044"), ("123", ""), ("123", "1234"), ("12345678901", "37040044")):
+            self.assertIsNone(cv.iban_from_bank(*bad), bad)
+
+    def test_camt18(self):
+        a = cv.analyse(CAMT18)
+        self.assertTrue(a["ok"], a["problems"])
+        b = a["bookings"][0]
+        self.assertEqual((b["date"], b["amount"], b["counterparty"], b["iban"]), ("2026-11-02", 3000.0, "Muster GmbH", "DE02500105170137075030"))
+        self.assertEqual(a["pending"], 0)
+
+    def test_status_gebucht_bleibt(self):
+        a = cv.analyse(DEB)  # Spalte "Status" mit "Gebucht"
+        self.assertEqual((a["count"], a["pending"]), (2, 0))
+
+
 if __name__ == "__main__":
     unittest.main()

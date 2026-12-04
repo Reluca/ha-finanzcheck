@@ -299,6 +299,20 @@ def booking_sig(b: dict[str, Any]) -> str:
     return f'{b["date"]}|{b["amount"]:.2f}|{b.get("type", "")}|{b.get("counterparty", "")}|{purpose[:60]}'
 
 
+def import_files(statements: Any) -> list[dict[str, Any]]:
+    """Quelldateien eines Imports für das Importprotokoll (T-055): nur Dateiname (ohne Pfad), Format, Layout, Zeitraum, Anzahl.
+    Eingabe ist die Liste `statements` der Importdatei; unbrauchbare Einträge werden übergangen (höchstens 20 Dateien)."""
+    out: list[dict[str, Any]] = []
+    for s in statements if isinstance(statements, list) else []:
+        if not isinstance(s, dict) or not str(s.get("datei") or "").strip():
+            continue
+        name = str(s["datei"]).replace("\\", "/").rsplit("/", 1)[-1].strip()[:120]
+        fmt = str(s.get("format") or ("pdf" if s.get("layout") else ""))[:10]
+        out.append({"name": name, "format": fmt, "layout": str(s.get("layout") or "")[:20], "von": s.get("von"), "bis": s.get("bis"),
+                    "anzahl": s.get("anzahl") if isinstance(s.get("anzahl"), int) else None})
+    return out[:20]
+
+
 def plan_import(
     existing: dict[str, dict[str, Any]],
     new: list[dict[str, Any]],
@@ -306,9 +320,24 @@ def plan_import(
     accounts: dict[str, dict[str, Any]],
     user_rules: dict[str, dict[str, Any]],
     get_category: Callable[[str], str | None],
+    deleted: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Import vorbereiten: Duplikate überspringen, manuelle Einträge zuordnen, klassifizieren. Schreibt nichts."""
+    """Import vorbereiten: Duplikate überspringen, manuelle Einträge zuordnen, klassifizieren. Schreibt nichts.
+
+    `deleted`: gemerkte gelöschte Bank-Umsätze ({"key", "sig"}); sie werden nicht wieder angelegt (T-036).
+    Rückgabe: add, remove, stats und `skipped` (übersprungene Umsätze mit Grund, für das Importprotokoll, T-003).
+    """
     known = {b.get("key") for b in existing.values() if b.get("source") == "bank"}
+    gone_keys = {d.get("key") for d in (deleted or []) if d.get("key")}
+    gone_sigs: dict[str, int] = defaultdict(int)  # nur für diesen Lauf heruntergezählt, der gemerkte Bestand bleibt unverändert
+    for d in deleted or []:
+        if d.get("sig"):
+            gone_sigs[d["sig"]] += 1
+    skipped: list[dict[str, Any]] = []
+
+    def skip(nb: dict[str, Any], reason: str) -> None:
+        skipped.append({"date": nb["date"], "amount": nb["amount"], "text": (nb.get("counterparty") or nb.get("purpose") or "")[:40], "reason": reason})
+
     sigs: dict[str, int] = defaultdict(int)
     for b in existing.values():
         if b.get("source") == "bank":
@@ -322,10 +351,20 @@ def plan_import(
         if nb["key"] in known:
             sigs[sig] = max(0, sigs[sig] - 1)
             stats["duplikate"] += 1
+            stats["duplikate_kennung"] += 1
+            skip(nb, "bereits vorhanden (gleiche Kennung)")
             continue
         if sigs[sig] > 0:  # gleicher Umsatz, nur der Zweck-Text weicht am Ende ab (z. B. Seitenkopf im PDF)
             sigs[sig] -= 1
             stats["duplikate"] += 1
+            stats["duplikate_umsatz"] += 1
+            skip(nb, "bereits vorhanden (gleicher Umsatz)")
+            continue
+        if nb["key"] in gone_keys or gone_sigs[sig] > 0:  # von dir gelöscht: nicht wieder anlegen
+            if gone_sigs[sig] > 0:
+                gone_sigs[sig] -= 1
+            stats["geloescht_uebersprungen"] += 1
+            skip(nb, "von dir gelöscht")
             continue
         rec = {**nb, "source": "bank", "locked": False, "posted": False, "note": ""}
         # manuell erfassten Eintrag finden (gleicher Betrag, Datum +-7 Tage)
@@ -353,7 +392,13 @@ def plan_import(
         stats["umbuchungen"] += rec["kind"] == "transfer"
         stats["posten"] += bool(rec["item"])
         add.append(rec)
-    return {"add": add, "remove": remove, "stats": dict(stats)}
+    return {"add": add, "remove": remove, "stats": dict(stats), "skipped": skipped}
+
+
+def in_range(b: dict[str, Any], date_from: str | None, date_to: str | None) -> bool:
+    """Liegt der Umsatz im Zeitraum (ISO-Datum, Grenzen inklusive; fehlende Grenze = offen)?"""
+    d = (b.get("date") or "")[:10]
+    return not ((date_from and d < date_from) or (date_to and d > date_to))
 
 
 def reclassify(
@@ -362,11 +407,15 @@ def reclassify(
     accounts: dict[str, dict[str, Any]],
     user_rules: dict[str, dict[str, Any]],
     get_category: Callable[[str], str | None],
+    only_ids: set[str] | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
 ) -> dict[str, int]:
-    """Regeln erneut anwenden. Vom Nutzer gesetzte (locked) und manuelle Einträge bleiben unverändert."""
+    """Regeln erneut anwenden. Vom Nutzer gesetzte (locked) Einträge bleiben unverändert; manuelle Einträge ohne gewählte Kategorie werden wie Bank-Umsätze behandelt.
+    only_ids: nur diese Umsätze ändern (None = alle). date_from/date_to (ISO, beide inklusive): nur Umsätze in diesem Zeitraum."""
     changed = 0
-    for b in bookings.values():
-        if b.get("locked") or b.get("source") == "manual":
+    for bid, b in bookings.items():
+        if b.get("locked") or (only_ids is not None and bid not in only_ids) or not in_range(b, date_from, date_to):
             continue
         c = classify(b, items, accounts, user_rules)
         cat = c["category"] or (get_category(c["category_name"]) if c["category_name"] else None)
@@ -375,6 +424,35 @@ def reclassify(
             b["category"], b["item"], b["kind"], b["account"], b["rule"] = cat, c["item"], c["kind"], c["account"], c["rule"]
             changed += 1
     return {"geprueft": len(bookings), "geaendert": changed}
+
+
+def reclassify_plan(
+    bookings: dict[str, dict[str, Any]],
+    items: dict[str, dict[str, Any]],
+    accounts: dict[str, dict[str, Any]],
+    user_rules: dict[str, dict[str, Any]],
+    find_category: Callable[[str], str | None],
+    date_from: str | None = None,
+    date_to: str | None = None,
+) -> list[dict[str, Any]]:
+    """Probelauf zu reclassify: Liste der Umsätze, die sich ändern würden (von -> nach). Ändert nichts und legt keine Kategorie an
+    (find_category sucht nur; gibt es die Kategorie noch nicht, steht ihr Name in nach.category_name)."""
+    out: list[dict[str, Any]] = []
+    for bid, b in bookings.items():
+        if b.get("locked") or not in_range(b, date_from, date_to):
+            continue
+        c = classify(b, items, accounts, user_rules)
+        name = None if c["category"] else c["category_name"]
+        cat = c["category"] or (find_category(name) if name else None)
+        pending = name if (name and cat is None) else None
+        old = {"category": b.get("category"), "item": b.get("item"), "kind": b.get("kind"), "account": b.get("account")}
+        new = {"category": cat, "item": c["item"], "kind": c["kind"], "account": c["account"]}
+        if old == new and not pending:
+            continue
+        out.append({"id": bid, "date": b.get("date"), "counterparty": b.get("counterparty", ""), "purpose": b.get("purpose", ""), "amount": b.get("amount"),
+                    "von": old, "nach": {**new, "category_name": pending}, "rule": c["rule"]})
+    out.sort(key=lambda x: (x["date"] or "", x["id"]), reverse=True)
+    return out
 
 
 def bank_actuals(bookings: dict[str, dict[str, Any]], items: dict[str, dict[str, Any]]) -> dict[str, float]:

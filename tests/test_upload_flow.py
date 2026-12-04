@@ -54,7 +54,7 @@ core.HomeAssistant = object
 pkg = types.ModuleType("fcu")
 pkg.__path__ = [str(base)]
 sys.modules["fcu"] = pkg
-for name in ("const", "rhythm", "bankstatement", "csvimport", "bookings", "paneldata", "panel"):
+for name in ("const", "rhythm", "bankstatement", "csvimport", "bookings", "dataexport", "paneldata", "panel"):
     spec = importlib.util.spec_from_file_location(f"fcu.{name}", base / f"{name}.py")
     mod = importlib.util.module_from_spec(spec)
     sys.modules[f"fcu.{name}"] = mod
@@ -100,7 +100,7 @@ class FakeStore:
     def __init__(self):
         self.csv_profiles, self.saved, self.last_statement = [], [], None
 
-    def save_csv_profile(self, header, fields, options):
+    def save_csv_profile(self, header, fields, options, columns=None, name=None, today=None):
         self.saved.append((header, fields, options))
         self.csv_profiles = [{"header": header, "fields": fields, "options": options}]
 
@@ -193,6 +193,43 @@ class UploadFlow(unittest.TestCase):
         payload = json.loads(self.path.read_text(encoding="utf-8"))
         self.assertEqual(len(payload["bookings"]), 3)  # die Gehaltszeile ist identisch und wird nicht doppelt
         self.assertEqual(len(payload["statements"]), 2)
+
+
+class ExportDownload(unittest.TestCase):
+    """GET /api/finanzcheck/export: nur freigegebene Benutzer, liefert das ZIP mit Dateinamen."""
+
+    def setUp(self):
+        import datetime as dtm
+        import io
+        import zipfile
+
+        self._zipfile, self._io = zipfile, io
+        self._tmp = tempfile.TemporaryDirectory()
+        self.hass = FakeHass(self._tmp.name)
+        self.hass.store.export_dict = lambda: {"bookings": {"b1": {"amount": -1.5}}}
+        self._keep = panel.dt_util
+        panel.dt_util = types.SimpleNamespace(now=lambda: dtm.datetime(2026, 12, 2, 10, 0, 0))
+        web = importlib.import_module("aiohttp").web
+        web.Response = lambda **kw: kw
+        self.get = lambda user: asyncio.run(panel.ExportView().get(FakeRequest(self.hass, user, [])))
+
+    def tearDown(self):
+        panel.dt_util = self._keep
+        self._tmp.cleanup()
+
+    def test_not_allowed_user_gets_403(self):
+        body, status = self.get(OTHER)
+        self.assertEqual(status, 403)
+        self.assertFalse(body["ok"])
+
+    def test_admin_gets_zip(self):
+        res = self.get(ADMIN)
+        self.assertEqual(res["content_type"], "application/zip")
+        self.assertIn('filename="finanzcheck_export_2026-12-02.zip"', res["headers"]["Content-Disposition"])
+        self.assertEqual(res["headers"]["Cache-Control"], "no-store")
+        zf = self._zipfile.ZipFile(self._io.BytesIO(res["body"]))
+        self.assertIn("finanzcheck.json", zf.namelist())
+        self.assertEqual(json.loads(zf.read("finanzcheck.json"))["data"], {"bookings": {"b1": {"amount": -1.5}}})
 
 
 if __name__ == "__main__":

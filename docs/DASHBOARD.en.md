@@ -13,7 +13,7 @@ dashboard you can use the bundled template. Grafana is another optional route ([
 
 ## Dashboard template
 
-1. In the panel open the **Prices & import** tab, section **View in Home Assistant** → **Show dashboard template**.
+1. In the panel open the **Settings** tab, section **View in Home Assistant** → **Show dashboard template**.
    The template is generated there with the **real entity IDs of your installation** (the IDs depend on the language used at installation time) and labelled in
    your user's language. That is why there is no fixed file in the repository.
 2. **Copy to clipboard**.

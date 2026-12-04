@@ -13,7 +13,7 @@ import voluptuous as vol
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
-from homeassistant.exceptions import HomeAssistantError, Unauthorized
+from homeassistant.exceptions import ConfigEntryError, HomeAssistantError, Unauthorized
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import (
@@ -28,10 +28,10 @@ from . import accounts as acc
 from . import depot, rhythm
 from . import prices as pr
 from . import bookings as bk
-from . import importer, onboarding, panel, pricecsv
+from . import dataexport, importer, onboarding, panel, pricecsv
 from . import snapshot as snap
 from . import stats
-from .const import CONF_ALPHAVANTAGE_KEY, DOMAIN, currency, user_allowed
+from .const import CONF_ALPHAVANTAGE_KEY, DOMAIN, PANEL_VERSION, currency, user_allowed
 from .store import FinanzStore
 
 _LOGGER = logging.getLogger(__name__)
@@ -317,7 +317,10 @@ SCHEMAS = {
         }
     ),
     "delete_rule": vol.Schema({vol.Required("id"): cv.string}),
-    "apply_rules": vol.Schema({}),
+    "rename_csv_profile": vol.Schema({vol.Required("id"): cv.string, vol.Required("name"): cv.string}),
+    "delete_csv_profile": vol.Schema({vol.Required("id"): cv.string}),
+    "apply_rules": vol.Schema({vol.Optional("dry_run", default=False): cv.boolean, vol.Optional("ids"): [cv.string],
+                             vol.Optional("date_from"): vol.Match(r"^\d{4}-\d{2}-\d{2}$"), vol.Optional("date_to"): vol.Match(r"^\d{4}-\d{2}-\d{2}$")}),
     "import_prices": vol.Schema(
         {
             vol.Required("position"): cv.string,
@@ -329,9 +332,13 @@ SCHEMAS = {
         }
     ),
     "set_default_rules": vol.Schema({vol.Required("enabled"): cv.boolean}),
+    "set_online_prices": vol.Schema({vol.Required("enabled"): cv.boolean}),
+    "export_data": vol.Schema({}),
     "apply_starter_pack": vol.Schema({vol.Optional("names"): [cv.string], vol.Optional("language"): cv.string}),
     "set_demo_data": vol.Schema({vol.Required("enabled"): cv.boolean, vol.Optional("language"): cv.string}),
     "dismiss_onboarding": vol.Schema({vol.Optional("dismissed", default=True): cv.boolean}),
+    "undo_import": vol.Schema({vol.Required("id"): cv.string, vol.Optional("dry_run", default=True): cv.boolean}),
+    "forget_deleted_bookings": vol.Schema({}),
     "import_bookings": vol.Schema(
         {
             vol.Optional("dry_run", default=True): cv.boolean,
@@ -375,6 +382,8 @@ async def _require_admin(hass: HomeAssistant, call: ServiceCall) -> None:
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     store = FinanzStore(hass)
     await store.async_load()
+    if store.blocked:
+        raise ConfigEntryError(store.blocked)
     store.ensure_default_pnl_start(dt_util.now().date().isoformat())
     store.ensure_default_language(hass.config.language)
     coordinator: DataUpdateCoordinator = DataUpdateCoordinator(
@@ -463,12 +472,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     async def _refresh(only: str | None = None) -> dict[str, str]:
         """Kurse aller (oder einer) Position(en) von Yahoo holen und speichern; ohne Treffer Alpha Vantage (wenn ein Schlüssel eingetragen ist)."""
+        if not pr.online_enabled(store.settings):
+            return {}  # Online-Kursabfrage ist ausgeschaltet: kein Netzwerkaufruf
         session = async_get_clientsession(hass)
         provider = pr.YahooProvider(session)
         av_key = (entry.options.get(CONF_ALPHAVANTAGE_KEY) or "").strip()
         av = pr.AlphaVantageProvider(session, av_key) if av_key else None
         av_blocked = False
         report: dict[str, str] = {}
+        failed: dict[str, str] = {}  # Positionen ohne neuen Kurs in diesem Lauf (für den Hinweis im Panel)
         for pid, pos in list(store.positions.items()):
             if only and pid != only:
                 continue
@@ -486,6 +498,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     except pr.RateLimited as err:
                         av_blocked = True  # Tageskontingent leer: für diesen Lauf nichts mehr bei Alpha Vantage versuchen
                         report[pid] = f"Yahoo ohne Treffer, Alpha Vantage: Abruflimit erreicht ({err})"
+                        failed[pid] = "limit"
                         continue
                     if alt:
                         symbol2, hist2 = alt
@@ -497,6 +510,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                         continue
                 if not found:
                     report[pid] = f"kein Kurs in {currency(hass)} gefunden (Kurs manuell mit set_price oder per CSV eintragen)"
+                    failed[pid] = "none"
                     continue
                 symbol, hist, live = found
                 if symbol != pos.get("symbol"):
@@ -506,6 +520,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             except Exception as err:  # noqa: BLE001 - eine Position darf die anderen nicht stoppen
                 _LOGGER.warning("Kursabruf für Position %s fehlgeschlagen: %s", pid, type(err).__name__)
                 report[pid] = f"Fehler: {type(err).__name__}"
+                failed[pid] = "error"
+        if not only:  # nur ein vollständiger Lauf beschreibt den Gesamtzustand
+            store.price_status = {"time": dt_util.now().isoformat(timespec="minutes"), "failed": failed}
         return report
 
     async def import_plan(call):
@@ -519,7 +536,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         try:
             plan = await hass.async_add_executor_job(_read)
         except FileNotFoundError as err:
-            raise HomeAssistantError("Datei finanzcheck_import/import_plan.json nicht gefunden") from err
+            raise HomeAssistantError("Es liegt kein Importplan bereit (Datei finanzcheck_import/import_plan.json fehlt). Dieser Knopf ist nur für fertige Importpläne. Kontoauszüge importierst du im Reiter „Import“ mit „Kontoauszug hochladen“.") from err
         except ValueError as err:
             raise HomeAssistantError("import_plan.json ist kein gültiges JSON") from err
         try:
@@ -548,7 +565,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             name = "Sonstige Ausgaben" if rec["amount"] < 0 else "Sonstige Einnahmen"
             rec["category"] = store.category_by_name(name)
         rec.update(d)
-        return {"id": store.add_booking(**rec)}
+        bid = store.add_booking(**rec)
+        if not rec.get("locked"):  # keine Kategorie gewählt: Regeln auf die Beschreibung anwenden (eigene und Standardregeln)
+            bk.reclassify({bid: store.bookings[bid]}, store.items, store.accounts, store.rules, store.category_by_name)
+            store.save()
+        return {"id": bid}
 
     def update_booking(call):
         d = dict(call.data)
@@ -593,8 +614,24 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     def delete_rule(call):
         store.delete_rule(call.data["id"])
 
+    def rename_csv_profile(call):
+        try:
+            store.rename_csv_profile(call.data["id"], call.data["name"])
+        except KeyError as err:
+            raise HomeAssistantError(str(err.args[0])) from err
+
+    def delete_csv_profile(call):
+        try:
+            store.delete_csv_profile(call.data["id"])
+        except KeyError as err:
+            raise HomeAssistantError(str(err.args[0])) from err
+
     def apply_rules(call):
-        res = bk.reclassify(store.bookings, store.items, store.accounts, store.rules, store.category_by_name)
+        if call.data.get("dry_run"):  # Probelauf: nur anzeigen, was sich ändern würde
+            plan = bk.reclassify_plan(store.bookings, store.items, store.accounts, store.rules, store.find_category, call.data.get("date_from"), call.data.get("date_to"))
+            return {"dry_run": True, "geprueft": len(store.bookings), "aenderungen": plan}
+        ids = call.data.get("ids")
+        res = bk.reclassify(store.bookings, store.items, store.accounts, store.rules, store.category_by_name, None if ids is None else set(ids), call.data.get("date_from"), call.data.get("date_to"))
         store.save()
         return res
 
@@ -617,6 +654,26 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     def set_default_rules(call):
         store.settings["default_rules"] = bool(call.data["enabled"])
         store.save()
+
+    async def export_data(call):
+        """Alle Daten als ZIP (JSON + CSV) nach <config>/finanzcheck_export/ schreiben (z. B. für eine Automation zur Sicherung)."""
+        now = dt_util.now()
+        path = hass.config.path("finanzcheck_export", dataexport.file_name(now.date().isoformat()))
+        body = await hass.async_add_executor_job(dataexport.build_zip, store.export_dict(), now.isoformat(timespec="seconds"), PANEL_VERSION)
+
+        def _write() -> None:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as fh:
+                fh.write(body)
+
+        await hass.async_add_executor_job(_write)
+        return {"file": path, "bytes": len(body)}
+
+    def set_online_prices(call):
+        store.settings["online_prices"] = bool(call.data["enabled"])
+        store.save()
+        if store.settings["online_prices"]:
+            entry.async_create_background_task(hass, _periodic_prices(None), "finanzcheck_price_enable")
 
     def apply_starter_pack(call):
         try:
@@ -651,8 +708,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             raise HomeAssistantError("bookings.json ist kein gültiges JSON") from err
         dry_run = call.data["dry_run"]
         resolver = (lambda name: f"name:{name}") if dry_run else store.category_by_name
-        plan = bk.plan_import(store.bookings, payload["bookings"], store.items, store.accounts, store.rules, resolver)
-        result = {"dry_run": dry_run, **plan["stats"]}
+        plan = bk.plan_import(store.bookings, payload["bookings"], store.items, store.accounts, store.rules, resolver, store.deleted_bookings())
+        result = {"dry_run": dry_run, **plan["stats"], "uebersprungen": plan["skipped"][:30]}
         names: dict[str, int] = {}
         for rec in plan["add"]:
             label = rec["category"][5:] if str(rec.get("category", "")).startswith("name:") else store.categories.get(rec.get("category"), {}).get("name", "Posten" if rec.get("item") else "?")
@@ -661,7 +718,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             names[label] = names.get(label, 0) + 1
         result["kategorien"] = dict(sorted(names.items(), key=lambda kv: -kv[1]))
         if not dry_run:
-            store.apply_import(plan["add"], plan["remove"])
+            files = bk.import_files(payload.get("statements"))
+            store.apply_import(plan["add"], plan["remove"], plan["stats"], plan["skipped"], dt_util.now().isoformat(timespec="minutes"), files)
+            result["dateien"] = [f["name"] for f in files]
+            result["protokoll_id"] = store.import_log()[-1]["id"]
             with_balance = [s for s in payload.get("statements", []) if s.get("endsaldo") is not None]
             if with_balance:  # CSV-Importe haben keinen Saldo und ändern die Lückenprüfung nicht
                 newest = max(with_balance, key=lambda s: s["bis"])
@@ -670,6 +730,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 await hass.async_add_executor_job(os.remove, path)
                 result["file_deleted"] = True
         return result
+
+    def undo_import(call):
+        """Import rückgängig machen (Standard: Probelauf, zeigt nur, was passieren würde)."""
+        return {"dry_run": call.data["dry_run"], **store.undo_import(call.data["id"], call.data["dry_run"])}
+
+    def forget_deleted_bookings(call):
+        return {"vergessen": store.forget_deleted()}
 
     def post_transfers(call):
         """Umbuchungen auf eigene Konten im Kontostand verbuchen (nur Umbuchungen, die neuer als der letzte Stand sind)."""
@@ -696,6 +763,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         return {"points": await stats.async_rebuild(hass, store)}
 
     async def refresh_prices(call):
+        if not pr.online_enabled(store.settings):
+            raise HomeAssistantError(
+                "Die Online-Kursabfrage ist ausgeschaltet. Einschalten: Reiter „Einstellungen“, oder Kurse von Hand/per CSV eintragen."
+            )
         report = await _refresh(call.data.get("position"))
         return {"report": report, "booked": _run(dt_util.now().date())}
 
@@ -806,12 +877,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "add_booking": (add_booking, SupportsResponse.OPTIONAL),
         "update_booking": (update_booking, SupportsResponse.NONE),
         "delete_booking": (delete_booking, SupportsResponse.NONE),
+        "undo_import": (undo_import, SupportsResponse.ONLY),
+        "forget_deleted_bookings": (forget_deleted_bookings, SupportsResponse.ONLY),
         "add_rule": (add_rule, SupportsResponse.OPTIONAL),
         "update_rule": (update_rule, SupportsResponse.NONE),
         "delete_rule": (delete_rule, SupportsResponse.NONE),
+        "rename_csv_profile": (rename_csv_profile, SupportsResponse.NONE),
+        "delete_csv_profile": (delete_csv_profile, SupportsResponse.NONE),
         "apply_rules": (apply_rules, SupportsResponse.OPTIONAL),
         "import_prices": (import_prices, SupportsResponse.OPTIONAL),
         "set_default_rules": (set_default_rules, SupportsResponse.NONE),
+        "set_online_prices": (set_online_prices, SupportsResponse.NONE),
+        "export_data": (export_data, SupportsResponse.ONLY),
         "apply_starter_pack": (apply_starter_pack, SupportsResponse.OPTIONAL),
         "set_demo_data": (set_demo_data, SupportsResponse.OPTIONAL),
         "dismiss_onboarding": (dismiss_onboarding, SupportsResponse.NONE),
@@ -830,11 +907,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         _run(dt_util.now().date())
 
     async def _periodic_prices(_now) -> None:
-        await _refresh()
+        if pr.online_enabled(store.settings):
+            await _refresh()
         _run(dt_util.now().date())
 
     async def _startup() -> None:
         await _periodic_prices(None)
+
+    # Online-Kursabfrage: neue (leere) Installation startet ausgeschaltet; bestehende Installationen behalten ihr bisheriges Verhalten (an)
+    if "online_prices" not in store.settings:
+        store.settings["online_prices"] = not onboarding.is_empty(store)
+        store.save()
 
     _run(dt_util.now().date())  # Verpasstes nach Neustart nachholen
     entry.async_on_unload(async_track_time_interval(hass, _periodic, timedelta(hours=1)))

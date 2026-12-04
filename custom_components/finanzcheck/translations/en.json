@@ -975,9 +975,69 @@
         }
       }
     },
+    "rename_csv_profile": {
+      "name": "Rename CSV profile",
+      "description": "Gives a remembered CSV column mapping a name of your choice.",
+      "fields": {
+        "id": {
+          "name": "ID",
+          "description": "ID of the profile (shown in the panel data)."
+        },
+        "name": {
+          "name": "Name",
+          "description": "New name."
+        }
+      }
+    },
+    "delete_csv_profile": {
+      "name": "Delete CSV profile",
+      "description": "Forgets a remembered CSV column mapping; the next file with these columns is detected automatically again.",
+      "fields": {
+        "id": {
+          "name": "ID",
+          "description": "ID of the profile (shown in the panel data)."
+        }
+      }
+    },
     "apply_rules": {
       "name": "Apply rules",
-      "description": "Re-apply all rules to existing transactions."
+      "description": "Re-apply all rules to existing transactions. With dry run only list what would change; with ids only change those transactions.",
+      "fields": {
+        "dry_run": {
+          "name": "Dry run",
+          "description": "Only report which transactions would change, change nothing."
+        },
+        "ids": {
+          "name": "Transactions",
+          "description": "Only change these transaction IDs (default: all)."
+        },
+        "date_from": {
+          "name": "From (date)",
+          "description": "Only transactions from this day (YYYY-MM-DD, inclusive)."
+        },
+        "date_to": {
+          "name": "To (date)",
+          "description": "Only transactions up to this day (YYYY-MM-DD, inclusive)."
+        }
+      }
+    },
+    "undo_import": {
+      "name": "Undo import",
+      "description": "Removes exactly the transactions of one import and restores the manual entries that were merged into it (dry run by default). The import ID is shown in the import log.",
+      "fields": {
+        "id": {
+          "name": "Import ID",
+          "description": "ID of the import from the import log."
+        },
+        "dry_run": {
+          "name": "Dry run",
+          "description": "Only check and report, change nothing."
+        }
+      }
+    },
+    "forget_deleted_bookings": {
+      "name": "Forget deleted transactions",
+      "description": "Forgets the remembered deleted bank transactions. They come back with the next import of the same file."
     },
     "import_bookings": {
       "name": "Import transactions",
@@ -1058,6 +1118,20 @@
     "set_default_rules": {
       "name": "Default rules",
       "description": "Switch the built-in assignment rules for German merchants on or off.",
+      "fields": {
+        "enabled": {
+          "name": "Enabled",
+          "description": "Switch on or off."
+        }
+      }
+    },
+    "export_data": {
+      "name": "Export data",
+      "description": "Writes all FinanzCheck data as a ZIP (JSON and one CSV per table) to the folder finanzcheck_export in the Home Assistant configuration and returns the file name. The file is not encrypted."
+    },
+    "set_online_prices": {
+      "name": "Online price lookup",
+      "description": "Switch the online price lookup (Yahoo, OpenFIGI, optionally Alpha Vantage) on or off. When off, nothing is sent to the internet.",
       "fields": {
         "enabled": {
           "name": "Enabled",

@@ -13,7 +13,7 @@ Dieses Handbuch erklärt, **was du wo im Panel tun kannst** und welche Schaltfl�
 6. [Reiter Umsätze (Kontobewegungen)](#6-reiter-umsätze-kontobewegungen)
 7. [Reiter Konten](#7-reiter-konten)
 8. [Reiter Depot](#8-reiter-depot)
-9. [Reiter Kurse & Import](#9-reiter-kurse--import)
+9. [Reiter Import und Einstellungen](#9-reiter-import-und-einstellungen)
 10. [Optionen der Integration](#10-optionen-der-integration)
 11. [Typische Abläufe](#11-typische-abläufe)
 12. [Häufige Fragen und Probleme](#12-häufige-fragen-und-probleme)
@@ -53,7 +53,7 @@ Die wichtigsten Begriffe:
 | **Demo-Daten laden** | Erfundene Beispieldaten zum Ausprobieren. Oben erscheint ein Banner mit **Demo-Daten entfernen**; das löscht nur die Demo-Einträge. Solange Demo aktiv ist, schreibt FinanzCheck keine Langzeitstatistik. |
 | **Selbst anfangen** | Blendet die Karte aus; du legst alles selbst an. |
 
-3. Danach zeigt die **Checkliste „Erste Schritte“** auf der Übersicht, was noch fehlt, und springt mit **Öffnen** in den passenden Reiter. **Ausblenden** schließt sie; unter *Kurse & Import* lässt sie sich wieder einblenden.
+3. Danach zeigt die **Checkliste „Erste Schritte“** auf der Übersicht, was noch fehlt, und springt mit **Öffnen** in den passenden Reiter. **Ausblenden** schließt sie; unter *Einstellungen* lässt sie sich wieder einblenden.
 
 > **Tipp:** Wenn du unsicher bist, starte mit den **Demo-Daten**, klicke durch alle Reiter, entferne die Demo-Daten wieder und beginne dann mit der geführten Einrichtung.
 
@@ -123,18 +123,13 @@ Beschreibung, Betrag (immer positiv), Datum, Kategorie und Ausgabe/Einnahme wäh
 
 | Schaltfläche in der Zeile | Zweck |
 |---|---|
-| **Regel** | Aus diesem Umsatz eine **Regel** machen: „Wenn der Text … enthält, dann Kategorie/Posten …“. Gilt künftig automatisch und wird sofort auf vorhandene Umsätze angewendet. |
+| **Regel** | Aus diesem Umsatz eine **Regel** machen: „Wenn der Text … enthält, dann Kategorie/Posten …“. Das Formular erklärt als Wenn-dann-Text, was passiert. Die Regel gilt für künftige Importe sofort; **vorhandene Umsätze ändert sie nicht**, dafür gibt es „Regeln neu anwenden“ (Reiter Einstellungen). |
 | **Bearbeiten** | Kategorie, Fixposten, Notiz ändern. Bei **manuellen** Umsätzen auch Betrag, Datum, Beschreibung. **Bank-Umsätze bleiben unverändert** (nur Zuordnung und Notiz). Hier kannst du auch eine **Umbuchung auf ein eigenes Konto** markieren. |
 | **Löschen** | Umsatz entfernen. Ein Bank-Umsatz kommt beim erneuten Einlesen derselben Datei wieder. |
 
-### Kontoauszug und Werkzeuge
-- **Kontoauszug hochladen (PDF oder CSV):** der Hauptweg. Ablauf: [Kontoauszug importieren](#kontoauszug-importieren).
-- **Regeln neu anwenden:** wendet alle Regeln auf alle noch nicht von Hand zugeordneten Umsätze an.
-- **Umbuchungen auf Konten verbuchen …:** Umbuchungen (z. B. Girokonto → Tagesgeld) ändern die Kontostände. Der Probelauf zeigt, was verbucht würde; „enthalten“ heißt, der Betrag steckt schon im eingetragenen Stand.
-- **Import der hochgeladenen Datei: Probelauf:** zeigt noch einmal, was der Import bewirken würde.
+Kontoauszug-Import, Regeln und Wartung findest du in den Reitern **Import** und **Einstellungen** (Abschnitt 9).
 
-### Eigene Regeln
-Die Tabelle am Ende listet deine Regeln (Text, Kategorie, Posten, gilt für Ausgaben/Einnahmen/alle). **Löschen** entfernt eine Regel. Deine Regeln haben Vorrang vor den Standardregeln.
+Regeln wirken auch auf **von Hand erfasste** Umsätze, solange du beim Erfassen keine Kategorie wählst (Regeltext = Beschreibung). Wählst du eine Kategorie, gilt der Umsatz als von Hand gesetzt.
 
 ## 7. Reiter Konten
 
@@ -179,20 +174,38 @@ Käufe, Verkäufe, Umschichtungen mit Datum, Stück, Kurs, Gebühr, Steuer. **Wi
 ### Pläne (Sparpläne, Umschichtungen)
 Ein Plan erzeugt automatisch Buchungen zum Fälligkeitstag, z. B. „monatlich 100 € in Fonds X am 1.“. Du wählst Art (Kauf, Verkauf, Umschichtung), Menge (Betrag, Stück oder Prozent), einmalig oder wiederkehrend und den Kurs (z. B. Schlusskurs desselben Tages). Automatisch erzeugte Buchungen stehen in der Übersicht unter **Zu bestätigende Buchungen**, bis du sie prüfst.
 
-## 9. Reiter Kurse & Import
+## 9. Reiter Import und Einstellungen
 
+### Reiter Import
 | Abschnitt | Schaltfläche | Zweck |
 |---|---|---|
-| **Kurse** | **Kurse jetzt abrufen** | Holt Kurse sofort. Sonst läuft der Abruf alle 3 Stunden von selbst. Eine zweite Quelle (Alpha Vantage) richtest du in den [Optionen](#10-optionen-der-integration) ein. |
+| **Kontoauszug importieren** | **Kontoauszug hochladen (PDF oder CSV)** | Der Hauptweg für Umsätze. Ablauf: [Kontoauszug importieren](#kontoauszug-importieren). |
+| | **Importprotokoll** | Jeder Import mit Zeit, **Datei(en)**, neuen Umsätzen, Dubletten und von dir gelöschten. **Rückgängig …** entfernt genau die Umsätze eines Imports (erst Vorschau, dann Bestätigung). Die Spalte „Datei(en)“ nennt die Quelldateien; **Details** zeigt je Datei Format (CSV, PDF mit erkanntem Layout), Zeitraum und Anzahl. Importe aus früheren Versionen zeigen „unbekannt“. |
+| **Kurse** | **Kurse jetzt abrufen** | Holt Kurse sofort. Sonst läuft der Abruf alle 3 Stunden von selbst. Beides geht nur, wenn die **Online-Kursabfrage** (Reiter Einstellungen) eingeschaltet ist (bei neuen Installationen zunächst aus; ausgeschaltet geht nichts ins Internet). Eine zweite Quelle (Alpha Vantage) richtest du in den [Optionen](#10-optionen-der-integration) ein. |
+| | **Kurse aus CSV-Datei …** | Kurshistorie aus einer CSV-Datei laden; du wählst die Position, siehst eine Vorschau und ordnest Datum- und Kursspalte zu. |
+| **Import** | **Probelauf / Importieren** | Für Fortgeschrittene: liest eine Importdatei `finanzcheck_import/import_plan.json` im HA-Konfigurationsordner. Für den Alltag nicht nötig. |
+
+### Reiter Einstellungen
+| Abschnitt | Schaltfläche | Zweck |
+|---|---|---|
+| **Regeln** | **Neue Regel** | Legt eine Regel von Hand an: „WENN der Text des Umsatzes … enthält (mehrere Begriffe mit `\|` für ODER), DANN ordne ihn dieser Kategorie oder diesem Fixposten zu“, gilt für Ausgaben, Einnahmen oder alle. Speichern ändert **keine vorhandenen Umsätze**. |
+| | **Bearbeiten / Löschen** (je Regel) | Regel ändern oder entfernen. Deine Regeln haben Vorrang vor den Standardregeln. |
+| | **Regeln neu anwenden** | Zuerst wählst du den **Zeitraum** (Vorlagen wie Heute, Aktueller Monat, Letztes Jahr, Alle Umsätze, oder **Benutzerdefiniert** mit zwei Kalendern und „Übernehmen“), dann **Ausführen**. Es folgt eine **Vorschau** mit aktueller und neuer Zuordnung je Umsatz und Häkchen (anfangs alle gewählt); **Ausgewählte ändern** wendet nur die gewählten an. Von Hand gesetzte Umsätze werden nie geändert. |
+| | Haken **Standardregeln für deutsche Händler verwenden** | Schaltet die mitgelieferten Zuordnungsregeln (REWE, Aldi, …) ein oder aus. Ausschalten, wenn du nicht in Deutschland bist oder nur eigene Regeln willst. |
+| **CSV-Profile** | **Umbenennen** / **Löschen** | Zeigt die gemerkten CSV-Zuordnungen (Name, Spalten, zuletzt genutzt; höchstens 10). Der Name ist anfangs der Dateiname und frei änderbar. **Löschen** vergisst eine Zuordnung, die nicht mehr stimmt; die nächste Datei mit diesen Spalten wird wieder automatisch erkannt. |
+| **Online-Kursabfrage** | Haken **Online-Kursabfrage verwenden** | Schaltet jeden Internetabruf von Kursen ein oder aus. |
 | **Einrichtung** | **Geführte Einrichtung** | Startet den Assistenten erneut (legt nur Neues an). |
 | | **Starterpaket (Kategorien) anlegen** | Ergänzt fehlende Standardkategorien. |
 | | **Demo-Daten laden / entfernen** | Nur bei leerer Installation möglich. |
 | | **Checkliste „Erste Schritte“ einblenden** | Holt die ausgeblendete Checkliste zurück. |
-| | Haken **Standardregeln für deutsche Händler verwenden** | Schaltet die mitgelieferten Zuordnungsregeln (REWE, Aldi, …) ein oder aus. Ausschalten, wenn du nicht in Deutschland bist oder nur eigene Regeln willst. |
+| **Daten exportieren** | **Alle Daten exportieren (ZIP)** | Lädt alle Daten als ZIP herunter: `finanzcheck.json` (alles) und je Tabelle eine CSV-Datei (Semikolon, UTF-8). Nicht verschlüsselt, sicher aufbewahren. Dasselbe in Automationen: Dienst `export_data` (schreibt nach `finanzcheck_export/` im HA-Konfigurationsordner). |
+| | **Aus Export wiederherstellen …** | Erst Vorschau, dann Bestätigung; ersetzt alle Daten, der jetzige Stand wird vorher gesichert. Siehe [Datenformat](DATENFORMAT.md). |
 | **Ansicht in Home Assistant** | **Dashboard-Vorlage anzeigen** | Fertige Dashboard-Konfiguration zum Kopieren. Siehe [Dashboard](DASHBOARD.md). |
 | | **Grafana einrichten** | Anleitung für Grafana. Siehe [Grafana](GRAFANA.md). |
-| **Statistik für Grafana** | **Statistik neu aufbauen** | Schreibt die Langzeitstatistik neu. Läuft sonst automatisch kurz nach jeder Änderung. |
-| **Import** | **Probelauf / Importieren** | Für Fortgeschrittene: liest eine Importdatei `finanzcheck_import/import_plan.json` im HA-Konfigurationsordner. Für den Alltag nicht nötig. |
+| **Wartung** | **Umbuchungen auf Konten verbuchen …** | Umbuchungen (z. B. Girokonto → Tagesgeld) ändern die Kontostände. Der Probelauf zeigt, was verbucht würde; „enthalten“ heißt, der Betrag steckt schon im eingetragenen Stand. |
+| | **Statistik neu aufbauen** | Schreibt die Langzeitstatistik neu. Läuft sonst automatisch kurz nach jeder Änderung. |
+
+In allen Fenstern stehen die Knöpfe unten rechts in einer Zeile: die Aktion, ganz rechts „Abbrechen“ bzw. „Schließen“.
 
 ## 10. Optionen der Integration
 
@@ -204,11 +217,11 @@ Einstellungen → Geräte & Dienste → **FinanzCheck** → **Konfigurieren**:
 ## 11. Typische Abläufe
 
 ### Kontoauszug importieren
-1. Reiter **Umsätze** → **Kontoauszug hochladen (PDF oder CSV)** und eine oder mehrere Dateien wählen (entweder nur PDF oder nur CSV).
-2. **PDF (VR-Banken):** FinanzCheck prüft streng, ob die Salden aufgehen und die Auszüge lückenlos anschließen. Bei Abweichung wird **nichts** gespeichert und der Grund angezeigt.
-3. **CSV (jede Bank):** Es öffnet sich **CSV-Import: Spalten zuordnen**. Prüfe die erste Zeilen-Vorschau und die automatisch erkannte Zuordnung (Datum, Betrag, Gegenseite, Verwendungszweck …). Korrigiere falsche Spalten, stelle ggf. **Datumsformat** und **Vorzeichen umkehren** ein, klicke **Neu prüfen** und dann **Importdatei erstellen + Probelauf**. Die Zuordnung wird für künftige Dateien gleicher Spaltenköpfe gemerkt.
+1. Reiter **Import** → **Kontoauszug hochladen (PDF oder CSV)** und eine oder mehrere Dateien wählen (entweder nur PDF oder nur CSV).
+2. **PDF (nur bekannte Layouts: VR-Banken, Sparkasse mit getrennten Spalten Soll/Haben):** PDF-Auszüge sind von Bank zu Bank und sogar zwischen Filialen derselben Bank verschieden aufgebaut; es lässt sich nicht zusichern, dass dein PDF gelesen wird. **Dein PDF wird nicht gelesen?** Schick uns ein anonymisiertes Muster als Issue (alle Namen, IBANs, Kontonummern, Beträge und Verwendungszwecke ersetzt, Aufbau und Spalten unverändert, nie ein echter Auszug); dann bauen wir den Leser für eine kommende Version. Wird es nicht erkannt, nutze die CSV (Export im Online-Banking) oder wandle das PDF mit einem Konverter in CSV um. FinanzCheck prüft streng, ob die Salden aufgehen und die Auszüge lückenlos anschließen. Bei Abweichung wird **nichts** gespeichert und der Grund angezeigt.
+3. **CSV (jede Bank):** Es öffnet sich **CSV-Import: Spalten zuordnen**. Prüfe die erste Zeilen-Vorschau und die automatisch erkannte Zuordnung (Datum, Betrag, Gegenseite, Verwendungszweck …). Korrigiere falsche Spalten, stelle ggf. **Datumsformat** und **Vorzeichen umkehren** ein, klicke **Neu prüfen** und dann **Importdatei erstellen + Probelauf**. Darunter listet **Erkannte Umsätze** alle Umsätze der Datei (bis 300) mit Datum, Betrag und Text, bevor etwas geschrieben wird. Die Zuordnung wird für künftige Dateien gleicher Spaltenköpfe gemerkt (verwalten unter Einstellungen → **CSV-Profile**). Sparkasse (CSV-CAMT, CSV-MT940) und VR-Banken werden meist ohne Eingriff erkannt. Zeilen, die als „vorgemerkt“ (noch nicht gebucht) gekennzeichnet sind, werden nicht importiert; die Meldung nennt die Anzahl, beim nächsten Export sind sie gebucht dabei. Fehlt die IBAN der Gegenseite, aber es gibt Kontonummer und BLZ, wird die IBAN daraus gebildet (nur für den Abgleich mit eigenen Konten).
 4. Der **Probelauf** zeigt, wie viele Umsätze neu sind. Doppelte erkennt FinanzCheck selbst. Erst **Jetzt importieren** speichert.
-5. Danach im Reiter Umsätze mit Filter **Offen** die nicht zugeordneten Umsätze durchgehen: Kategorie wählen oder über **Regel** eine dauerhafte Zuordnung anlegen.
+5. Danach im Reiter Umsätze mit Filter **Offen** die nicht zugeordneten Umsätze durchgehen: Kategorie wählen oder über **Regel** eine dauerhafte Zuordnung anlegen (für vorhandene Umsätze danach Einstellungen → **Regeln neu anwenden**).
 
 ### Neuen festen Posten anlegen (z. B. Streaming-Abo)
 Posten → **+ Neuer Posten** → Name, Kategorie, Betrag, Rhythmus, Fälligkeitstag → Speichern. Er erscheint sofort im Plan ab dem gewählten Monat.
@@ -234,14 +247,14 @@ Depot → **+ Neuer Plan** → Art *Kauf*, Position, Betrag, wiederkehrend, Tag 
 
 **Ich sehe FinanzCheck nicht in der Seitenleiste.** Du bist kein Administrator und nicht unter *Konfigurieren → Freigegebene Benutzer* ausgewählt.
 
-**Mein PDF-Auszug wird abgelehnt.** Die Prüfung ist absichtlich streng (Salden, Anschluss an den vorigen Auszug). Die Meldung nennt den Grund. Fehlt ein Auszug dazwischen, lade zuerst den fehlenden hoch. PDF wird bisher nur für VR-Banken gelesen; sonst CSV nutzen.
+**Mein PDF-Auszug wird abgelehnt.** Die Prüfung ist absichtlich streng (Salden, Anschluss an den vorigen Auszug). Die Meldung nennt den Grund. Fehlt ein Auszug dazwischen, lade zuerst den fehlenden hoch. PDF wird nur für bekannte Layouts gelesen (VR-Banken, Sparkasse mit Spalten Soll/Haben); sonst die CSV aus dem Online-Banking nutzen oder das PDF mit einem Konverter in CSV umwandeln.
 
 **Beim CSV-Import wird eine Spalte falsch erkannt.** Im Dialog die richtige Spalte wählen und **Neu prüfen**. Stehen Ausgaben positiv in der Datei, **Vorzeichen umkehren** anhaken.
 
 **Ein Fonds hat keinen Kurs.** In der Übersicht unter *Ohne Kurs* sichtbar. Im Reiter Depot an der Position **Kurs** (von Hand) oder **Kurse (CSV)** nutzen, oder die ISIN eintragen.
 
-**Die Werte in Grafana oder auf dem Dashboard stimmen nicht.** Unter *Kurse & Import* → **Statistik neu aufbauen**. Mit aktiven Demo-Daten wird keine Statistik geschrieben.
+**Die Werte in Grafana oder auf dem Dashboard stimmen nicht.** Unter *Einstellungen* → **Statistik neu aufbauen**. Mit aktiven Demo-Daten wird keine Statistik geschrieben.
 
-**Ich habe etwas falsch gelöscht oder geändert.** Bank-Umsätze lassen sich durch erneutes Hochladen wiederherstellen. Für alles andere hilft nur die Datensicherung. **Lege vor größeren Änderungen eine Kopie von `/config/.storage/finanzcheck.data` an.**
+**Ich habe etwas falsch gelöscht oder geändert.** Bank-Umsätze lassen sich durch erneutes Hochladen wiederherstellen. Für alles andere hilft nur die Datensicherung. Der Datenexport (*Einstellungen* → *Alle Daten exportieren*) ist **keine** Sicherung zum Zurückspielen, sondern eine lesbare Kopie deiner Daten (z. B. für Excel oder zum Wechsel des Programms). **Lege vor größeren Änderungen eine Kopie von `/config/.storage/finanzcheck.data` an.**
 
-**Wo liegen meine Daten?** Nur lokal in `/config/.storage/finanzcheck.data`. Nichts wird an einen Server gesendet, außer den Kursabrufen (ISIN/Symbol an Yahoo, OpenFIGI bzw. Alpha Vantage).
+**Wo liegen meine Daten?** Nur lokal in `/config/.storage/finanzcheck.data`. Nichts wird an einen Server gesendet, außer den Kursabrufen (ISIN/Symbol an Yahoo, OpenFIGI bzw. Alpha Vantage). Die Daten sind nicht verschlüsselt; Einzelheiten, Grenzen und Empfehlungen: [Datenschutz](DATENSCHUTZ.md).

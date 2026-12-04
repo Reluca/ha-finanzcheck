@@ -231,6 +231,28 @@ def fifo(txs: list[dict[str, Any]], last_price: float | None = None) -> dict[str
     }
 
 
+STALE_DAYS = 5  # älter als so viele Tage gilt der letzte Kurs einer gehaltenen Position als veraltet (Wochenende + Feiertage sind kein Alarm)
+
+
+def price_health(rows: list[dict[str, Any]], today: date, stale_days: int = STALE_DAYS) -> dict[str, list[dict[str, Any]]]:
+    """Gehaltene Positionen ohne Kurs ("missing": fehlen in Depotwert und Vermögen) und mit veraltetem Kurs ("stale"). `rows` wie `portfolio()["positions"]`."""
+    missing: list[dict[str, Any]] = []
+    stale: list[dict[str, Any]] = []
+    for r in rows:
+        if not r.get("units") or r["units"] <= 0:
+            continue
+        if r.get("last_price") is None:
+            missing.append({"id": r["id"], "name": r["name"]})
+            continue
+        try:
+            days = (today - date.fromisoformat(r["last_price_date"])).days
+        except (TypeError, ValueError):
+            continue
+        if days > stale_days:
+            stale.append({"id": r["id"], "name": r["name"], "date": r["last_price_date"], "days": days})
+    return {"missing": missing, "stale": stale}
+
+
 def _add(tot: dict[str, float], res: dict[str, Any]) -> None:
     tot["cost_basis"] += res["cost_basis"]
     tot["realized"] += res["realized"]

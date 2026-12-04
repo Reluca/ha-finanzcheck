@@ -239,7 +239,19 @@ update_rule:
 delete_rule:
   fields:
     id: {required: true, selector: {text: {}}}
-apply_rules: {}
+rename_csv_profile:
+  fields:
+    id: {required: true, selector: {text: {}}}
+    name: {required: true, selector: {text: {}}}
+delete_csv_profile:
+  fields:
+    id: {required: true, selector: {text: {}}}
+apply_rules:
+  fields:
+    dry_run: {default: false, selector: {boolean: {}}}
+    ids: {selector: {object: {}}}
+    date_from: {selector: {text: {}}}
+    date_to: {selector: {text: {}}}
 import_prices:
   fields:
     position: {required: true, selector: {text: {}}}
@@ -251,6 +263,10 @@ import_prices:
 set_default_rules:
   fields:
     enabled: {required: true, selector: {boolean: {}}}
+set_online_prices:
+  fields:
+    enabled: {required: true, selector: {boolean: {}}}
+export_data: {}
 apply_starter_pack:
   fields:
     names: {example: '["Lebensmittel", "Gehalt"]', selector: {object: {}}}
@@ -262,6 +278,11 @@ set_demo_data:
 dismiss_onboarding:
   fields:
     dismissed: {default: true, selector: {boolean: {}}}
+undo_import:
+  fields:
+    id: {required: true, selector: {text: {}}}
+    dry_run: {default: true, selector: {boolean: {}}}
+forget_deleted_bookings: {}
 import_bookings:
   fields:
     dry_run: {default: true, selector: {boolean: {}}}

@@ -43,7 +43,7 @@ sys.meta_path.insert(0, _Finder())
 pkg = types.ModuleType("fco")
 pkg.__path__ = [str(base)]
 sys.modules["fco"] = pkg
-for name in ("const", "rhythm", "depot", "accounts", "bookings", "series", "snapshot", "onboarding", "paneldata", "store"):
+for name in ("const", "migrations", "rhythm", "depot", "accounts", "bookings", "series", "snapshot", "onboarding", "paneldata", "store"):
     spec = importlib.util.spec_from_file_location(f"fco.{name}", base / f"{name}.py")
     mod = importlib.util.module_from_spec(spec)
     sys.modules[f"fco.{name}"] = mod

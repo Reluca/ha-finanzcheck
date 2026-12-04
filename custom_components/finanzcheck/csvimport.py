@@ -18,7 +18,7 @@ from typing import Any
 
 from .bankstatement import assign_unique_keys, booking_key
 
-FIELDS = ("date", "valuta", "amount", "debit", "credit", "sign", "type", "counterparty", "payee", "payer", "purpose", "iban")
+FIELDS = ("date", "valuta", "amount", "debit", "credit", "sign", "type", "counterparty", "payee", "payer", "purpose", "iban", "account", "bankcode", "status")
 FIELD_LABELS = {
     "date": "Buchungsdatum",
     "valuta": "Wertstellung (optional)",
@@ -32,6 +32,9 @@ FIELD_LABELS = {
     "payer": "Auftraggeber/Zahler (bei Einnahmen)",
     "purpose": "Verwendungszweck",
     "iban": "IBAN Gegenseite",
+    "account": "Kontonummer Gegenseite (ohne IBAN)",
+    "bankcode": "Bankleitzahl Gegenseite (ohne IBAN)",
+    "status": "Status (vorgemerkt/gebucht)",
 }
 REQUIRED_ANY = ("amount", "debit", "credit")  # mindestens eine davon muss zugeordnet sein
 MAX_PREAMBLE = 40
@@ -54,7 +57,12 @@ ALIASES: dict[str, tuple[str, ...]] = {
     "payer": ("zahlungspflichtiger", "auftraggeber", "payer", "zahler", "auftraggebername"),
     "purpose": ("verwendungszweck", "zweck", "beschreibung", "description", "reference", "referenz", "details", "mitteilung", "memo", "paymentreference", "buchungsdetails"),
     "iban": ("iban", "kontonummeriban", "ibanzahlungsbeteiligter", "ibanempfaenger", "beguenstigteriban", "counterpartyiban", "gegenkonto", "zahlungsbeteiligteriban"),
+    "account": ("kontonummer", "kontonr", "ktonr"),
+    "bankcode": ("blz", "bankleitzahl"),
+    "status": ("status", "info", "buchungsstatus", "umsatzstatus"),
 }
+# Umsätze mit diesem Status sind noch nicht endgültig gebucht und werden nicht importiert (sie ändern sich meist noch)
+PENDING = ("vorgemerkt", "pending", "reserviert", "ausstehend", "nichtgebucht")
 
 
 def fold(text: str) -> str:
@@ -112,6 +120,9 @@ def detect_mapping(header: list[str]) -> dict[str, Any]:
                     out[field] = idx
                     used.add(idx)
                     break
+    if "amount" in out:
+        out.pop("debit", None)
+        out.pop("credit", None)
     return out
 
 
@@ -213,6 +224,17 @@ def _counterparty(row: list[str], fields: dict[str, Any], amount: float) -> str:
     return re.sub(r"\s+", " ", name).strip()
 
 
+def iban_from_bank(account: str, bankcode: str) -> str | None:
+    """Deutsche IBAN aus Kontonummer und Bankleitzahl (DE + Prüfziffer + 8 Stellen BLZ + 10 Stellen Konto). Für wenige Banken mit
+    Sonderregeln stimmt das Ergebnis nicht; es dient nur dem Abgleich mit eigenen Konten und der Erkennung."""
+    a, b = re.sub(r"\D", "", account or ""), re.sub(r"\D", "", bankcode or "")
+    if not a or len(a) > 10 or len(b) != 8:
+        return None
+    bban = b + a.zfill(10)
+    check = 98 - int(bban + "131400") % 97  # D=13, E=14, Prüfziffer 00
+    return f"DE{check:02d}{bban}"
+
+
 def _clean_iban(v: str) -> str | None:
     c = re.sub(r"\s+", "", v or "").upper()
     return c if re.fullmatch(r"[A-Z]{2}\d{2}[A-Z0-9]{10,30}", c) else None
@@ -225,12 +247,16 @@ def convert(rows: list[list[str]], header_row: int, fields: dict[str, Any], opti
     out: list[dict[str, Any]] = []
     problems: list[str] = []
     skipped = 0
+    pending = 0
     for n, row in enumerate(rows[header_row + 1 :], start=header_row + 2):
         if not any(row):
             continue
         d = parse_date(_cell(row, fields.get("date")), order)
         if d is None:
             skipped += 1  # Fußzeilen, Zwischensummen u. Ä.
+            continue
+        if "status" in fields and any(p in fold(_cell(row, fields["status"])) for p in PENDING):
+            pending += 1
             continue
         amount: float | None = None
         if "amount" in fields:
@@ -259,11 +285,24 @@ def convert(rows: list[list[str]], header_row: int, fields: dict[str, Any], opti
             "type": re.sub(r"\s+", " ", _cell(row, fields.get("type"))).strip(),
             "counterparty": _counterparty(row, fields, amount),
             "purpose": re.sub(r"\s+", " ", _cell(row, fields.get("purpose"))).strip(),
-            "iban": _clean_iban(_cell(row, fields.get("iban"))),
+            "iban": _clean_iban(_cell(row, fields.get("iban")))
+            or iban_from_bank(_cell(row, fields.get("account")), _cell(row, fields.get("bankcode"))),
         }
         b["key"] = booking_key(b)
         out.append(b)
-    return {"bookings": out, "problems": problems, "skipped": skipped}
+    return {"bookings": out, "problems": problems, "skipped": skipped, "pending": pending}
+
+
+LISTING_MAX = 300
+
+
+def listing(bookings: list[dict[str, Any]]) -> list[list[Any]]:
+    """Alle erkannten Umsätze für die Vorschau im Dialog: [Datum, Betrag, Text] (Text: Art, Gegenseite, Zweck; gekürzt)."""
+    out = []
+    for b in bookings[:LISTING_MAX]:
+        text = " · ".join(x for x in (b.get("type"), b.get("counterparty"), b.get("purpose")) if x)
+        out.append([b["date"], b["amount"], text[:90]])
+    return out
 
 
 def analyse(data: bytes, mapping: dict[str, Any] | None = None, profiles: list[dict[str, Any]] | None = None) -> dict[str, Any]:
@@ -295,7 +334,7 @@ def analyse(data: bytes, mapping: dict[str, Any] | None = None, profiles: list[d
         problems.append("Es ist keine Spalte für das Buchungsdatum zugeordnet.")
     if not any(f in fields for f in REQUIRED_ANY):
         problems.append("Es ist keine Spalte für den Betrag (oder Soll/Haben) zugeordnet.")
-    conv = {"bookings": [], "problems": [], "skipped": 0}
+    conv = {"bookings": [], "problems": [], "skipped": 0, "pending": 0}
     if not problems:
         conv = convert(rows, hrow, fields, options)
         problems += conv["problems"][:10]
@@ -317,7 +356,9 @@ def analyse(data: bytes, mapping: dict[str, Any] | None = None, profiles: list[d
         "signature": sig,
         "preview": rows[hrow + 1 : hrow + 6],
         "count": len(bk),
+        "listing": listing(bk),
         "skipped": conv["skipped"],
+        "pending": conv["pending"],
         "von": min((b["date"] for b in bk), default=None),
         "bis": max((b["date"] for b in bk), default=None),
         "summe": round(sum(b["amount"] for b in bk), 2),
@@ -337,6 +378,7 @@ def build_import(
     zusammengeführt (payload None). `analysis` enthält Spalten, Zuordnung und Vorschau der ersten Datei für die Oberfläche.
     """
     problems: list[str] = []
+    hinweise: list[str] = []
     reports: list[dict[str, Any]] = []
     bookings: list[dict[str, Any]] = []
     analysis: dict[str, Any] | None = None
@@ -350,6 +392,8 @@ def build_import(
         reports.append({"datei": name, "von": a["von"], "bis": a["bis"], "anzahl": a["count"], "anfangssaldo": None,
                         "endsaldo": None, "saldo_ok": None, "anschluss_ok": None, "format": "csv"})
         bookings.extend(a["bookings"])
+        if a.get("pending"):
+            hinweise.append(f"{name}: {a['pending']} vorgemerkte Umsätze übersprungen (noch nicht endgültig gebucht, beim nächsten Export dabei)")
     assign_unique_keys(bookings)
     payload = None
     if not problems and reports:
@@ -362,5 +406,5 @@ def build_import(
             "statements": [r for r in old_statements if r.get("datei") not in known] + reports,
             "bookings": [b for b in old_bookings if b["key"] not in have] + bookings,
         }
-    return {"statements": reports, "problems": problems, "hinweise": [], "new": len(bookings), "payload": payload,
+    return {"statements": reports, "problems": problems, "hinweise": hinweise, "new": len(bookings), "payload": payload,
             "analysis": analysis, "format": "csv"}

@@ -195,5 +195,40 @@ class FifoSinceTests(unittest.TestCase):
         self.assertEqual(out2["totals"]["unrealized"], 70.0)  # ohne Startdatum: echte Kosten 50
 
 
+
+class PriceHealthTests(unittest.TestCase):
+    """T-033: fehlende und veraltete Kurse werden gemeldet, nie als 0 gewertet."""
+
+    TODAY = date(2026, 12, 3)
+
+    def rows(self, *specs):
+        return [{"id": i, "name": n, "units": u, "last_price": p, "last_price_date": dt} for i, n, u, p, dt in specs]
+
+    def test_missing_price_is_reported_and_not_valued_as_zero(self):
+        txs = [tx("buy", 10, 5.0, "2026-01-01", pos="A")]
+        res = d.portfolio({"A": {"name": "Aktie A"}}, txs, {})
+        row = res["positions"][0]
+        self.assertIsNone(row["value"])  # kein Wert statt 0
+        self.assertIsNone(row["unrealized"])
+        health = d.price_health(res["positions"], self.TODAY)
+        self.assertEqual(health["missing"], [{"id": "A", "name": "Aktie A"}])
+        self.assertEqual(health["stale"], [])
+
+    def test_stale_threshold(self):
+        rows = self.rows(("a", "Frisch", 1, 1.0, "2026-12-02"), ("b", "Wochenende", 1, 1.0, "2026-11-28"),
+                         ("c", "Alt", 1, 1.0, "2026-11-27"), ("d", "Sehr alt", 1, 1.0, "2026-10-01"))
+        h = d.price_health(rows, self.TODAY)
+        self.assertEqual([x["id"] for x in h["stale"]], ["c", "d"])
+        self.assertEqual(h["stale"][0]["days"], 6)
+        self.assertEqual(h["missing"], [])
+
+    def test_positions_without_holding_are_ignored(self):
+        rows = self.rows(("a", "Verkauft", 0, None, None), ("b", "Leer", None, None, None), ("c", "Alt", 0, 1.0, "2020-01-01"))
+        self.assertEqual(d.price_health(rows, self.TODAY), {"missing": [], "stale": []})
+
+    def test_bad_date_does_not_crash(self):
+        rows = self.rows(("a", "Kaputt", 1, 1.0, "gestern"), ("b", "Ohne Datum", 1, 1.0, None))
+        self.assertEqual(d.price_health(rows, self.TODAY), {"missing": [], "stale": []})
+
 if __name__ == "__main__":
     unittest.main()

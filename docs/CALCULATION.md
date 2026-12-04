@@ -30,7 +30,7 @@ Each imported booking is checked in this order; the first hit wins:
 3. **Your rules** with "only if no item matches", then the **default rules** (can be switched off with the `set_default_rules` service).
 4. Otherwise **"Other expenses"** (amount < 0) or **"Other income"**.
 
-Assignments you set by hand (lock) and manually entered bookings are never overwritten by a later re-assignment (`apply_rules`).
+Assignments you set by hand (lock) are never overwritten by a later re-assignment (`apply_rules`). Manually entered bookings without a chosen category, however, are assigned by the rules (when added and on “Re-apply rules”); if you choose a category when adding, it counts as set by hand. “Re-apply rules” can be limited to a period and shows a preview first; saving a rule does not change existing bookings.
 A negative amount is spending. Refunds reduce the category's spending.
 
 **Duplicates:** A booking has a key made of date, amount, type, counterparty and purpose. Keys that already exist are skipped on import;

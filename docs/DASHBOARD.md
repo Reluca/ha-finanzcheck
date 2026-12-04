@@ -13,7 +13,7 @@ eigenen Home-Assistant-Dashboard sehen will, kann die mitgelieferte Vorlage verw
 
 ## Dashboard-Vorlage
 
-1. Im Panel den Reiter **Kurse & Import** öffnen, Abschnitt **Ansicht in Home Assistant** → **Dashboard-Vorlage anzeigen**.
+1. Im Panel den Reiter **Einstellungen** öffnen, Abschnitt **Ansicht in Home Assistant** → **Dashboard-Vorlage anzeigen**.
    Die Vorlage wird dort mit den **echten Entitäts-IDs deiner Installation** erzeugt (die IDs hängen von der Sprache bei der Installation ab) und in der
    Sprache deines Benutzers beschriftet. Deshalb gibt es keine feste Datei im Repository.
 2. **In Zwischenablage kopieren**.

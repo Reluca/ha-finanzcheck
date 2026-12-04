@@ -15,6 +15,7 @@ const enPatterns = () => Object.entries(EN).filter(([k]) => k.includes("{")).map
   const rx = new RegExp("^" + k.replace(/[.*+?^$()|[\]\\]/g, "\\$&").replace(/\{(\w+)\}/g, (_, n) => { names.push(n); return "([\\s\\S]+?)"; }) + "$");
   return [rx, names, v];
 });
+const STALE_DAYS = 5;  // wie depot.STALE_DAYS (Server)
 const trText = (txt, capture = false) => {
   if (LANG === "de" || !txt) return txt;
   const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(txt), core = m[2];
@@ -154,6 +155,12 @@ td input{width:110px;text-align:right}.chip{display:inline-block;font-size:11px;
 .modal label{display:block;font-size:12px;color:var(--secondary-text-color);margin-top:10px}.modal input:not([type=checkbox]),.modal select,.modal textarea{width:100%;box-sizing:border-box;margin-top:3px}
 .yaml{width:100%;box-sizing:border-box;font-family:monospace;font-size:12px;background:var(--card-background-color,transparent);color:var(--primary-text-color);border:1px solid var(--divider-color);border-radius:6px;padding:8px}
 .modal .hint{font-size:11px;color:var(--secondary-text-color)}.err{color:var(--error-color,#c62828);font-size:13px;margin-top:8px}
+.modal.rp{width:min(540px,100%)}.modal.rp.wide{width:min(880px,100%)}.rp-sel{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0 4px}.rp-sel .rp-badge{display:inline-flex;gap:4px;white-space:nowrap}.rp-sel .b{margin-left:auto}.rp-body{display:flex;flex-wrap:wrap;gap:16px;margin-top:10px}.rp-pre{display:flex;flex-direction:column;gap:6px;width:210px;max-width:100%}.rp-pre .b{margin:0;padding:8px 10px;text-align:left;font-size:13px}.rp-pre .b.on{background:var(--primary-color);color:var(--text-primary-color,#fff);border-color:var(--primary-color)}
+.rp-cal{flex:1;min-width:270px;max-width:420px}.rp-head{display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap}.rp-badge{background:var(--primary-color);color:var(--text-primary-color,#fff);border-radius:12px;padding:2px 10px;font-size:12px}.rp-nav{display:flex;gap:6px;align-items:center;margin-bottom:6px}.rp-nav select{flex:1}
+.rp-grid{display:grid;grid-template-columns:repeat(8,1fr);gap:2px;text-align:center;font-size:12px}.rp-grid .wk{background:var(--divider-color);color:var(--secondary-text-color);border-radius:4px;padding:6px 0}.rp-grid .dh{font-weight:600;color:var(--secondary-text-color);padding:6px 0}
+.rp-d{border:0;background:none;color:var(--primary-text-color);padding:6px 0;border-radius:6px;cursor:pointer;font:inherit}.rp-d.o{color:var(--secondary-text-color);opacity:.55}.rp-d.in{background:color-mix(in srgb,var(--primary-color) 22%,transparent)}.rp-d.s,.rp-d.e{background:var(--primary-color);color:var(--text-primary-color,#fff);font-weight:700;opacity:1}.rp-d.t{outline:2px solid var(--warning-color,#ff9800);outline-offset:-2px}.rp-d:hover{outline:1px solid var(--primary-color)}
+.bar.foot{justify-content:flex-end;flex-wrap:wrap;margin-top:14px}
+.b.ok{background:var(--success-color,#2e7d32);color:#fff;border-color:transparent}
 .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--primary-text-color);color:var(--card-background-color);padding:9px 16px;border-radius:8px;z-index:30;font-size:13px;max-width:90%}
 .toast.bad{background:var(--error-color,#c62828);color:#fff}pre{white-space:pre-wrap;font-size:12px}
 tr.sum td{font-weight:700;border-top:2px solid var(--divider-color);background:var(--secondary-background-color,transparent)}
@@ -207,6 +214,21 @@ class FinanzCheckPanel extends HTMLElement {
   catOptionsNew(blank = "") { return [...(blank ? [["", blank]] : []), ...this.catOptions(), [NEW_CAT, NEW_CAT_LABEL]]; }
   catOptions() { return Object.entries(this.D.categories).filter(([, c]) => !c.archived).sort((a, b) => a[1].name.localeCompare(b[1].name)).map(([id, c]) => [id, `${c.name} (${DIRS[c.direction] || c.direction})`]); }
 
+  /* Hinweis auf fehlende, veraltete und beim letzten Abruf nicht gelieferte Kurse (nie stillschweigend als 0 werten) */
+  priceNotice() {
+    const h = this.D?.price_health;
+    if (!h) return "";
+    const nameOf = (id) => this.D.positions[id]?.name || id;
+    const missing = h.missing || [], stale = h.stale || [];
+    const gone = new Set(missing.map((x) => x.id));
+    const failed = Object.keys(h.last_run?.failed || {}).filter((id) => this.D.positions[id] && !this.D.positions[id].archived && !gone.has(id));
+    const rows = [];
+    if (missing.length) rows.push(`Kein Kurs, die Position fehlt in Depotwert und Vermögen: ${missing.map((x) => x.name).join(", ")}. Kurs unter „Depot“ von Hand oder per CSV setzen.`);
+    if (stale.length) rows.push(`Kurs veraltet (älter als ${STALE_DAYS} Tage): ${stale.map((x) => x.name).join(", ")}. Online-Abruf prüfen oder Kurs von Hand oder per CSV setzen.`);
+    if (failed.length) rows.push(`Beim letzten Kursabruf (${dateDe(String(h.last_run.time).slice(0, 10))} ${String(h.last_run.time).slice(11, 16)}) kam kein neuer Kurs für: ${failed.map(nameOf).join(", ")}. Es gilt der letzte bekannte Kurs.`);
+    return rows.length ? `<div class="card banner"><b>Kurs-Hinweis</b>${rows.map((r) => `<div>${esc(r)}</div>`).join("")}</div>` : "";
+  }
+
   /* ---------- Rendering ---------- */
   render() {
     const keep = this.scrollTop;
@@ -214,11 +236,11 @@ class FinanzCheckPanel extends HTMLElement {
     if (this._error) body = `<div class="card"><b>Fehler beim Laden:</b> ${esc(this._error)}<br>${btn("Neu laden", "reload", {}, "p")}</div>`;
     else if (!this.D) body = '<div class="muted">Lade …</div>';
     else body = this["tab_" + this._tab]();
-    const tabs = [["overview", "Übersicht"], ["month", "Monat"], ["bookings", "Umsätze"], ["items", "Posten"], ["depot", "Depot"], ["accounts", "Konten"], ["tools", "Kurse & Import"]];
+    const tabs = [["overview", "Übersicht"], ["month", "Monat"], ["bookings", "Umsätze"], ["items", "Posten"], ["depot", "Depot"], ["accounts", "Konten"], ["import", "Import"], ["tools", "Einstellungen"]];
     const demo = this.D?.onboarding?.demo ? `<div class="card banner"><b>Demo-Daten aktiv.</b> Alles hier ist erfunden. Die Langzeitstatistik (Grafana) wird solange nicht beschrieben. ${btn("Demo-Daten entfernen", "demo-off", {}, "d")}</div>` : "";
     this.shadowRoot.innerHTML = trHtml(`<style>${CSS}</style><div class="wrap"><h1>FinanzCheck</h1>${demo}
       <div class="tabs">${tabs.map(([k, l]) => `<button class="tab ${this._tab === k ? "on" : ""}" data-act="tab" data-tab="${k}">${l}</button>`).join("")}
-      <span style="flex:1"></span>${btn("↻ Neu laden", "reload")}</div>${body}</div>`);
+      <span style="flex:1"></span>${btn("↻ Neu laden", "reload")}</div>${this.D && (this._tab === "overview" || this._tab === "depot") ? this.priceNotice() : ""}${body}</div>`);
     this.scrollTop = keep;
   }
 
@@ -239,7 +261,6 @@ class FinanzCheckPanel extends HTMLElement {
       <h2>Vermögensverlauf</h2>${lineChart(this.D.history.net_worth)}
       <h2>Depot nach Inhaber</h2>${table([["Inhaber"], ["Wert", "r"], ["Einstand", "r"], ["Gewinn/Verlust", "r"]], owners)}
       <h2>Depot nach Depot</h2>${table([["Depot"], ["Inhaber"], ["Wert", "r"], ["Einstand", "r"], ["Gewinn/Verlust", "r"]], depots)}
-      ${noPrice.length ? `<h2>Ohne Kurs</h2><div class="muted">${noPrice.map((x) => esc(x.name)).join(", ")} – Kurs unter „Depot“ von Hand setzen.</div>` : ""}
       <div class="muted">Letzter Kurs: ${esc(dateDe(s.price_date))}${s.price_live_count ? ` – ${s.price_live_count} Zwischenstände (live bis ${esc(s.price_live_time)} Uhr), Schlusskurs folgt nach Handelsschluss` : ""}</div>`;
   }
 
@@ -258,7 +279,7 @@ class FinanzCheckPanel extends HTMLElement {
     if (o.steps.every((x) => x.done)) return "";
     return `<div class="card banner"><h2 style="margin-top:0">Erste Schritte</h2>
       <ul class="steps">${o.steps.map((x) => `<li class="${x.done ? "done" : ""}"><span class="ok">${x.done ? "✓" : "○"}</span><span>${esc(x.label)}</span>${x.done ? "" : btn("Öffnen", "goto", { id: x.tab })}</li>`).join("")}</ul>
-      <div class="bar">${btn("Assistent starten", "wizard", {}, "p")}${btn("Ausblenden", "onb-dismiss")}<span class="muted">Unter „Kurse & Import“ → Einrichtung wieder einblendbar.</span></div></div>`;
+      <div class="bar">${btn("Assistent starten", "wizard", {}, "p")}${btn("Ausblenden", "onb-dismiss")}<span class="muted">Unter „Einstellungen“ → Einrichtung wieder einblendbar.</span></div></div>`;
   }
   /* ---------- Geführte Einrichtung ---------- */
   static WIZ = [["categories", "Kategorien"], ["accounts", "Konten"], ["depot", "Depot"], ["positions", "Positionen und Anfangsbestände"], ["items", "Feste Posten"], ["bookings", "Kontoumsätze"]];
@@ -327,7 +348,7 @@ class FinanzCheckPanel extends HTMLElement {
         const pos = await this.call("add_position", { name: v.name, depot: v.depot, ...(v.isin ? { isin: v.isin } : {}), ...(hist !== null ? { hist_pnl: hist } : {}) });
         await this.call("add_transaction", { position: pos.id, date: v.date, side: "buy", units, price });
         await this.call("set_price", { position: pos.id, date: v.date, price });
-        if (v.isin) {
+        if (v.isin && this.D.online_prices) {
           try { const r = await this.call("refresh_prices", { position: pos.id }); this.toast(Object.values(r.report || {})[0] || "Kurse abgerufen"); } catch (e) { /* Kurs später oder von Hand */ }
         }
       } });
@@ -355,7 +376,7 @@ class FinanzCheckPanel extends HTMLElement {
     const o = this.D?.onboarding;
     this._tab = "overview"; this.render();  // zuerst neu zeichnen, sonst verschwindet das Fenster gleich wieder
     this.showInfo(early ? "Assistent beendet" : "Einrichtung abgeschlossen", `<ul class="steps">${(o?.steps || []).map((x) => `<li class="${x.done ? "done" : ""}"><span class="ok">${x.done ? "✓" : "○"}</span><span>${esc(x.label)}</span></li>`).join("")}</ul>
-      <div class="muted">Offene Punkte findest du jederzeit in der Checkliste „Erste Schritte“ auf der Übersicht. Den Assistenten kannst du unter „Kurse & Import“ → Einrichtung erneut starten; er legt nur neue Einträge an und ändert nichts Vorhandenes.</div>`);
+      <div class="muted">Offene Punkte findest du jederzeit in der Checkliste „Erste Schritte“ auf der Übersicht. Den Assistenten kannst du unter „Einstellungen“ → Einrichtung erneut starten; er legt nur neue Einträge an und ändert nichts Vorhandenes.</div>`);
   }
   do_goto(tab) { this._tab = tab; this.render(); }
   async do_starter_pack() {
@@ -492,8 +513,6 @@ class FinanzCheckPanel extends HTMLElement {
       (b.counterparty ? btn("Regel", "booking-rule", { id }) : "") + btn("Bearbeiten", "booking-edit", { id }) + btn("Löschen", "booking-del", { id }, "d")]);
     const card = (k, v) => `<div class="card"><div class="k">${esc(k)}</div><div class="v">${v}</div></div>`;
     const catRows = Object.entries(ov.by_category).sort((a, b) => b[1].sum - a[1].sum).map(([id, c]) => [esc(id === "-" ? "ohne Kategorie" : catName(id)), String(c.count), eur(c.sum)]);
-    const ruleRows = Object.entries(this.D.rules).map(([id, r]) => [esc(r.pattern), esc(r.category ? catName(r.category) : ""), esc(r.item ? (this.D.items[r.item]?.name || "") : ""),
-      esc(r.sign === "out" ? "Ausgaben" : r.sign === "in" ? "Einnahmen" : "alle"), btn("Löschen", "rule-del", { id }, "d")]);
     const dflt = month === ymNow() ? todayIso() : month + "-01";
     return `<div class="bar">${this.pager()}<label>Monat <input type="month" data-act="month" value="${esc(month)}"></label>
       <label>Anzeige <select data-act="bfilter">${Object.entries(filters).map(([k, v]) => `<option value="${k}" ${k === f ? "selected" : ""}>${esc(v[0])}</option>`).join("")}</select></label>
@@ -505,10 +524,7 @@ class FinanzCheckPanel extends HTMLElement {
         <select id="q_cat" data-prev="">${opts("")}</select><select id="q_dir"><option value="expense">Ausgabe</option><option value="income">Einnahme</option></select>
         ${btn("Hinzufügen", "booking-quick", {}, "p")}</div>
       <h2>Laufende Ausgaben und Einnahmen nach Kategorie</h2>${table([["Kategorie"], ["Anzahl", "r"], ["Summe", "r"]], catRows)}
-      <h2>Umsätze</h2>${table([["Datum", "", "date"], ["Gegenseite / Beschreibung", "", "who"], ["Verwendungszweck", "", "purpose"], ["Betrag", "r", "amount"], ["Kategorie / Posten", "", "cat"], ["Herkunft", "", "src"], [""]], table_rows, { act: "bsort", key: bs.key, dir: bs.dir })}
-      <h2>Kontoauszug und Werkzeuge</h2><div class="bar">${btn("Kontoauszug hochladen (PDF oder CSV)", "upload-pdf", {}, "p")}${btn("Regeln neu anwenden", "rules-apply")}${btn("Umbuchungen auf Konten verbuchen …", "transfers-dry")}
-        ${btn("Import der hochgeladenen Datei: Probelauf", "bimport-dry")}<span class="muted">PDF (VR-Bank): streng geprüft, die Salden müssen aufgehen. CSV (jede Bank): Spalten werden erkannt und lassen sich zuordnen. Danach folgt gleich der Probelauf.</span></div>
-      <h2>Eigene Regeln</h2>${table([["Wenn der Text enthält"], ["Kategorie"], ["Posten"], ["gilt für"], [""]], ruleRows)}`;
+      <h2>Umsätze</h2>${table([["Datum", "", "date"], ["Gegenseite / Beschreibung", "", "who"], ["Verwendungszweck", "", "purpose"], ["Betrag", "r", "amount"], ["Kategorie / Posten", "", "cat"], ["Herkunft", "", "src"], [""]], table_rows, { act: "bsort", key: bs.key, dir: bs.dir })}`;
   }
 
   tab_accounts() {
@@ -523,18 +539,113 @@ class FinanzCheckPanel extends HTMLElement {
       ${table([["Konto"], ["Bank"], ["Inhaber"], ["Art"], ["Nummer"], ["Stand", "r"], ["Stand vom"], ["Änderung", "r"], ["Verlauf"], [""]], rows)}`;
   }
 
-  tab_tools() {
+  tab_import() {
     const noPrice = this.D.portfolio.positions.filter((x) => x.units > 0 && x.last_price === null).map((x) => esc(x.name));
-    return `<h2>Kurse</h2><div class="bar">${btn("Kurse jetzt abrufen", "refresh", {}, "p")}<span class="muted">Automatisch alle 3 Stunden (Aktien und ETFs tagsüber live, Fonds einmal täglich als Schlusskurs). Zweite Quelle: Alpha-Vantage-Schlüssel in den Optionen der Integration. Fonds ohne Online-Kurs: im Reiter Depot „Kurse (CSV)“ an der Position. Letzter Kurs: ${esc(dateDe(this.D.snapshot.price_date))}${this.D.snapshot.price_live_count ? `, ${this.D.snapshot.price_live_count} live` : ""}</span></div>
+    return `<h2>Kontoauszug importieren</h2><div class="bar">${btn("Kontoauszug hochladen (PDF oder CSV)", "upload-pdf", {}, "p")}${btn("Import der hochgeladenen Datei: Probelauf", "bimport-dry")}
+      <span class="muted">CSV (jede Bank, empfohlen): Spalten werden erkannt und lassen sich zuordnen. PDF nur für bekannte Layouts (VR-Banken, Sparkasse mit Spalten Soll/Haben), streng geprüft: die Salden müssen aufgehen. PDF-Auszüge sind von Bank zu Bank und von Filiale zu Filiale verschieden aufgebaut; wird deines nicht erkannt, nutze CSV oder wandle das PDF mit einem Konverter in CSV um. Danach folgt gleich der Probelauf.</span></div>
+      ${this.importLogHtml()}
+      <h2>Kurse importieren</h2><div class="bar">${btn("Kurse jetzt abrufen", "refresh", {}, "p")}${btn("Kurse aus CSV-Datei …", "price-csv-pick")}<span class="muted">Automatisch alle 3 Stunden (Aktien und ETFs tagsüber live, Fonds einmal täglich als Schlusskurs). Zweite Quelle: Alpha-Vantage-Schlüssel in den Optionen der Integration. Fonds ohne Online-Kurs: „Kurse aus CSV-Datei …“ oder im Reiter Depot „Kurse (CSV)“ an der Position. Letzter Kurs: ${esc(dateDe(this.D.snapshot.price_date))}${this.D.snapshot.price_live_count ? `, ${this.D.snapshot.price_live_count} live` : ""}</span></div>
       ${noPrice.length ? `<div class="muted">Ohne Kurs: ${noPrice.join(", ")}</div>` : ""}
+      <h2>Import</h2><div class="bar">${btn("Probelauf", "import-dry")}${btn("Importieren", "import-real", {}, "d")}
+      <span class="muted">Nur für fertige Importpläne: liest <code>finanzcheck_import/import_plan.json</code> im HA-Konfigurationsordner (der Probelauf schreibt nichts). Kontoauszüge importierst du im Reiter „Import“ mit „Kontoauszug hochladen“.</span></div>`;
+  }
+  do_price_csv_pick() {
+    const pos = this.D.portfolio.positions.filter((x) => x.units > 0 || x.units === 0);
+    if (!pos.length) { this.toast("Noch keine Positionen im Depot angelegt."); return; }
+    this.openForm({ title: "Kurse aus CSV-Datei", submit: "Datei wählen …", fields: [{ n: "pos", l: "Für welche Position?", t: "select", v: pos[0].id, o: pos.map((x) => [x.id, x.name]) }],
+      onSubmit: async (v) => { this.do_price_csv(v.pos); } });
+  }
+
+  tab_tools() {
+    const ruleRows = Object.entries(this.D.rules).filter(([, r]) => !r.archived).map(([id, r]) => [esc(r.pattern), esc(r.category ? this.catName(r.category) : ""), esc(r.item ? (this.D.items[r.item]?.name || "") : ""),
+      esc(r.sign === "out" ? "Ausgaben" : r.sign === "in" ? "Einnahmen" : "alle"), btn("Bearbeiten", "rule-edit", { id }) + btn("Löschen", "rule-del", { id }, "d")]);
+    return `<h2>Regeln</h2><div class="bar">${btn("Neue Regel", "rule-new", {}, "p")}${btn("Regeln neu anwenden", "rules-apply")}
+      <label style="margin-left:12px"><input type="checkbox" data-act="default-rules" ${this.D.default_rules !== false ? "checked" : ""}> Standardregeln für deutsche Händler verwenden</label></div>
+      ${table([["Wenn der Text enthält"], ["Kategorie"], ["Posten"], ["gilt für"], [""]], ruleRows)}
+      <div class="muted">Mehrere Begriffe trennst du mit | (oder). Deine Regeln haben Vorrang vor den Standardregeln; von Hand gesetzte Kategorien werden nie überschrieben.</div>
+      ${this.csvProfilesHtml()}
+      <h2>Online-Kursabfrage</h2><div class="bar"><label><input type="checkbox" data-act="online-prices" ${this.D.online_prices ? "checked" : ""}> Online-Kursabfrage verwenden (Yahoo, OpenFIGI, optional Alpha Vantage)</label>
+      <span class="muted">Ausgeschaltet geht nichts ins Internet; Kurse dann von Hand oder per CSV eintragen. Was gesendet wird: „docs/DATENSCHUTZ.md“ im Repository.</span></div>
       <h2>Einrichtung</h2><div class="bar">${btn("Geführte Einrichtung", "wizard", {}, "p")}${btn("Starterpaket (Kategorien) anlegen", "starter-pack")}${this.D.onboarding?.demo ? btn("Demo-Daten entfernen", "demo-off", {}, "d") : btn("Demo-Daten laden", "demo-on")}${this.D.onboarding?.dismissed ? btn("Checkliste „Erste Schritte“ einblenden", "onb-show") : ""}
-      <label style="margin-left:12px"><input type="checkbox" data-act="default-rules" ${this.D.default_rules !== false ? "checked" : ""}> Standardregeln für deutsche Händler verwenden</label>
       <span class="muted">Das Starterpaket legt fehlende Kategorien an und ändert vorhandene nicht. Demo-Daten gehen nur in einer leeren Installation.</span></div>
+      <h2>Daten exportieren</h2><div class="bar">${btn("Alle Daten exportieren (ZIP)", "export")}
+      <span class="muted">Enthält alle Daten als JSON und je Tabelle als CSV (Semikolon, UTF-8). Die Datei ist nicht verschlüsselt: sicher aufbewahren.</span></div>
+      <h2>Daten wiederherstellen</h2><div class="bar">${btn("Aus Export wiederherstellen …", "restore")}
+      <span class="muted">Ersetzt alle jetzigen Daten durch den Inhalt eines Exports (ZIP). Zuerst gibt es eine Vorschau; der jetzige Stand wird vor dem Ersetzen automatisch gesichert.</span></div>
       <h2>Ansicht in Home Assistant</h2><div class="bar">${btn("Dashboard-Vorlage anzeigen", "dash-tpl", {}, "p")}${btn("Grafana einrichten", "grafana-help")}
       <span class="muted">Das Panel hier funktioniert sofort. Wer die Zahlen zusätzlich auf einem eigenen Home-Assistant-Dashboard oder in Grafana sehen will, findet hier die Vorlage und die Anleitung.</span></div>
-      <h2>Statistik für Grafana</h2><div class="bar">${btn("Statistik neu aufbauen", "stats")}<span class="muted">Läuft sonst automatisch 60 s nach jeder Änderung.</span></div>
-      <h2>Import</h2><div class="bar">${btn("Probelauf", "import-dry")}${btn("Importieren", "import-real", {}, "d")}
-      <span class="muted">Liest <code>finanzcheck_import/import_plan.json</code> im HA-Konfigurationsordner. Der Probelauf schreibt nichts.</span></div>`;
+      <h2>Wartung</h2><div class="bar">${btn("Umbuchungen auf Konten verbuchen …", "transfers-dry")}${btn("Statistik neu aufbauen", "stats")}<span class="muted">Die Statistik für Grafana läuft sonst automatisch 60 s nach jeder Änderung.</span></div>`;
+  }
+
+  /* Importprotokoll (T-003) mit Rückgängig (T-036) */
+  importLogHtml() {
+    const log = this.D.import_log || [], gone = this.D.deleted_count || 0;
+    const when = (t) => `${dateDe(String(t || "").slice(0, 10))} ${String(t || "").slice(11, 16)}`;
+    const rows = log.slice(0, 10).map((e) => {
+      const s = e.stats || {};
+      return [when(e.time), this.importFilesShort(e), String(e.added), String(s.duplikate || 0), String(s.geloescht_uebersprungen || 0), String(s.manuell_zugeordnet || 0),
+        e.undone ? `<span class="muted">rückgängig ${esc(when(e.undone))}</span>` : `${btn("Details", "import-log-view", { id: e.id })} ${btn("Rückgängig …", "import-undo", { id: e.id }, "d")}`];
+    });
+    return `<h2>Importprotokoll</h2>${log.length ? table([["Zeit"], ["Datei(en)"], ["Neu", "r"], ["Dubletten", "r"], ["Gelöscht übersprungen", "r"], ["Manuell zugeordnet", "r"], [""]], rows) : '<div class="muted">Noch kein Import protokolliert.</div>'}
+      <div class="bar"><span class="muted">Gelöschte Bank-Umsätze, die beim Import nicht wieder angelegt werden: ${gone}.</span>${gone ? btn("Gelöschte Umsätze vergessen", "forget-deleted") : ""}</div>`;
+  }
+  csvProfilesHtml() {
+    const list = this.D.csv_profiles || [];
+    const rows = list.map((p) => [esc(p.name || "(ohne Name)"), esc((p.columns || []).slice(0, 6).join(" · ") + ((p.columns || []).length > 6 ? " …" : "")),
+      p.used ? esc(dateDe(p.used)) : "", btn("Umbenennen", "csvprof-rename", { id: p.id }) + btn("Löschen", "csvprof-del", { id: p.id }, "d")]);
+    return `<h2>CSV-Profile</h2>${list.length ? table([["Name"], ["Spalten"], ["Zuletzt genutzt"], [""]], rows) : '<div class="muted">Noch keine CSV-Zuordnung gemerkt.</div>'}
+      <div class="muted">Beim ersten Import einer CSV-Datei merkt sich FinanzCheck die Zuordnung der Spalten. Eine Datei mit denselben Spaltenköpfen wird danach automatisch so gelesen. Hier kannst du einem Profil einen Namen geben oder es löschen, wenn die Zuordnung nicht mehr stimmt (die nächste Datei wird dann wieder neu erkannt). Es bleiben höchstens 10 Profile.</div>`;
+  }
+  do_csvprof_rename(id) {
+    const p = (this.D.csv_profiles || []).find((x) => x.id === id);
+    if (!p) return;
+    this.openForm({ title: "CSV-Profil umbenennen", submit: "Speichern", fields: [{ n: "name", l: "Name (z. B. die Bank)", v: p.name || "", r: true }],
+      onSubmit: async (v) => { if (!v.name.trim()) throw new Error("Bitte einen Namen eingeben"); await this.call("rename_csv_profile", { id, name: v.name.trim() }); } });
+  }
+  do_csvprof_del(id) { if (ask("Dieses CSV-Profil löschen? Die nächste Datei mit diesen Spalten wird wieder automatisch erkannt.")) this.call("delete_csv_profile", { id }).catch(() => {}); }
+  importFilesShort(e) {
+    const f = e.files || [];
+    if (!f.length) return '<span class="muted">unbekannt</span>';
+    const names = f.slice(0, 2).map((x) => esc(x.name)).join(", ");
+    return f.length > 2 ? `${names} <span class="muted">+${f.length - 2}</span>` : names;
+  }
+  importFormatLabel(x) {
+    const l = { vr: "VR-Bank", sparkasse: "Sparkasse" }[x.layout];
+    return x.format === "csv" ? "CSV" : x.format === "pdf" ? (l ? `PDF (${l})` : "PDF") : "—";
+  }
+  do_import_log_view(id) {
+    const e = (this.D.import_log || []).find((x) => x.id === id);
+    if (!e) return;
+    const s = e.stats || {};
+    const sk = (e.skipped || []).map((x) => [dateDe(x.date), eur(x.amount), esc(x.text || ""), esc(x.reason)]);
+    this.showInfo("Importprotokoll", `<div class="muted">${esc(dateDe(String(e.time).slice(0, 10)))} ${esc(String(e.time).slice(11, 16))}</div>
+      ${table([["Ergebnis"], ["Anzahl", "r"]], [["Neu importiert", String(e.added)], ["Dubletten (schon vorhanden)", String(s.duplikate || 0)], ["Von dir gelöscht, übersprungen", String(s.geloescht_uebersprungen || 0)],
+        ["Manuelle Einträge zugeordnet", String(s.manuell_zugeordnet || 0)], ["Umbuchungen", String(s.umbuchungen || 0)], ["Fixposten zugeordnet", String(s.posten || 0)]])}
+      ${(e.files || []).length ? `<h3>Dateien</h3>${table([["Datei"], ["Format"], ["Zeitraum"], ["Umsätze", "r"]], e.files.map((x) => [esc(x.name), esc(this.importFormatLabel(x)),
+        x.von && x.bis ? `${esc(dateDe(x.von))} – ${esc(dateDe(x.bis))}` : "", x.anzahl == null ? "" : String(x.anzahl)]))}` : '<div class="muted">Dateiname nicht gespeichert (Import vor dieser Version).</div>'}
+      ${sk.length ? `<h3>Übersprungene Umsätze (bis zu 30)</h3>${table([["Datum"], ["Betrag", "r"], ["Text"], ["Grund"]], sk)}` : '<div class="muted">Es wurde nichts übersprungen.</div>'}`);
+  }
+  async do_import_undo(id) {
+    let r;
+    try { r = await this.call("undo_import", { id, dry_run: true }); } catch (e) { return; }
+    const n = r.entfernt ?? 0, m = r.manuell_wiederhergestellt ?? 0;
+    const head = m ? `Es werden ${n} Umsätze dieses Imports entfernt und ${m} manuelle Einträge wiederhergestellt.` : `Es werden ${n} Umsätze dieses Imports entfernt.`;
+    this.showInfo("Import rückgängig machen (Vorschau)", `<div>${esc(head)}</div>
+      ${r.bearbeitet ? `<div class="err">${esc(`${r.bearbeitet} davon hast du von Hand zugeordnet; diese Zuordnung geht verloren.`)}</div>` : ""}
+      ${r.verbucht ? `<div class="err">${esc(`${r.verbucht} davon sind schon im Kontostand verbucht; der Kontostand wird nicht zurückgesetzt.`)}</div>` : ""}
+      <div class="muted">Die Umsätze lassen sich danach durch erneutes Einlesen der Datei wieder importieren. Der Stand der Lückenprüfung bleibt unverändert.</div>`, btn("Jetzt rückgängig machen", "import-undo-go", { id }, "d"));
+  }
+  async do_import_undo_go(id) {
+    if (!ask("Diesen Import wirklich rückgängig machen?")) return;
+    try {
+      const r = await this.call("undo_import", { id, dry_run: false });
+      this.shadowRoot.querySelectorAll(".overlay").forEach((o) => o.remove());
+      this.toast(`${r.entfernt ?? 0} Umsätze entfernt`);
+    } catch (e) { /* Toast kam schon */ }
+  }
+  async do_forget_deleted() {
+    if (!ask("Gemerkte gelöschte Umsätze vergessen? Sie kommen beim nächsten Import derselben Datei wieder.")) return;
+    try { const r = await this.call("forget_deleted_bookings", {}); this.toast(`${r.vergessen ?? 0} gemerkte Umsätze vergessen`); } catch (e) { /* Toast kam schon */ }
   }
 
   /* ---------- Formulare ---------- */
@@ -548,7 +659,7 @@ class FinanzCheckPanel extends HTMLElement {
       return `<input id="${id}" type="${f.t === "number" ? "number" : f.t || "text"}" ${f.t === "number" ? 'step="any"' : ""} value="${esc(f.v ?? "")}">`;
     };
     wrap.innerHTML = trHtml(`<form class="modal"><h3>${esc(title)}</h3>${note ? `<div class="hint">${esc(note)}</div>` : ""}${fields.map((f) => `<label${f.w ? ` data-when="${esc(f.w[0])}:${esc(f.w[1])}"` : ""}>${esc(f.l)}${f.r ? " *" : ""}${input(f)}${f.h ? `<span class="hint">${esc(f.h)}</span>` : ""}</label>`).join("")}
-      <div class="err" hidden></div><div class="bar" style="margin-top:14px"><button class="b p" type="submit">${esc(submit)}</button><button class="b" type="button" data-close>${esc(cancelLabel)}</button>${extra.map((x, i) => `<button class="b" type="button" data-extra="${i}">${esc(x.label)}</button>`).join("")}</div></form>`);
+      <div class="err" hidden></div><div class="bar foot">${extra.map((x, i) => `<button class="b" type="button" data-extra="${i}">${esc(x.label)}</button>`).join("")}<button class="b p" type="submit">${esc(submit)}</button><button class="b" type="button" data-close>${esc(cancelLabel)}</button></div></form>`);
     const form = wrap.querySelector("form"), err = wrap.querySelector(".err");
     // Felder, die nur zu einer bestimmten Auswahl gehören (w: [Feldname, Wert]), ein-/ausblenden
     const refresh = () => form.querySelectorAll("label[data-when]").forEach((lb) => {
@@ -577,9 +688,9 @@ class FinanzCheckPanel extends HTMLElement {
     this.shadowRoot.appendChild(wrap);
     wrap.querySelector("input,select,textarea")?.focus();
   }
-  showInfo(title, html) {
+  showInfo(title, html, right = "") {  // right: Aktionsknöpfe, stehen rechts direkt vor „Schließen“
     const wrap = document.createElement("div"); wrap.className = "overlay";
-    wrap.innerHTML = trHtml(`<div class="modal"><h3>${esc(title)}</h3>${html}<div class="bar"><button class="b p" data-close>Schließen</button></div></div>`);
+    wrap.innerHTML = trHtml(`<div class="modal"><h3>${esc(title)}</h3>${html}<div class="bar foot">${right}<button class="b${right ? "" : " p"}" data-close>Schließen</button></div></div>`);
     wrap.addEventListener("click", (e) => { if (e.target === wrap || e.target.hasAttribute("data-close")) wrap.remove(); });
     this.shadowRoot.appendChild(wrap);
     return wrap;
@@ -621,9 +732,8 @@ class FinanzCheckPanel extends HTMLElement {
       <li>Dashboard öffnen → Stift (Bearbeiten) → ⋮ → „Raw-Konfigurationseditor“. Fehlt der Punkt, im Benutzerprofil den „Erweiterten Modus“ einschalten.</li>
       <li>Den gesamten Inhalt durch die Vorlage unten ersetzen und speichern. Für ein vorhandenes Dashboard nur den Block ab „- title: FinanzCheck“ unter „views:“ einfügen.</li></ol>
       <textarea id="fc_yaml" class="yaml" readonly rows="14"></textarea>
-      <div class="bar">${btn("In Zwischenablage kopieren", "copy-yaml", {}, "p")}</div>
-      <div class="muted">Die Monatskarte zeigt Daten nur für Administratoren. Die Verlaufsdiagramme brauchen Langzeitstatistik: Sie entsteht erst, wenn echte Daten (keine Demo-Daten) vorhanden sind. Bei Bedarf im Reiter „Kurse &amp; Import“ „Statistik neu aufbauen“ drücken.</div>
-      ${missing.length ? `<div class="err">Entitäten nicht gefunden: ${esc(missing.join(", "))}. Bitte die Entitäts-IDs unter Einstellungen → Geräte &amp; Dienste → FinanzCheck prüfen.</div>` : ""}`);
+      <div class="muted">Die Monatskarte zeigt Daten nur für Administratoren. Die Verlaufsdiagramme brauchen Langzeitstatistik: Sie entsteht erst, wenn echte Daten (keine Demo-Daten) vorhanden sind. Bei Bedarf im Reiter „Einstellungen“ „Statistik neu aufbauen“ drücken.</div>
+      ${missing.length ? `<div class="err">Entitäten nicht gefunden: ${esc(missing.join(", "))}. Bitte die Entitäts-IDs unter Einstellungen → Geräte &amp; Dienste → FinanzCheck prüfen.</div>` : ""}`, btn("In Zwischenablage kopieren", "copy-yaml", {}, "p"));
     wrap.querySelector("#fc_yaml").value = yaml;
   }
   do_copy_yaml() {
@@ -662,6 +772,9 @@ class FinanzCheckPanel extends HTMLElement {
     } else if (t.id === "q_cat" && t.value === NEW_CAT) {
       this.newCategoryInline(t, { direction: this.shadowRoot.querySelector("#q_dir")?.value === "income" ? "income" : "expense" });
     } else if (act === "bfilter") { this._bfilter = t.value; this.render(); }
+    else if (act === "online-prices") {
+      this.call("set_online_prices", { enabled: t.checked }).then(() => this.toast(t.checked ? "Online-Kursabfrage eingeschaltet, Kurse werden abgerufen." : "Online-Kursabfrage ausgeschaltet. Es wird nichts mehr ins Internet gesendet.")).catch(() => {});
+    }
     else if (act === "default-rules") {
       this.call("set_default_rules", { enabled: t.checked }).then(() => this.toast("Gespeichert. Mit „Regeln neu anwenden“ (Reiter Umsätze) auch für vorhandene Umsätze übernehmen.")).catch(() => {});
     }
@@ -933,7 +1046,16 @@ class FinanzCheckPanel extends HTMLElement {
     try { dry = await this.call("import_bookings", { dry_run: true }); } catch (e) { return; }
     this.showInfo("Kontoauszug geprüft", `${st}${r.hinweise && r.hinweise.length ? `<div class="err">Hinweis:</div>${list(r.hinweise)}` : ""}
       <h3>Probelauf Import</h3><pre>${esc(JSON.stringify(dry, null, 1))}</pre>
-      ${dry.neu ? btn("Jetzt importieren", "bimport-real", {}, "p") : '<div class="muted">Keine neuen Umsätze: dieser Auszug ist schon importiert.</div>'}`);
+      ${dry.neu ? "" : this.noNewHtml(dry)}`, dry.neu ? btn("Jetzt importieren", "bimport-real", {}, "p") : "");
+  }
+
+  /* Warum es nichts zu importieren gibt: gelöscht, schon vorhanden oder beides */
+  noNewHtml(dry) {
+    const gone = dry.geloescht_uebersprungen || 0, dup = dry.duplikate || 0, rows = [];
+    if (gone) rows.push(`Keine neuen Umsätze: ${gone} von dir gelöschte Umsätze werden nicht wieder angelegt. Unter „Import“ → „Importprotokoll“ lassen sie sich mit „Gelöschte Umsätze vergessen“ wieder zulassen.`);
+    if (dup) rows.push("Keine neuen Umsätze: dieser Auszug ist schon importiert.");
+    if (!rows.length) rows.push("Keine neuen Umsätze in dieser Datei.");
+    return rows.map((r) => `<div class="muted">${esc(r)}</div>`).join("");
   }
 
   /* CSV: Spalten automatisch erkennen, im Dialog korrigieren, dann wie beim PDF prüfen und importieren */
@@ -966,8 +1088,8 @@ class FinanzCheckPanel extends HTMLElement {
       <div class="bar"><label>Datumsformat <select data-opt="date_order"><option value="dmy" ${a.options.date_order !== "mdy" ? "selected" : ""}>Tag.Monat.Jahr</option><option value="mdy" ${a.options.date_order === "mdy" ? "selected" : ""}>Monat/Tag/Jahr</option></select></label>
       <label><input type="checkbox" data-opt="invert" ${a.options.invert ? "checked" : ""}> Vorzeichen umkehren (Ausgaben stehen positiv in der Datei)</label></div>
       ${problems}
-      ${a.count ? `<div class="muted"><b>${a.count}</b> Umsätze von ${dateDe(a.von)} bis ${dateDe(a.bis)}, Summe ${eur(a.summe)}. Salden gibt es in CSV-Dateien meist nicht; sie werden nicht geprüft. Doppelte Umsätze erkennt der Import.</div>` : ""}
-      <div class="bar">${btn("Neu prüfen", "csv-recheck")}${r.ok ? btn("Importdatei erstellen + Probelauf", "csv-go", {}, "p") : ""}</div>`);
+      ${(a.listing || []).length ? `<h3>Erkannte Umsätze (${a.count})</h3><div style="overflow:auto;max-height:260px">${table([["Datum"], ["Betrag", "r"], ["Text"]], a.listing.map((x) => [esc(dateDe(x[0])), esc(eur(x[1])), esc(x[2])]))}</div>${a.count > a.listing.length ? `<div class="muted">Angezeigt werden die ersten ${a.listing.length} von ${a.count}.</div>` : ""}` : ""}
+      ${a.count ? `<div class="muted"><b>${a.count}</b> Umsätze von ${dateDe(a.von)} bis ${dateDe(a.bis)}, Summe ${eur(a.summe)}. Salden gibt es in CSV-Dateien meist nicht; sie werden nicht geprüft. Doppelte Umsätze erkennt der Import.</div>` : ""}`, btn("Neu prüfen", "csv-recheck") + (r.ok ? btn("Importdatei erstellen + Probelauf", "csv-go", {}, "p") : ""));
   }
   readCsvMapping() {
     const ov = Array.from(this.shadowRoot.querySelectorAll(".overlay")).pop();
@@ -1012,32 +1134,185 @@ class FinanzCheckPanel extends HTMLElement {
     onSubmit: (v) => this.call("update_booking", { id, ...(manual ? { description: v.description, amount: Number(v.amount), direction: v.direction, date: v.date } : {}),
       category: v.category || null, item: v.item || null, kind: v.kind, account: v.account || null, note: v.note }) });
   }
-  do_booking_del(id) { if (ask("Diesen Umsatz wirklich löschen? (Bank-Umsätze kommen beim nächsten Import wieder, wenn die Datei erneut eingelesen wird.)")) this.call("delete_booking", { id }).catch(() => {}); }
-  do_booking_rule(id) {
-    const b = this.D.bookings[id], fold = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
-    this.openForm({ title: "Regel aus diesem Umsatz", note: "Künftige Umsätze (Import) und „Regeln neu anwenden“ nutzen diese Regel. Deine Regeln haben Vorrang vor den Standardregeln.", fields: [
-      { n: "pattern", l: "Wenn Gegenseite/Verwendungszweck enthält", v: fold(b.counterparty).slice(0, 30), r: true, h: "Groß-/Kleinschreibung und Umlaute egal; ein Teil des Namens reicht" },
-      { n: "category", l: "Kategorie", t: "select", v: b.category || "", o: this.catOptionsNew("– keine –") },
-      { n: "item", l: "oder Fixposten", t: "select", v: b.item || "", o: this.itemOptionsAll() },
-      { n: "sign", l: "gilt für", t: "select", v: b.amount < 0 ? "out" : "in", o: [["out", "nur Ausgaben"], ["in", "nur Einnahmen"], ["", "alle"]] }],
+  do_booking_del(id) { if (ask("Diesen Umsatz wirklich löschen? (Bei Bank-Umsätzen merkt sich FinanzCheck das: Er wird beim nächsten Import nicht wieder angelegt.)")) this.call("delete_booking", { id }).catch(() => {}); }
+  /* Regelformular (neu, aus Umsatz, bearbeiten). pre: Vorbelegung, rid: bei Änderung die Regel-ID */
+  ruleForm(pre, rid = null, title = "Neue Regel", note = "") {
+    const cats = this.catOptionsNew("– keine –");
+    this.openForm({ title, note, submit: rid ? "Speichern" : "Regel anlegen", fields: [
+      { n: "pattern", l: "WENN der Text des Umsatzes (Gegenseite oder Verwendungszweck) enthält:", v: pre.pattern || "", r: true, h: "z. B. edeka|rewe  –  Groß-/Kleinschreibung und Umlaute egal, ein Teil des Namens reicht, mehrere Begriffe mit | trennen (oder)." },
+      { n: "category", l: "DANN ordne diesem Umsatz diese Kategorie zu:", t: "select", v: pre.category || "", o: cats },
+      { n: "item", l: "oder ordne ihn diesem Fixposten zu (statt Kategorie):", t: "select", v: pre.item || "", o: this.itemOptionsAll() },
+      { n: "sign", l: "Die Regel gilt für:", t: "select", v: pre.sign || "", o: [["out", "nur Ausgaben"], ["in", "nur Einnahmen"], ["", "alle"]] }],
     onSubmit: async (v) => {
+      if (!v.pattern.replace(/\|/g, "").trim()) throw new Error("Bitte einen Suchtext eingeben");
       if (!v.category && !v.item) throw new Error("Bitte Kategorie oder Fixposten wählen");
-      await this.call("add_rule", { pattern: v.pattern, ...(v.category ? { category: v.category } : {}), ...(v.item ? { item: v.item } : {}), ...(v.sign ? { sign: v.sign } : {}) });
-      const r = await this.call("apply_rules", {});
-      this.toast(`Regel gespeichert, ${r.geaendert} Umsätze neu zugeordnet`);
+      if (rid) await this.call("update_rule", { id: rid, pattern: v.pattern, category: v.category || null, item: v.item || null, sign: v.sign || null });
+      else await this.call("add_rule", { pattern: v.pattern, ...(v.category ? { category: v.category } : {}), ...(v.item ? { item: v.item } : {}), ...(v.sign ? { sign: v.sign } : {}) });
+      this.toast("Regel gespeichert. Auf vorhandene Umsätze wirkt sie erst mit „Regeln neu anwenden“.");
     } });
   }
+  do_rule_new() { this.ruleForm({}, null, "Neue Regel", "Wenn der Text eines Umsatzes den Suchtext enthält, wird ihm die gewählte Kategorie (oder der Fixposten) zugewiesen. Das Speichern ändert noch nichts: Neue Importe nutzen die Regel sofort, vorhandene Umsätze erst mit „Regeln neu anwenden“ (mit Vorschau). Deine Regeln haben Vorrang vor den Standardregeln."); }
+  do_rule_edit(id) { const r = this.D.rules[id]; if (r) this.ruleForm(r, id, "Regel bearbeiten", "Das Speichern ändert noch keine vorhandenen Umsätze. Dafür „Regeln neu anwenden“ wählen: Du siehst vorher, was sich ändert."); }
+  do_booking_rule(id) {
+    const b = this.D.bookings[id], fold = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+    this.ruleForm({ pattern: fold(b.counterparty).slice(0, 30), category: b.category, item: b.item, sign: b.amount < 0 ? "out" : "in" }, null, "Regel aus diesem Umsatz",
+      "Wenn der Text eines Umsatzes den Suchtext enthält, wird ihm die gewählte Kategorie (oder der Fixposten) zugewiesen. Das Speichern ändert noch nichts: Neue Importe nutzen die Regel sofort, vorhandene Umsätze erst mit „Regeln neu anwenden“ (mit Vorschau). Deine Regeln haben Vorrang vor den Standardregeln.");
+  }
   do_rule_del(id) { if (ask("Regel löschen?")) this.call("delete_rule", { id }).catch(() => {}); }
-  async do_rules_apply() { try { const r = await this.call("apply_rules", {}); this.toast(`${r.geaendert} von ${r.geprueft} Umsätzen neu zugeordnet`); } catch (e) { /* Toast kam schon */ } }
+  /* Regeln neu anwenden: erst Probelauf, dann Fenster mit allen betroffenen Umsätzen (Häkchen je Zeile), nur Gewähltes wird geändert */
+  /* ---------- Zeitraum-Auswahl: Vorlagen links, zwei Kalender (Start/Ende), Übernehmen/Abbrechen ---------- */
+  rangePreset(kind, today) {
+    const u = (iso) => { const [y, m, d] = iso.split("-").map(Number); return new Date(Date.UTC(y, m - 1, d)); };
+    const iso = (dt) => dt.toISOString().slice(0, 10);
+    const add = (i, n) => iso(new Date(u(i).getTime() + n * 864e5));
+    const dow = (u(today).getUTCDay() + 6) % 7, d = u(today), y = d.getUTCFullYear(), m = d.getUTCMonth();
+    const r = (a, b) => ({ date_from: a, date_to: b });
+    switch (kind) {
+      case "today": return r(today, today);
+      case "yesterday": return r(add(today, -1), add(today, -1));
+      case "week": return r(add(today, -dow), add(today, 6 - dow));
+      case "lastweek": return r(add(today, -dow - 7), add(today, -dow - 1));
+      case "month": return r(iso(new Date(Date.UTC(y, m, 1))), iso(new Date(Date.UTC(y, m + 1, 0))));
+      case "lastmonth": return r(iso(new Date(Date.UTC(y, m - 1, 1))), iso(new Date(Date.UTC(y, m, 0))));
+      case "year": return r(`${y}-01-01`, `${y}-12-31`);
+      case "lastyear": return r(`${y - 1}-01-01`, `${y - 1}-12-31`);
+      default: return {};  // "all"
+    }
+  }
+  static RP_PRESETS = [["today", "Heute"], ["yesterday", "Gestern"], ["week", "Aktuelle Woche"], ["lastweek", "Letzte Woche"], ["month", "Aktueller Monat"], ["lastmonth", "Letzter Monat"], ["year", "Aktuelles Jahr"], ["lastyear", "Letztes Jahr"], ["all", "Alle Umsätze"], ["custom", "Benutzerdefiniert"]];
+  /* Zeitraum-Dialog: schmal mit "Zeitraum: <Auswahl>" und "Zeitraum ändern"; die Liste klappt darunter auf, jede Vorlage außer "Benutzerdefiniert" gilt sofort;
+     nur "Benutzerdefiniert" macht den Dialog breit und zeigt zwei Kalender (Start, Ende). Standard: Aktuelles Jahr. */
+  rpNew() {
+    const t = todayIso(), ym = [Number(t.slice(0, 4)), Number(t.slice(5, 7)) - 1];
+    const st = { kind: "year", open: false, editing: false, from: null, to: null, v: { s: ym.slice(), e: ym.slice() } };
+    this.rpPreset(st, "year"); return st;
+  }
+  rpPreset(st, kind) {
+    st.kind = kind;
+    st.open = st.editing = kind === "custom";  // jede andere Vorlage gilt sofort und die Liste klappt zu; Benutzerdefiniert zeigt die Kalender bis "Übernehmen"
+    if (kind !== "custom") { const r = this.rangePreset(kind, todayIso()); st.from = r.date_from || null; st.to = r.date_to || null; }
+    const ym = (iso) => [Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1];
+    if (st.from) st.v.s = ym(st.from);
+    if (st.to) st.v.e = ym(st.to);
+  }
+  /* Eine Bedienung verarbeiten. ds: data-Attribute des Elements, value: Wert (Auswahlfelder). Rückgabe: "render" | "apply" | "cancel" | "none" */
+  rpHandle(st, ds, value) {
+    const side = ds.side;
+    switch (ds.rp) {
+      case "toggle": st.open = st.editing ? true : !st.open; return "render";
+      case "accept": this.rpResult(st); st.editing = false; st.open = false; return "render";  // Zeitraum übernehmen: Kalender zu, Zeitraum steht oben
+      case "preset": this.rpPreset(st, ds.k); return "render";
+      case "day":  // nur im Kalender (Benutzerdefiniert)
+        st.kind = "custom";
+        if (side === "s") { st.from = ds.d; if (!st.to || st.to < ds.d) st.to = ds.d; } else { st.to = ds.d; if (!st.from || st.from > ds.d) st.from = ds.d; }
+        return "render";
+      case "nav": { const [y, m] = st.v[side]; const n = y * 12 + m + Number(ds.dir); st.v[side] = [Math.floor(n / 12), n % 12]; return "render"; }
+      case "month": st.v[side] = [st.v[side][0], Number(value)]; return "render";
+      case "year": st.v[side] = [Number(value), st.v[side][1]]; return "render";
+      case "apply": return "apply";
+      case "cancel": return "cancel";
+      default: return "none";
+    }
+  }
+  rpResult(st) {
+    if (st.kind === "all") return {};
+    if (!st.from || !st.to) throw new Error("Bitte Start und Ende wählen");
+    return { date_from: st.from, date_to: st.to };
+  }
+  rpHtml(st, late = null) {  // late: sprachabhängige Texte (Datum, Monat, Wochentag) erst nach der Übersetzung einsetzen
+    const L = (t) => (late ? `\u0001${late.push(t) - 1}\u0001` : t);
+    const loc = LANG === "en" ? "en-GB" : "de-DE", today = todayIso(), custom = st.kind === "custom" && !!st.editing;
+    const fmt = (iso, o) => new Date(`${iso}T00:00:00Z`).toLocaleDateString(loc, { ...o, timeZone: "UTC" });
+    const long = (iso) => L(iso ? fmt(iso, { weekday: "long", day: "numeric", month: "long", year: "numeric" }) : "–");
+    const monthName = (i) => L(fmt(`2026-${pad(i + 1)}-01`, { month: "short" }).replace(/\.$/, ""));
+    const dayHead = ["05", "06", "07", "08", "09", "10", "11"].map((d) => L(fmt(`2026-01-${d}`, { weekday: "short" }).replace(/\.$/, "").slice(0, 2)));
+    const week = (iso) => { const d = new Date(`${iso}T00:00:00Z`), k = (d.getUTCDay() + 6) % 7; const th = new Date(d.getTime() + (3 - k) * 864e5); const y0 = Date.UTC(th.getUTCFullYear(), 0, 1); return Math.ceil(((th.getTime() - y0) / 864e5 + 1) / 7); };
+    const cal = (side) => {
+      const [y, m] = st.v[side], first = Date.UTC(y, m, 1), k = (new Date(first).getUTCDay() + 6) % 7;
+      let cells = "";
+      for (let r = 0; r < 6; r++) {
+        const mon = new Date(first + (r * 7 - k) * 864e5).toISOString().slice(0, 10);
+        cells += `<span class="wk">${week(mon)}</span>`;
+        for (let c = 0; c < 7; c++) {
+          const dt = new Date(first + (r * 7 + c - k) * 864e5), iso = dt.toISOString().slice(0, 10);
+          const cl = ["rp-d", dt.getUTCMonth() !== m ? "o" : "", st.from && st.to && iso >= st.from && iso <= st.to ? "in" : "", iso === st.from ? "s" : "", iso === st.to ? "e" : "", iso === today ? "t" : ""].filter(Boolean).join(" ");
+          cells += `<button type="button" class="${cl}" data-rp="day" data-side="${side}" data-d="${iso}">${dt.getUTCDate()}</button>`;
+        }
+      }
+      const yrs = []; for (let yy = new Date().getFullYear() - 8; yy <= new Date().getFullYear() + 1; yy++) yrs.push(yy); if (!yrs.includes(y)) yrs.push(y); yrs.sort((a, b) => a - b);
+      return `<div class="rp-cal"><div class="rp-head"><b>${side === "s" ? "Start:" : "Ende:"}</b><span class="rp-badge">${long(side === "s" ? st.from : st.to)}</span></div>
+        <div class="rp-nav"><button type="button" class="b" data-rp="nav" data-side="${side}" data-dir="-1">‹</button>
+          <select data-rp="month" data-side="${side}">${Array.from({ length: 12 }, (_, i) => `<option value="${i}" ${i === m ? "selected" : ""}>${monthName(i)}</option>`).join("")}</select>
+          <select data-rp="year" data-side="${side}">${yrs.map((v) => `<option value="${v}" ${v === y ? "selected" : ""}>${v}</option>`).join("")}</select>
+          <button type="button" class="b" data-rp="nav" data-side="${side}" data-dir="1">›</button></div>
+        <div class="rp-grid"><span class="wk">W</span>${dayHead.map((h) => `<span class="dh">${h}</span>`).join("")}${cells}</div></div>`;
+    };
+    const label = (FinanzCheckPanel.RP_PRESETS.find(([k]) => k === st.kind) || ["", ""])[1];
+    const dates = st.kind === "all" ? "" : st.from && st.to ? `${dateDe(st.from)} – ${dateDe(st.to)}` : "–";
+    const list = st.open || custom
+      ? `<div class="rp-pre"><b>Vorlagen</b>${FinanzCheckPanel.RP_PRESETS.map(([k, l]) => `<button type="button" class="b ${st.kind === k ? "on" : ""}" data-rp="preset" data-k="${k}">${l}</button>`).join("")}</div>` : "";
+    return `<h3>Regeln neu anwenden: Zeitraum wählen</h3><div class="hint">Du siehst zuerst, welche Umsätze sich ändern würden. Geändert wird erst nach deiner Bestätigung.</div>
+      <div class="rp-sel"><b>Zeitraum:</b><span class="rp-badge"><span>${label}</span>${dates ? ` · <span>${L(dates)}</span>` : ""}</span><button type="button" class="b" data-rp="toggle">Zeitraum ändern</button></div>
+      ${list || custom ? `<div class="rp-body">${list}${custom ? cal("s") + cal("e") : ""}</div>` : ""}
+      <div class="err" hidden></div><div class="bar foot">${custom ? '<button type="button" class="b ok" data-rp="accept">Übernehmen</button>' : '<button type="button" class="b ok" data-rp="apply">Ausführen</button>'}<button type="button" class="b" data-rp="cancel">Abbrechen</button></div>`;
+  }
+  do_rules_apply() {
+    const st = this.rpNew(), wrap = document.createElement("div"); wrap.className = "overlay";
+    const draw = () => { const late = []; wrap.innerHTML = trHtml(`<div class="modal rp${st.kind === "custom" && st.editing ? " wide" : ""}">${this.rpHtml(st, late)}</div>`).replace(/\u0001(\d+)\u0001/g, (_m, i) => esc(late[i])); };
+    draw();
+    const act = async (ds, value) => {
+      let res; try { res = this.rpHandle(st, ds, value); } catch (ex) { const er = wrap.querySelector(".err"); if (er) { er.hidden = false; er.textContent = trText(ex.message); } return; }
+      if (res === "render") draw();
+      else if (res === "cancel") wrap.remove();
+      else if (res === "apply") {
+        let range; try { range = this.rpResult(st); } catch (ex) { const er = wrap.querySelector(".err"); if (er) { er.hidden = false; er.textContent = trText(ex.message); } return; }
+        wrap.remove(); await this.runRulesPlan(range);
+      }
+    };
+    wrap.addEventListener("click", (e) => { if (e.target === wrap) { wrap.remove(); return; } const ds = e.target.dataset; if (ds?.rp && e.target.tagName !== "SELECT") act(ds); });
+    wrap.addEventListener("change", (e) => { const ds = e.target.dataset; if (ds?.rp && e.target.tagName === "SELECT") act(ds, e.target.value); });
+    this.shadowRoot.appendChild(wrap);
+  }
+  async runRulesPlan(range) {
+    const r = await this.call("apply_rules", { dry_run: true, ...range });
+    const list = r.aenderungen || [];
+    if (!list.length) { this.toast("Keine Umsätze betroffen: Die Regeln würden nichts ändern."); return; }
+    const accName = (id) => this.D.accounts[id]?.name || "Konto";
+    const what = (x, newSide) => {
+      if (x.kind === "transfer") return `Umbuchung → ${esc(accName(x.account))}`;
+      if (x.item) return `Posten: ${esc(this.D.items[x.item]?.name || "?")}`;
+      const name = x.category ? this.D.categories[x.category]?.name : (newSide ? x.category_name : null);
+      return name ? esc(name) + (newSide && !x.category ? ' <span class="chip">neu</span>' : "") : '<span class="muted" style="padding:0">ohne Kategorie</span>';
+    };
+    const rows = list.map((x) => [`<input type="checkbox" data-pick="${esc(x.id)}" checked>`, dateDe(x.date),
+      `<span title="${esc(x.purpose)}">${esc((x.counterparty || "").slice(0, 38))}</span><div class="muted" style="padding:0">${esc((x.purpose || "").slice(0, 60))}</div>`,
+      `<span class="${cls(x.amount)}">${eur(x.amount)}</span>`, what(x.von, false), what(x.nach, true), esc(x.rule || "")]);
+    const wrap = this.showInfo("Regeln neu anwenden: Vorschau", `<div class="muted">${list.length === 1 ? "Die Regeln würden 1 Umsatz ändern." : `Die Regeln würden ${list.length} Umsätze ändern.`}</div>${range.date_from ? `<div class="muted">Zeitraum: ${dateDe(range.date_from)} bis ${dateDe(range.date_to)}</div>` : ""}
+      <div class="muted">Nimm das Häkchen bei Umsätzen weg, die unverändert bleiben sollen. Von Hand gesetzte Umsätze sind nicht dabei.</div>
+      <div class="bar"><button class="b" data-ra="all">Alle auswählen</button><button class="b" data-ra="none">Keine auswählen</button><span class="muted" data-ra-count></span></div>
+      <div style="max-height:55vh;overflow:auto">${table([[""], ["Datum"], ["Gegenseite / Verwendungszweck"], ["Betrag", "r"], ["Aktuell"], ["Wird geändert zu"], ["Regel"]], rows)}</div>`, '<button class="b p" data-ra="go">Ausgewählte ändern</button>');
+    const boxes = () => Array.from(wrap.querySelectorAll("input[data-pick]"));
+    const update = () => { const n = boxes().filter((c) => c.checked).length; const c = wrap.querySelector("[data-ra-count]"); if (c) c.textContent = trText(`Ausgewählt: ${n}`); const g = wrap.querySelector('[data-ra="go"]'); if (g) g.disabled = !n; };
+    wrap.addEventListener("change", update); update();
+    wrap.addEventListener("click", async (e) => {
+      const k = e.target.dataset?.ra;
+      if (k === "all" || k === "none") { boxes().forEach((c) => { c.checked = k === "all"; }); update(); }
+      else if (k === "go") { const ids = boxes().filter((c) => c.checked).map((c) => c.dataset.pick); if (await this.applyRulesTo(ids)) wrap.remove(); }
+    });
+  }
+  async applyRulesTo(ids) {
+    if (!ids.length) return false;
+    try { const r = await this.call("apply_rules", { ids }); this.toast(`${r.geaendert} Umsätze geändert`); return true; } catch (e) { return false; /* Toast kam schon */ }
+  }
   async do_transfers_dry() {
     try { const r = await this.call("post_transfers", { dry_run: true });
-      this.showInfo("Umbuchungen verbuchen (Probelauf)", `<div class="muted">Es werden nur Umbuchungen verbucht, die <b>neuer</b> sind als der zuletzt eingetragene Kontostand. „enthalten“ = steckt schon im Stand.</div><pre>${esc(JSON.stringify(r, null, 1))}</pre>${r.verbuchen ? btn("Jetzt verbuchen", "transfers-real", {}, "p") : ""}`);
+      this.showInfo("Umbuchungen verbuchen (Probelauf)", `<div class="muted">Es werden nur Umbuchungen verbucht, die <b>neuer</b> sind als der zuletzt eingetragene Kontostand. „enthalten“ = steckt schon im Stand.</div><pre>${esc(JSON.stringify(r, null, 1))}</pre>`, r.verbuchen ? btn("Jetzt verbuchen", "transfers-real", {}, "p") : "");
     } catch (e) { /* Toast kam schon */ }
   }
   async do_transfers_real() { try { const r = await this.call("post_transfers", { dry_run: false }); this.shadowRoot.querySelectorAll(".overlay").forEach((o) => o.remove()); this.toast(`${r.verbuchen || 0} Umbuchungen verbucht`); } catch (e) { /* Toast kam schon */ } }
   async do_bimport_dry() {
     try { const r = await this.call("import_bookings", { dry_run: true });
-      this.showInfo("Kontoauszug-Import (Probelauf)", `<pre>${esc(JSON.stringify(r, null, 1))}</pre>${r.neu ? btn("Jetzt importieren", "bimport-real", {}, "p") : ""}`);
+      this.showInfo("Kontoauszug-Import (Probelauf)", `<pre>${esc(JSON.stringify(r, null, 1))}</pre>`, r.neu ? btn("Jetzt importieren", "bimport-real", {}, "p") : "");
     } catch (e) { /* Toast kam schon */ }
   }
   async do_bimport_real() {
@@ -1045,12 +1320,69 @@ class FinanzCheckPanel extends HTMLElement {
     try { const r = await this.call("import_bookings", { dry_run: false }); this.shadowRoot.querySelectorAll(".overlay").forEach((o) => o.remove()); this.showInfo("Import", `<pre>${esc(JSON.stringify(r, null, 1))}</pre>`); } catch (e) { /* Toast kam schon */ }
   }
 
-  /* ---------- Aktionen: Kurse & Import ---------- */
+  /* ---------- Aktionen: Einstellungen ---------- */
   async do_refresh() {
+    if (!this.D.online_prices) { this.toast("Die Online-Kursabfrage ist ausgeschaltet. Unter „Einstellungen“ einschalten oder Kurse von Hand/per CSV eintragen."); return; }
     this.toast("Kurse werden abgerufen …");
     try { const r = await this.call("refresh_prices", {});
       this.showInfo("Kursabruf", `<pre>${esc(Object.entries(r.report || {}).map(([id, m]) => `${this.D.positions[id]?.name || id}: ${m}`).join("\n") || "Keine Positionen mit ISIN.")}</pre><div class="muted">${r.booked || 0} Plan-Buchungen erzeugt.</div>`);
     } catch (e) { /* Toast kam schon */ }
+  }
+  async do_export() {
+    this.toast("Export wird erstellt …");
+    try {
+      const resp = this._hass.fetchWithAuth
+        ? await this._hass.fetchWithAuth("/api/finanzcheck/export")
+        : await fetch("/api/finanzcheck/export", { headers: { Authorization: `Bearer ${this._hass.auth.data.access_token}` } });
+      if (!resp.ok) throw new Error(resp.status === 403 ? "Nicht freigegeben" : "Export fehlgeschlagen");
+      const url = URL.createObjectURL(await resp.blob());
+      const a = document.createElement("a");
+      a.href = url; a.download = `finanzcheck_export_${new Date().toISOString().slice(0, 10)}.zip`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      this.toast("Export heruntergeladen");
+    } catch (e) { this.toast(e.message || "Export fehlgeschlagen", true); }
+  }
+  /* Wiederherstellung aus einem Export: erst Vorschau (ändert nichts), dann Anwenden mit Sicherung des jetzigen Stands */
+  do_restore() {
+    const inp = document.createElement("input");
+    inp.type = "file"; inp.accept = ".zip,application/zip";
+    inp.addEventListener("change", () => this.restorePreview((inp.files || [])[0]));
+    inp.click();
+  }
+  async postRestore(file, apply) {
+    const fd = new FormData();
+    fd.append("file", file, file.name);
+    if (apply) fd.append("apply", "1");
+    const resp = this._hass.fetchWithAuth
+      ? await this._hass.fetchWithAuth("/api/finanzcheck/restore", { method: "POST", body: fd })
+      : await fetch("/api/finanzcheck/restore", { method: "POST", body: fd, headers: { Authorization: `Bearer ${this._hass.auth.data.access_token}` } });
+    return resp.json();
+  }
+  async restorePreview(file) {
+    if (!file) return;
+    this.toast("Export wird geprüft …");
+    let r;
+    try { r = await this.postRestore(file, false); } catch (e) { this.toast(e.message || "Wiederherstellung fehlgeschlagen", true); return; }
+    if (!r.ok) { this.showInfo("Wiederherstellung abgelehnt (nichts geändert)", `<div class="err">${esc(r.error || "")}</div>`); return; }
+    this._restore = { file };
+    const rows = (r.rows || []).map((x) => [esc(x.label), numF(x.now, 0), numF(x.export, 0)]);
+    this.showInfo("Wiederherstellung: Vorschau (noch nichts geändert)", `<div class="muted">Export vom ${r.exported ? esc(dateDe(String(r.exported).slice(0, 10))) : "?"}, erstellt mit FinanzCheck ${esc(r.app_version || "?")}.</div>
+      ${table([["Bereich"], ["Jetzt", "r"], ["Im Export", "r"]], rows)}
+      <div class="err">Beim Wiederherstellen werden alle jetzigen Daten durch den Export ersetzt. Der jetzige Stand wird vorher automatisch als ZIP im Ordner finanzcheck_export gesichert.</div>`, btn("Jetzt wiederherstellen", "restore-go", {}, "d"));
+  }
+  async do_restore_go() {
+    const file = this._restore && this._restore.file;
+    if (!file) return;
+    if (!ask("Wirklich alle jetzigen Daten durch den Export ersetzen?")) return;
+    this.toast("Wiederherstellung läuft …");
+    let r;
+    try { r = await this.postRestore(file, true); } catch (e) { this.toast(e.message || "Wiederherstellung fehlgeschlagen", true); return; }
+    this.shadowRoot.querySelectorAll(".overlay").forEach((o) => o.remove());
+    if (!r.ok) { this.showInfo("Wiederherstellung fehlgeschlagen", `<div class="err">${esc(r.error || "")}</div>`); return; }
+    this._restore = null;
+    await this.load();
+    this.showInfo("Wiederherstellung abgeschlossen", `<div>Die Daten wurden aus dem Export übernommen.</div><div class="muted">Der vorherige Stand liegt als ${esc(r.backup || "")} im Ordner finanzcheck_export im Home-Assistant-Konfigurationsordner.</div>`);
   }
   async do_stats() { try { const r = await this.call("rebuild_statistics", {}); this.showInfo("Statistik", `<pre>${esc(JSON.stringify(r.points || {}, null, 1))}</pre>`); } catch (e) {} }
   async do_import_dry() { try { const r = await this._hass.callWS({ type: "finanzcheck/call", service: "import_plan", data: { dry_run: true } }); this.showInfo("Import – Probelauf", `<pre>${esc(JSON.stringify(r, null, 1))}</pre>`); } catch (e) { this.toast(e.message || "Fehler", true); } }
@@ -1076,7 +1408,7 @@ FinanzCheckPanel.prototype._onClick = function (e) {
 /* ---------- Englische Texte (Schlüssel = deutscher Text; {x} = Platzhalter) ---------- */
 const EN = {
   // --- Reiter, Überschriften
-  "Übersicht": "Overview", "Monat": "Month", "Umsätze": "Transactions", "Posten": "Items", "Depot": "Portfolio", "Konten": "Accounts", "Kurse & Import": "Prices & import",
+  "Übersicht": "Overview", "Monat": "Month", "Umsätze": "Transactions", "Posten": "Items", "Depot": "Portfolio", "Konten": "Accounts",
   "↻ Neu laden": "↻ Reload", "Neu laden": "Reload", "Lade …": "Loading …", "Keine Einträge": "No entries",
   "FinanzCheck": "FinanzCheck", "Vermögen gesamt": "Total net worth", "Depotwert": "Portfolio value", "Kontostände": "Account balances",
   "Einstand Depot": "Portfolio cost basis", "G/V seit Kauf gesamt": "Total gain/loss since purchase",
@@ -1113,19 +1445,33 @@ const EN = {
   "Sonstige Einnahmen": "Other income", "Manuell erfasst": "Recorded by hand", "Offen": "Open", "Beschreibung, z. B. Einkaufen Edeka": "Description, e.g. Groceries",
   "Regel": "Rule", "Bearbeiten": "Edit", "Löschen": "Delete", "Archivieren": "Archive", "Aktivieren": "Activate", "Korrigieren": "Correct", "Buchung": "Booking", "Buchungen": "Bookings", "Kurs": "Price",
   "Umbuchung → {a}": "Transfer → {a}", "Umbuchung → {a} ✓": "Transfer → {a} ✓", "ohne Kategorie": "no category", "Bank": "Bank",
-  "Kontoauszug hochladen (PDF oder CSV)": "Upload bank statement (PDF or CSV)", "Regeln neu anwenden": "Re-apply rules", "Umbuchungen auf Konten verbuchen …": "Post transfers to accounts …",
+  "Kontoauszug hochladen (PDF oder CSV)": "Upload bank statement (PDF or CSV)", "Datei(en)": "File(s)", "Erkannte Umsätze ({n})": "Detected transactions ({n})", "Angezeigt werden die ersten {a} von {b}.": "Showing the first {a} of {b}.", "CSV-Profile": "CSV profiles", "Spalten": "Columns", "Zuletzt genutzt": "Last used", "(ohne Name)": "(no name)", "Umbenennen": "Rename", "Noch keine CSV-Zuordnung gemerkt.": "No CSV mapping remembered yet.", "Beim ersten Import einer CSV-Datei merkt sich FinanzCheck die Zuordnung der Spalten. Eine Datei mit denselben Spaltenköpfen wird danach automatisch so gelesen. Hier kannst du einem Profil einen Namen geben oder es löschen, wenn die Zuordnung nicht mehr stimmt (die nächste Datei wird dann wieder neu erkannt). Es bleiben höchstens 10 Profile.": "When you first import a CSV file, FinanzCheck remembers the column mapping. A file with the same column headers is then read that way automatically. Here you can name a profile or delete it if the mapping is no longer right (the next file is then detected afresh). At most 10 profiles are kept.", "CSV-Profil umbenennen": "Rename CSV profile", "Name (z. B. die Bank)": "Name (e.g. the bank)", "Bitte einen Namen eingeben": "Please enter a name", "Dieses CSV-Profil löschen? Die nächste Datei mit diesen Spalten wird wieder automatisch erkannt.": "Delete this CSV profile? The next file with these columns will be detected automatically again.", "unbekannt": "unknown", "Dateien": "Files", "Format": "Format", "Dateiname nicht gespeichert (Import vor dieser Version).": "File name not saved (import before this version).", "CSV": "CSV", "PDF": "PDF", "PDF (VR-Bank)": "PDF (VR bank)", "PDF (Sparkasse)": "PDF (Sparkasse)", "Regeln neu anwenden": "Re-apply rules", "Umbuchungen auf Konten verbuchen …": "Post transfers to accounts …",
   "Import der hochgeladenen Datei: Probelauf": "Import of the uploaded file: dry run",
-  "PDF (VR-Bank): streng geprüft, die Salden müssen aufgehen. CSV (jede Bank): Spalten werden erkannt und lassen sich zuordnen. Danach folgt gleich der Probelauf.": "PDF (VR bank): strictly checked, the balances must add up. CSV (any bank): columns are detected and can be mapped. A dry run follows right away.",
+  "CSV (jede Bank, empfohlen): Spalten werden erkannt und lassen sich zuordnen. PDF nur für bekannte Layouts (VR-Banken, Sparkasse mit Spalten Soll/Haben), streng geprüft: die Salden müssen aufgehen. PDF-Auszüge sind von Bank zu Bank und von Filiale zu Filiale verschieden aufgebaut; wird deines nicht erkannt, nutze CSV oder wandle das PDF mit einem Konverter in CSV um. Danach folgt gleich der Probelauf.": "CSV (any bank, recommended): columns are detected and can be mapped. PDF only for known layouts (VR banks, Sparkasse with separate debit/credit columns), strictly checked: the balances must add up. PDF statements are built differently from bank to bank and from branch to branch; if yours is not recognised, use CSV or convert the PDF to CSV with a converter. A dry run follows right away.",
   "Wenn Gegenseite/Verwendungszweck enthält": "If counterparty/purpose contains",
   "Groß-/Kleinschreibung und Umlaute egal; ein Teil des Namens reicht": "Case and umlauts do not matter; part of the name is enough",
-  "Regel aus diesem Umsatz": "Rule from this transaction", "Künftige Umsätze (Import) und „Regeln neu anwenden“ nutzen diese Regel. Deine Regeln haben Vorrang vor den Standardregeln.": "Future transactions (import) and “Re-apply rules” use this rule. Your rules take precedence over the default rules.",
+  "Regel aus diesem Umsatz": "Rule from this transaction", "Wenn der Text eines Umsatzes den Suchtext enthält, wird ihm die gewählte Kategorie (oder der Fixposten) zugewiesen. Das Speichern ändert noch nichts: Neue Importe nutzen die Regel sofort, vorhandene Umsätze erst mit „Regeln neu anwenden“ (mit Vorschau). Deine Regeln haben Vorrang vor den Standardregeln.": "If a transaction’s text contains the search text, the chosen category (or fixed item) is assigned to it. Saving changes nothing yet: new imports use the rule immediately, existing transactions only with “Re-apply rules” (with preview). Your rules take precedence over the default rules.",
   "Bitte Kategorie oder Fixposten wählen": "Please choose a category or fixed item", "Kategorie gespeichert": "Category saved",
-  "{a} von {b} Umsätzen neu zugeordnet": "{a} of {b} transactions reassigned", "Regel gespeichert, {n} Umsätze neu zugeordnet": "Rule saved, {n} transactions reassigned",
+  "{a} von {b} Umsätzen neu zugeordnet": "{a} of {b} transactions reassigned", "WENN der Text des Umsatzes (Gegenseite oder Verwendungszweck) enthält:": "IF the transaction text (counterparty or purpose) contains:", "DANN ordne diesem Umsatz diese Kategorie zu:": "THEN assign this category to the transaction:", "oder ordne ihn diesem Fixposten zu (statt Kategorie):": "or assign it to this fixed item (instead of a category):", "Die Regel gilt für:": "The rule applies to:",
+  "z. B. edeka|rewe  –  Groß-/Kleinschreibung und Umlaute egal, ein Teil des Namens reicht, mehrere Begriffe mit | trennen (oder).": "e.g. edeka|rewe – case and umlauts do not matter, part of the name is enough, separate several terms with | (or).",
+  "Kurse importieren": "Import prices", "Kurse aus CSV-Datei …": "Prices from CSV file …", "Kurse aus CSV-Datei": "Prices from CSV file", "Datei wählen …": "Choose file …", "Für welche Position?": "For which position?", "Noch keine Positionen im Depot angelegt.": "No positions in the portfolio yet.", "Online-Kursabfrage": "Online price lookup",
+  "Keine Umsätze betroffen: Die Regeln würden nichts ändern.": "No transactions affected: the rules would change nothing.", "Regel gespeichert. Auf vorhandene Umsätze wirkt sie erst mit „Regeln neu anwenden“.": "Rule saved. It only affects existing transactions once you choose “Re-apply rules”.", "Regeln neu anwenden: Vorschau": "Re-apply rules: preview", "Die Regeln würden 1 Umsatz ändern.": "The rules would change 1 transaction.", "Die Regeln würden {n} Umsätze ändern.": "The rules would change {n} transactions.", "Nimm das Häkchen bei Umsätzen weg, die unverändert bleiben sollen. Von Hand gesetzte Umsätze sind nicht dabei.": "Untick transactions that should stay unchanged. Transactions set by hand are not included.", "Alle auswählen": "Select all", "Keine auswählen": "Select none", "Ausgewählt: {n}": "Selected: {n}", "Ausgewählte ändern": "Change selected", "Wird geändert zu": "Will be changed to", "Aktuell": "Current", "neu": "new", "Posten: {a}": "Item: {a}", "{n} Umsätze geändert": "{n} transactions changed", "Gegenseite / Verwendungszweck": "Counterparty / purpose",
+  "Du siehst zuerst, welche Umsätze sich ändern würden. Geändert wird erst nach deiner Bestätigung.": "First you see which transactions would change. Nothing is changed until you confirm.", "Für welchen Zeitraum?": "For which period?", "Alle Umsätze": "All transactions", "Ein Tag": "One day", "Eine Woche (Mo–So)": "One week (Mon–Sun)", "Ein Monat": "One month", "Ein Jahr": "One year", "Frei von … bis": "Custom from … to", "Datum (Tag, oder ein Tag in der Woche/im Monat/im Jahr; bei „Frei“: von)": "Date (the day, or any day in the week/month/year; for “Custom”: from)", "Bis (nur bei „Frei“)": "To (only for “Custom”)", "Vorschau anzeigen": "Show preview", "Bitte ein Datum angeben": "Please enter a date", "Bitte „Bis“ angeben": "Please enter “To”", "„Bis“ liegt vor „Von“": "“To” is before “From”", "Zeitraum: {a} bis {b}": "Period: {a} to {b}",
+  "Regel {a}": "Rule {a}", "Standard {a}": "Default {a}", "IBAN eigenes Konto": "own account IBAN", "keine Regel": "no rule",
+  "Vorlagen": "Templates", "Übernehmen": "Apply", "Start:": "Start:", "Ende:": "End:", "Heute": "Today", "Gestern": "Yesterday", "Aktuelle Woche": "Current week", "Letzte Woche": "Last week", "Letzter Monat": "Last month", "Aktuelles Jahr": "Current year", "Letztes Jahr": "Last year", "Benutzerdefiniert": "Custom", "Regeln neu anwenden: Zeitraum wählen": "Re-apply rules: choose period", "Bitte Start und Ende wählen": "Please choose start and end",
+  "Tag:": "Day:", "Zeitraum:": "Period:", "Alle Umsätze werden geprüft, es gibt keinen Zeitraum.": "All transactions are checked, there is no period.",
+  "Zeitraum ändern": "Change period", "Ausführen": "Run",
+  "Kontoauszug importieren": "Import bank statement", "Neue Regel": "New rule", "Wartung": "Maintenance", "Regel anlegen": "Create rule", "Regel bearbeiten": "Edit rule", "Einstellungen öffnen": "Open settings",
+  "Mehrere Begriffe trennst du mit | (oder). Deine Regeln haben Vorrang vor den Standardregeln; von Hand gesetzte Kategorien werden nie überschrieben.": "Separate several terms with | (or). Your rules take precedence over the default rules; categories you set by hand are never overwritten.",
+  "Die Statistik für Grafana läuft sonst automatisch 60 s nach jeder Änderung.": "The statistics for Grafana otherwise run automatically 60 s after every change.",
+  "Groß-/Kleinschreibung und Umlaute egal; ein Teil des Namens reicht. Mehrere Begriffe mit | trennen (oder).": "Case and umlauts do not matter; part of the name is enough. Separate several terms with | (or).",
+  "Bitte einen Suchtext eingeben": "Please enter a search text",
+  "Das Speichern ändert noch keine vorhandenen Umsätze. Dafür „Regeln neu anwenden“ wählen: Du siehst vorher, was sich ändert.": "Saving does not change existing transactions yet. Choose “Re-apply rules” for that: you see beforehand what changes.",
+ 
   "Umsatz bearbeiten": "Edit transaction", "Manuell erfasster Umsatz": "Transaction recorded by hand", "Bank-Umsatz vom {a}: {b} (nur Zuordnung und Notiz änderbar)": "Bank transaction from {a}: {b} (only assignment and note can be changed)",
   "Beschreibung": "Description", "Betrag (positiv)": "Amount (positive)", "Bezeichnung": "Name", "Fixposten (Ist kommt dann aus diesem Umsatz)": "Fixed item (the actual then comes from this transaction)",
   "Art der Buchung": "Booking type", "Zielkonto (nur Umbuchung)": "Target account (transfers only)", "Bitte Beschreibung und einen Betrag größer 0 eingeben": "Please enter a description and an amount greater than 0",
-  "Gespeichert": "Saved", "Diesen Umsatz wirklich löschen? (Bank-Umsätze kommen beim nächsten Import wieder, wenn die Datei erneut eingelesen wird.)": "Really delete this transaction? (Bank transactions come back at the next import if the file is read again.)",
-  "Regel löschen?": "Delete rule?",
+  "Gespeichert": "Saved", "Regel löschen?": "Delete rule?",
   // --- Monat
   "◀ Vormonat": "◀ Previous month", "Aktueller Monat": "Current month", "Nächster Monat ▶": "Next month ▶", "Ist-Betrag gespeichert": "Actual amount saved",
   "Ist-Beträge eintragen und mit Enter/Tab speichern. „Bank“ = aus zugeordneten Kontoumsätzen, „automatisch“ = gilt ab Fälligkeit als Ist. Ein eigener Wert hat immer Vorrang. Leer speichern löscht den eigenen Wert.": "Enter actual amounts and save with Enter/Tab. “Bank” = from assigned transactions, “automatic” = counts as actual from the due date. Your own value always takes precedence. Saving empty removes it.",
@@ -1167,11 +1513,11 @@ const EN = {
   "Kontonummer / IBAN": "Account number / IBAN", "Inhaber": "Owner", "Art (z. B. Sparkonto)": "Type (e.g. savings account)", "Aktueller Stand ({c})": "Current balance ({c})", "Kontostand ({c})": "Balance ({c})",
   "Neuer Stand: {a}": "New balance: {a}", "Bisher {a} vom {b}. Der alte Stand bleibt im Verlauf erhalten.": "Previously {a} as of {b}. The old balance stays in the history.", "Diesen Stand aus dem Verlauf löschen?": "Delete this balance from the history?",
   "Verlauf: {a}": "History: {a}", "Summe": "Total", "Stand ({c})": "Balance ({c})",
-  // --- Kurse & Import
+  // --- Einstellungen
   "Kurse": "Prices", "Kurse jetzt abrufen": "Fetch prices now", "Kurse werden abgerufen …": "Fetching prices …", "Kursabruf": "Price fetch", "Ohne Kurs: {a}": "No price: {a}",
   "Statistik für Grafana": "Statistics for Grafana", "Statistik neu aufbauen": "Rebuild statistics", "Statistik": "Statistics", "Läuft sonst automatisch 60 s nach jeder Änderung.": "Otherwise runs automatically 60 s after every change.",
   "Import": "Import", "Probelauf": "Dry run", "Importieren": "Import", "Import – Probelauf": "Import – dry run", "Jetzt importieren": "Import now", "Neu prüfen": "Check again", "Jetzt verbuchen": "Post now",
-  "Liest": "Reads", "im HA-Konfigurationsordner. Der Probelauf schreibt nichts.": "in the HA configuration folder. The dry run writes nothing.",
+  "Liest": "Reads", "Nur für fertige Importpläne: liest": "Only for ready-made import plans: reads", "im HA-Konfigurationsordner (der Probelauf schreibt nichts). Kontoauszüge importierst du im Reiter „Import“ mit „Kontoauszug hochladen“.": "in the HA configuration folder (the dry run writes nothing). Import bank statements in the “Import” tab with “Upload bank statement”.",
   "Importplan jetzt wirklich einspielen? Die Plan-Datei wird danach gelöscht.": "Really apply the import plan now? The plan file is deleted afterwards.",
   "Kontoumsätze jetzt wirklich importieren? Die Importdatei wird danach gelöscht.": "Really import the transactions now? The import file is deleted afterwards.",
   "Umbuchungen verbuchen (Probelauf)": "Post transfers (dry run)", "Es werden nur Umbuchungen verbucht, die": "Only transfers are posted that are", "neuer": "newer",
@@ -1179,12 +1525,59 @@ const EN = {
   "Importdatei erstellen + Probelauf": "Create import file + dry run",
   "Einrichtung": "Setup", "Geführte Einrichtung": "Guided setup", "Starterpaket (Kategorien) anlegen": "Create starter pack (categories)", "Demo-Daten laden": "Load demo data", "Demo-Daten entfernen": "Remove demo data",
   "Checkliste „Erste Schritte“ einblenden": "Show “First steps” checklist", "Standardregeln für deutsche Händler verwenden": "Use default rules for German merchants",
+  "Daten exportieren": "Export data",
+  "Alle Daten exportieren (ZIP)": "Export all data (ZIP)",
+  "Enthält alle Daten als JSON und je Tabelle als CSV (Semikolon, UTF-8). Die Datei ist nicht verschlüsselt: sicher aufbewahren.": "Contains all data as JSON and one CSV per table (semicolon, UTF-8). The file is not encrypted: keep it safe.",
+  "Export wird erstellt …": "Creating export …",
+  "Export heruntergeladen": "Export downloaded",
+  "Export fehlgeschlagen": "Export failed",
+  "Der vorherige Stand liegt als {f} im Ordner finanzcheck_export im Home-Assistant-Konfigurationsordner.": "The previous state is saved as {f} in the folder finanzcheck_export in the Home Assistant configuration folder.",
+  "Export vom {d}, erstellt mit FinanzCheck {v}.": "Export from {d}, created with FinanzCheck {v}.",
+  "Kurs-Hinweis": "Price notice",
+  "Kein Kurs, die Position fehlt in Depotwert und Vermögen: {n}. Kurs unter „Depot“ von Hand oder per CSV setzen.": "No price, the position is missing from portfolio value and net worth: {n}. Set a price by hand or via CSV under “Portfolio”.",
+  "Kurs veraltet (älter als {d} Tage): {n}. Online-Abruf prüfen oder Kurs von Hand oder per CSV setzen.": "Price out of date (older than {d} days): {n}. Check the online lookup or set a price by hand or via CSV.",
+  "Beim letzten Kursabruf ({t}) kam kein neuer Kurs für: {n}. Es gilt der letzte bekannte Kurs.": "The last price lookup ({t}) returned no new price for: {n}. The last known price applies.",
+  "Text": "Text",
+  "Importprotokoll": "Import log", "Noch kein Import protokolliert.": "No import logged yet.", "Zeit": "Time", "Neu": "New", "Dubletten": "Duplicates", "Gelöscht übersprungen": "Skipped (deleted)", "Manuell zugeordnet": "Manually matched",
+  "Details": "Details", "Rückgängig …": "Undo …", "rückgängig {t}": "undone {t}",
+  "Gelöschte Bank-Umsätze, die beim Import nicht wieder angelegt werden: {n}.": "Deleted bank transactions that are not re-created on import: {n}.", "Gelöschte Umsätze vergessen": "Forget deleted transactions",
+  "Ergebnis": "Result", "Anzahl": "Count", "Neu importiert": "Newly imported", "Dubletten (schon vorhanden)": "Duplicates (already present)", "Von dir gelöscht, übersprungen": "Deleted by you, skipped",
+  "Manuelle Einträge zugeordnet": "Manual entries matched", "Umbuchungen": "Transfers", "Fixposten zugeordnet": "Fixed items matched", "Übersprungene Umsätze (bis zu 30)": "Skipped transactions (up to 30)", "Grund": "Reason",
+  "Es wurde nichts übersprungen.": "Nothing was skipped.", "bereits vorhanden (gleiche Kennung)": "already present (same ID)", "bereits vorhanden (gleicher Umsatz)": "already present (same transaction)", "von dir gelöscht": "deleted by you",
+  "Import rückgängig machen (Vorschau)": "Undo import (preview)",
+  "Es werden {n} Umsätze dieses Imports entfernt.": "{n} transactions of this import will be removed.",
+  "Es werden {n} Umsätze dieses Imports entfernt und {m} manuelle Einträge wiederhergestellt.": "{n} transactions of this import will be removed and {m} manual entries restored.", "Jetzt rückgängig machen": "Undo now", "Diesen Import wirklich rückgängig machen?": "Really undo this import?",
+  "Die Umsätze lassen sich danach durch erneutes Einlesen der Datei wieder importieren. Der Stand der Lückenprüfung bleibt unverändert.": "Afterwards the transactions can be imported again by reading the file again. The gap check state stays unchanged.",
+  "{n} davon hast du von Hand zugeordnet; diese Zuordnung geht verloren.": "{n} of them you assigned by hand; that assignment is lost.",
+  "{n} davon sind schon im Kontostand verbucht; der Kontostand wird nicht zurückgesetzt.": "{n} of them are already posted to the account balance; the balance is not reset.",
+  "{n} Umsätze entfernt": "{n} transactions removed", "{n} gemerkte Umsätze vergessen": "{n} remembered transactions forgotten",
+  "Gemerkte gelöschte Umsätze vergessen? Sie kommen beim nächsten Import derselben Datei wieder.": "Forget remembered deleted transactions? They come back with the next import of the same file.",
+  "Diesen Umsatz wirklich löschen? (Bei Bank-Umsätzen merkt sich FinanzCheck das: Er wird beim nächsten Import nicht wieder angelegt.)": "Really delete this transaction? (For bank transactions FinanzCheck remembers this: it will not be re-created on the next import.)",
+  "Daten wiederherstellen": "Restore data", "Aus Export wiederherstellen …": "Restore from export …",
+  "Ersetzt alle jetzigen Daten durch den Inhalt eines Exports (ZIP). Zuerst gibt es eine Vorschau; der jetzige Stand wird vor dem Ersetzen automatisch gesichert.": "Replaces all current data with the contents of an export (ZIP). A preview comes first; the current state is backed up automatically before replacing.",
+  "Export wird geprüft …": "Checking export …", "Wiederherstellung fehlgeschlagen": "Restore failed", "Wiederherstellung läuft …": "Restore in progress …",
+  "Wiederherstellung abgelehnt (nichts geändert)": "Restore rejected (nothing changed)", "Wiederherstellung: Vorschau (noch nichts geändert)": "Restore: preview (nothing changed yet)",
+  "Wiederherstellung abgeschlossen": "Restore complete", "Jetzt wiederherstellen": "Restore now", "Bereich": "Area", "Jetzt": "Now", "Im Export": "In export",
+  "Beim Wiederherstellen werden alle jetzigen Daten durch den Export ersetzt. Der jetzige Stand wird vorher automatisch als ZIP im Ordner finanzcheck_export gesichert.": "Restoring replaces all current data with the export. The current state is first backed up automatically as a ZIP in the folder finanzcheck_export.",
+  "Wirklich alle jetzigen Daten durch den Export ersetzen?": "Really replace all current data with the export?",
+  "Die Daten wurden aus dem Export übernommen.": "The data was taken over from the export.",
+  "Kategorien": "Categories", "Posten": "Items", "Ist-Beträge": "Actual amounts", "Konten": "Accounts", "Kontostände": "Account balances", "Umsätze": "Transactions", "Regeln": "Rules",
+  "Depots": "Depots", "Positionen": "Positions", "Depot-Transaktionen": "Depot transactions", "Sparpläne": "Savings plans", "Kurse": "Prices", "Live-Kurs-Markierungen": "Live price markers", "Einstellungen": "Settings",
+  "Das ist kein FinanzCheck-Export (Formatkennung fehlt oder stimmt nicht).": "This is not a FinanzCheck export (format ID missing or wrong).",
+  "Die Datei ist kein gültiges ZIP. Bitte den Export von FinanzCheck (finanzcheck_export_….zip) wählen.": "The file is not a valid ZIP. Please choose a FinanzCheck export (finanzcheck_export_….zip).",
+  "Der Export enthält keine bekannten Daten.": "The export contains no known data.", "Die Daten im Export fehlen.": "The data in the export is missing.", "Die Exportversion fehlt oder ist ungültig.": "The export version is missing or invalid.",
+  "Der Export ist unplausibel groß und wird nicht gelesen.": "The export is implausibly large and is not read.", "finanzcheck.json ist beschädigt und nicht lesbar.": "finanzcheck.json is damaged and unreadable.",
+  "Online-Kursabfrage verwenden (Yahoo, OpenFIGI, optional Alpha Vantage)": "Use online price lookup (Yahoo, OpenFIGI, optionally Alpha Vantage)",
+  "Ausgeschaltet geht nichts ins Internet; Kurse dann von Hand oder per CSV eintragen. Was gesendet wird: „docs/DATENSCHUTZ.md“ im Repository.": "When off, nothing goes to the internet; enter prices by hand or via CSV. What is sent: “docs/PRIVACY.md” in the repository.",
+  "Online-Kursabfrage eingeschaltet, Kurse werden abgerufen.": "Online price lookup switched on, prices are being fetched.",
+  "Online-Kursabfrage ausgeschaltet. Es wird nichts mehr ins Internet gesendet.": "Online price lookup switched off. Nothing is sent to the internet anymore.",
+  "Die Online-Kursabfrage ist ausgeschaltet. Unter „Einstellungen“ einschalten oder Kurse von Hand/per CSV eintragen.": "The online price lookup is switched off. Switch it on under “Settings” or enter prices by hand or via CSV.",
   "Das Starterpaket legt fehlende Kategorien an und ändert vorhandene nicht. Demo-Daten gehen nur in einer leeren Installation.": "The starter pack creates missing categories and does not change existing ones. Demo data only works in an empty installation.",
   "Gespeichert. Mit „Regeln neu anwenden“ (Reiter Umsätze) auch für vorhandene Umsätze übernehmen.": "Saved. Use “Re-apply rules” (Transactions tab) to apply it to existing transactions too.",
-  "Automatisch alle 3 Stunden (Aktien und ETFs tagsüber live, Fonds einmal täglich als Schlusskurs). Zweite Quelle: Alpha-Vantage-Schlüssel in den Optionen der Integration. Fonds ohne Online-Kurs: im Reiter Depot „Kurse (CSV)“ an der Position. Letzter Kurs: {d}":
-    "Automatically every 3 hours (stocks and ETFs live during the day, funds once a day as closing price). Second source: Alpha Vantage key in the integration options. Funds without an online price: use “Prices (CSV)” on the position in the Portfolio tab. Latest price: {d}",
-  "Automatisch alle 3 Stunden (Aktien und ETFs tagsüber live, Fonds einmal täglich als Schlusskurs). Zweite Quelle: Alpha-Vantage-Schlüssel in den Optionen der Integration. Fonds ohne Online-Kurs: im Reiter Depot „Kurse (CSV)“ an der Position. Letzter Kurs: {d}, {n} live":
-    "Automatically every 3 hours (stocks and ETFs live during the day, funds once a day as closing price). Second source: Alpha Vantage key in the integration options. Funds without an online price: use “Prices (CSV)” on the position in the Portfolio tab. Latest price: {d}, {n} live",
+  "Automatisch alle 3 Stunden (Aktien und ETFs tagsüber live, Fonds einmal täglich als Schlusskurs). Zweite Quelle: Alpha-Vantage-Schlüssel in den Optionen der Integration. Fonds ohne Online-Kurs: „Kurse aus CSV-Datei …“ oder im Reiter Depot „Kurse (CSV)“ an der Position. Letzter Kurs: {d}":
+    "Automatically every 3 hours (stocks and ETFs live during the day, funds once a day as closing price). Second source: Alpha Vantage key in the integration options. Funds without an online price: use “Prices from CSV file …” or “Prices (CSV)” on the position in the Portfolio tab. Latest price: {d}",
+  "Automatisch alle 3 Stunden (Aktien und ETFs tagsüber live, Fonds einmal täglich als Schlusskurs). Zweite Quelle: Alpha-Vantage-Schlüssel in den Optionen der Integration. Fonds ohne Online-Kurs: „Kurse aus CSV-Datei …“ oder im Reiter Depot „Kurse (CSV)“ an der Position. Letzter Kurs: {d}, {n} live":
+    "Automatically every 3 hours (stocks and ETFs live during the day, funds once a day as closing price). Second source: Alpha Vantage key in the integration options. Funds without an online price: use “Prices from CSV file …” or “Prices (CSV)” on the position in the Portfolio tab. Latest price: {d}, {n} live",
   // --- Kontoauszug-Upload / CSV
   "Kontoauszug wird gelesen und geprüft …": "Reading and checking the bank statement …", "CSV wird gelesen …": "Reading CSV …", "Bitte entweder nur PDF- oder nur CSV-Dateien wählen": "Please choose either only PDF or only CSV files",
   "Kontoauszug abgelehnt (nichts gespeichert)": "Bank statement rejected (nothing saved)", "Kontoauszug geprüft": "Bank statement checked", "Kontoauszug-Import (Probelauf)": "Bank statement import (dry run)",
@@ -1197,7 +1590,7 @@ const EN = {
   // --- Einrichtung / Assistent / Demo
   "Willkommen bei FinanzCheck": "Welcome to FinanzCheck", "Es sind noch keine Daten vorhanden. So kommst du am schnellsten los:": "There is no data yet. This is the fastest way to get started:",
   "Geführte Einrichtung starten": "Start guided setup", "Starterpaket anlegen": "Create starter pack", "Demo-Daten laden": "Load demo data", "Selbst anfangen": "Start on my own", "Erste Schritte": "First steps",
-  "Assistent starten": "Start assistant", "Ausblenden": "Hide", "Öffnen": "Open", "Unter „Kurse & Import“ → Einrichtung wieder einblenden.": "Show again under “Prices & import” → Setup.", "Unter „Kurse & Import“ → Einrichtung wieder einblendbar.": "Can be shown again under “Prices & import” → Setup.",
+  "Assistent starten": "Start assistant", "Ausblenden": "Hide", "Öffnen": "Open", "Unter „Einstellungen“ → Einrichtung wieder einblenden.": "Show again under “Settings” → Setup.", "Unter „Einstellungen“ → Einrichtung wieder einblendbar.": "Can be shown again under “Settings” → Setup.",
   "Geführte Einrichtung: der Assistent fragt Schritt für Schritt nach Kategorien, Konten samt Stand, Depot mit Anfangsbeständen, festen Posten und den Kontoumsätzen. Jeder Schritt lässt sich überspringen.": "Guided setup: the assistant asks step by step for categories, accounts with balances, a depot with initial holdings, fixed items and the bank transactions. Every step can be skipped.",
   "Starterpaket: {n} gängige Kategorien (Lebensmittel, Energie, Gehalt …) anlegen. Du kannst sie jederzeit ändern, löschen oder eigene ergänzen.": "Starter pack: create {n} common categories (groceries, energy, salary …). You can change or delete them at any time or add your own.",
   "Oder erst alles ansehen: Demo-Daten laden (frei erfunden, mit einem Klick wieder entfernbar).": "Or look around first: load demo data (made up, removable with one click).",
@@ -1211,7 +1604,7 @@ const EN = {
   "Einrichtung, Schritt {a} von {b}: {c}": "Setup, step {a} of {b}: {c}", "Kategorien": "Categories", "Konten": "Accounts", "Depot": "Portfolio", "Positionen und Anfangsbestände": "Positions and initial holdings", "Feste Posten": "Fixed items", "Kontoumsätze": "Bank transactions",
   "Speichern und weiter": "Save and continue", "Überspringen": "Skip", "Assistent beenden": "Quit assistant", "Speichern": "Save", "Abbrechen": "Cancel", "Schließen": "Close",
   "Assistent beendet": "Assistant ended", "Einrichtung abgeschlossen": "Setup complete",
-  "Offene Punkte findest du jederzeit in der Checkliste „Erste Schritte“ auf der Übersicht. Den Assistenten kannst du unter „Kurse & Import“ → Einrichtung erneut starten; er legt nur neue Einträge an und ändert nichts Vorhandenes.": "You can find open points at any time in the “First steps” checklist on the overview. You can restart the assistant under “Prices & import” → Setup; it only creates new entries and changes nothing existing.",
+  "Offene Punkte findest du jederzeit in der Checkliste „Erste Schritte“ auf der Übersicht. Den Assistenten kannst du unter „Einstellungen“ → Einrichtung erneut starten; er legt nur neue Einträge an und ändert nichts Vorhandenes.": "You can find open points at any time in the “First steps” checklist on the overview. You can restart the assistant under “Settings” → Setup; it only creates new entries and changes nothing existing.",
   "Kategorien sortieren Posten und Umsätze (Lebensmittel, Energie, Gehalt …). Das Starterpaket legt gängige an; du kannst sie später ändern, löschen oder eigene ergänzen.": "Categories organize items and transactions (groceries, energy, salary …). The starter pack creates common ones; you can change or delete them later or add your own.",
   "Starterpaket anlegen ({n} Kategorien)": "Create starter pack ({n} categories)",
   "Girokonto, Tagesgeld, Sparkonto … Der Stand von heute ist der Anfangsbestand; spätere Stände trägst du im Reiter Konten ein, der Verlauf bleibt erhalten.": "Checking account, savings … Today's balance is the initial balance; enter later balances in the Accounts tab, the history is kept.",
@@ -1233,7 +1626,9 @@ const EN = {
   "Fehler beim Laden:": "Error while loading:", "Fehler": "Error", "Nummer": "Number", "Aktueller Monat": "Current month", "Monat": "Month", "Plan": "Plan", "Status": "Status",
   // --- Upload / CSV-Zuordnung (Oberfläche)
   "Datei": "File", "Zeitraum": "Period", "Saldo": "Balance check", "Anschluss": "Continuity", "Probelauf Import": "Import dry run", "Hinweis:": "Note:",
-  "Keine neuen Umsätze: dieser Auszug ist schon importiert.": "No new transactions: this statement has already been imported.", "Upload fehlgeschlagen": "Upload failed",
+  "Keine neuen Umsätze: dieser Auszug ist schon importiert.": "No new transactions: this statement has already been imported.",
+  "Keine neuen Umsätze in dieser Datei.": "No new transactions in this file.",
+  "Keine neuen Umsätze: {n} von dir gelöschte Umsätze werden nicht wieder angelegt. Unter „Import“ → „Importprotokoll“ lassen sie sich mit „Gelöschte Umsätze vergessen“ wieder zulassen.": "No new transactions: {n} transactions you deleted are not re-created. Under “Import” → “Import log” you can allow them again with “Forget deleted transactions”.", "Upload fehlgeschlagen": "Upload failed",
   "CSV nicht lesbar (nichts gespeichert)": "CSV not readable (nothing saved)", "CSV-Import: Spalten zuordnen": "CSV import: map columns", "Erste Zeilen der Datei": "First rows of the file", "Zuordnung": "Mapping",
   "Datei: {a} · Zuordnung {b}. Kodierung {c}, Trennzeichen „{d}“.": "File: {a} · mapping {b}. Encoding {c}, delimiter “{d}”.", "automatisch erkannt": "detected automatically", "aus gemerkter Zuordnung": "from remembered mapping", "von Hand gesetzt": "set by hand",
   "Tab": "tab", "– nicht verwenden –": "– do not use –", "(leer)": "(empty)", "Spalten {a}": "Columns {a}", "Tag.Monat.Jahr": "Day.Month.Year", "Monat/Tag/Jahr": "Month/Day/Year",
@@ -1247,13 +1642,13 @@ const EN = {
   "Das ist keine Textdatei (CSV).": "This is not a text file (CSV).", "Keine Kopfzeile mit Datum und Betrag gefunden. Bitte die Spalten von Hand zuordnen.": "No header row with date and amount found. Please map the columns by hand.",
   "Es ist keine Spalte für das Buchungsdatum zugeordnet.": "No column is mapped for the booking date.", "Es ist keine Spalte für den Betrag (oder Soll/Haben) zugeordnet.": "No column is mapped for the amount (or debit/credit).", "Keine Umsätze gefunden.": "No transactions found.",
   "Zeile {a}: Betrag nicht lesbar ({b})": "Row {a}: amount not readable ({b})", "… und {n} weitere Zeilen mit nicht lesbarem Betrag": "… and {n} more rows with unreadable amounts",
-  "{a}: kein VR-Bank-Kontoauszug erkannt (keine Umsätze oder Salden gefunden)": "{a}: no VR bank statement recognized (no transactions or balances found)", "{a}: Saldo weicht um {b} EUR ab": "{a}: balance differs by {b} EUR", "{a}: schließt nicht am vorherigen Auszug an": "{a}: does not connect to the previous statement",
+  "{a}: Dieses PDF-Layout wird nicht erkannt. PDF-Auszüge sind von Bank zu Bank und sogar zwischen Filialen derselben Bank unterschiedlich aufgebaut; gelesen werden nur die bekannten Layouts (VR-Banken, Sparkasse mit getrennten Spalten Soll/Haben). Bitte die Umsätze als CSV aus dem Online-Banking exportieren oder das PDF mit einem Konverter in CSV umwandeln und die CSV hochladen.": "{a}: This PDF layout is not recognised. PDF statements are built differently from bank to bank and even between branches of the same bank; only the known layouts are read (VR banks, Sparkasse with separate debit/credit columns). Please export the transactions as CSV from online banking, or convert the PDF to CSV with a converter and upload the CSV.", "{a}: Saldo weicht um {b} EUR ab": "{a}: balance differs by {b} EUR", "{a}: schließt nicht am vorherigen Auszug an": "{a}: does not connect to the previous statement",
   "{a}: nicht lesbar": "{a}: not readable",
   "Buchungsdatum": "Booking date", "Wertstellung (optional)": "Value date (optional)", "Betrag (mit Vorzeichen)": "Amount (signed)", "Ausgabe/Soll (eigene Spalte)": "Expense/debit (own column)", "Einnahme/Haben (eigene Spalte)": "Income/credit (own column)",
-  "Soll/Haben-Kennzeichen": "Debit/credit indicator", "Art/Buchungstext": "Type/booking text", "Name Gegenseite": "Counterparty name", "Empfänger (bei Ausgaben)": "Payee (for expenses)", "Auftraggeber/Zahler (bei Einnahmen)": "Payer (for income)", "IBAN Gegenseite": "Counterparty IBAN",
+  "Soll/Haben-Kennzeichen": "Debit/credit indicator", "Art/Buchungstext": "Type/booking text", "Name Gegenseite": "Counterparty name", "Empfänger (bei Ausgaben)": "Payee (for expenses)", "Auftraggeber/Zahler (bei Einnahmen)": "Payer (for income)", "IBAN Gegenseite": "Counterparty IBAN", "Kontonummer Gegenseite (ohne IBAN)": "Counterparty account number (no IBAN)", "Bankleitzahl Gegenseite (ohne IBAN)": "Counterparty bank code (no IBAN)", "Status (vorgemerkt/gebucht)": "Status (pending/booked)",
   "Umschichtung braucht 'to_position'": "A switch needs 'to_position'", "Kauf unterstützt 'percent' nicht": "A buy does not support 'percent'", "Plan braucht 'date' (einmalig) oder 'rhythm' + 'start' (zyklisch)": "A plan needs 'date' (one-time) or 'rhythm' + 'start' (recurring)",
   "Plan ist entweder einmalig oder zyklisch": "A plan is either one-time or recurring", "Ungültiger price_mode": "Invalid price_mode",
-  "Datei finanzcheck_import/import_plan.json nicht gefunden": "File finanzcheck_import/import_plan.json not found", "import_plan.json ist kein gültiges JSON": "import_plan.json is not valid JSON", "Import abgebrochen, nichts geschrieben: {a}": "Import aborted, nothing written: {a}",
+  "Es liegt kein Importplan bereit (Datei finanzcheck_import/import_plan.json fehlt). Dieser Knopf ist nur für fertige Importpläne. Kontoauszüge importierst du im Reiter „Import“ mit „Kontoauszug hochladen“.": "No import plan is available (file finanzcheck_import/import_plan.json is missing). This button is only for ready-made import plans. Import bank statements in the “Import” tab with “Upload bank statement”.", "import_plan.json ist kein gültiges JSON": "import_plan.json is not valid JSON", "Import abgebrochen, nichts geschrieben: {a}": "Import aborted, nothing written: {a}",
   "Datei finanzcheck_import/bookings.json nicht gefunden": "File finanzcheck_import/bookings.json not found", "bookings.json ist kein gültiges JSON": "bookings.json is not valid JSON",
   "Bank-Umsätze: nur Kategorie, Posten, Art, Konto und Notiz sind änderbar": "Bank transactions: only category, item, type, account and note can be changed", "Regel braucht eine Kategorie oder einen Posten": "A rule needs a category or an item",
   "Demo-Daten sind aktiv: Die Langzeitstatistik wird erst nach dem Entfernen der Demo-Daten aufgebaut.": "Demo data is active: long-term statistics are only built after the demo data is removed.",
@@ -1283,7 +1678,7 @@ const EN = {
   "Dashboard öffnen → Stift (Bearbeiten) → ⋮ → „Raw-Konfigurationseditor“. Fehlt der Punkt, im Benutzerprofil den „Erweiterten Modus“ einschalten.": "Open the dashboard → pencil (edit) → ⋮ → “Raw configuration editor”. If the item is missing, turn on “Advanced mode” in your user profile.",
   "Den gesamten Inhalt durch die Vorlage unten ersetzen und speichern. Für ein vorhandenes Dashboard nur den Block ab „- title: FinanzCheck“ unter „views:“ einfügen.": "Replace the whole content with the template below and save. For an existing dashboard only insert the block starting at “- title: FinanzCheck” under “views:”.",
   "In Zwischenablage kopieren": "Copy to clipboard", "In die Zwischenablage kopiert": "Copied to clipboard", "Bitte den Text markieren und mit Strg+C kopieren": "Please select the text and copy it with Ctrl+C",
-  "Die Monatskarte zeigt Daten nur für Administratoren. Die Verlaufsdiagramme brauchen Langzeitstatistik: Sie entsteht erst, wenn echte Daten (keine Demo-Daten) vorhanden sind. Bei Bedarf im Reiter „Kurse & Import“ „Statistik neu aufbauen“ drücken.": "The month card only shows data to administrators. The history charts need long-term statistics: they only exist once real data (not demo data) is present. If needed press “Rebuild statistics” on the “Prices & import” tab.",
+  "Die Monatskarte zeigt Daten nur für Administratoren. Die Verlaufsdiagramme brauchen Langzeitstatistik: Sie entsteht erst, wenn echte Daten (keine Demo-Daten) vorhanden sind. Bei Bedarf im Reiter „Einstellungen“ „Statistik neu aufbauen“ drücken.": "The month card only shows data to administrators. The history charts need long-term statistics: they only exist once real data (not demo data) is present. If needed press “Rebuild statistics” on the “Settings” tab.",
   "Entitäten nicht gefunden: {a}. Bitte die Entitäts-IDs unter Einstellungen → Geräte & Dienste → FinanzCheck prüfen.": "Entities not found: {a}. Please check the entity IDs under Settings → Devices & services → FinanzCheck.",
   "Grafana ist optional und für Fortgeschrittene. Es liest die Langzeitstatistik der Integration direkt aus der Home-Assistant-Datenbank.": "Grafana is optional and for advanced users. It reads the integration's long-term statistics directly from the Home Assistant database.",
   "Voraussetzungen": "Requirements", "Einrichten": "Set up",
