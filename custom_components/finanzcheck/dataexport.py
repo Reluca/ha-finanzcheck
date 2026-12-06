@@ -45,6 +45,8 @@ Tabellen:
   actuals          Ist-Beträge je Posten und Monat (item, month, amount)
   prices           Kurse je Position und Tag (position, date, price)
   balances         Kontostände je Konto und Tag (account, date, balance)
+  buchungsteile    Teile aufgeteilter Umsätze (booking = Kennung des Umsatzes, id, amount, category, note)
+  ausschuettungen  Ausschüttungen/Dividenden je Position (position, id, date, amount = netto, tax = nur Info, note)
 
 Nicht enthalten: Langzeitstatistik (Home-Assistant-Datenbank) und der Alpha-Vantage-Schlüssel (HA-Konfiguration).
 Die Dateien sind NICHT verschlüsselt. Bewahre sie sicher auf (siehe docs/DATENSCHUTZ.md).
@@ -90,6 +92,12 @@ def build_tables(data: dict[str, Any]) -> dict[str, tuple[list[str], list[list[A
     for name, head, col in (("prices", ["position", "date", "price"], "prices"), ("balances", ["account", "date", "balance"], "balances")):
         rows = [[owner, day, value] for owner, series in (data.get(col) or {}).items() for day, value in (series or {}).items()]
         tables[name] = (head, sorted(rows, key=lambda r: (str(r[0]), str(r[1]))))
+    parts = [[bid, p.get("id", ""), p.get("amount", ""), p.get("category") or "", p.get("note", "")]
+             for bid, b in (data.get("bookings") or {}).items() if isinstance(b, dict) for p in (b.get("splits") or []) if isinstance(p, dict)]
+    tables["buchungsteile"] = (["booking", "id", "amount", "category", "note"], sorted(parts, key=lambda r: (str(r[0]), str(r[1]))))
+    dist = [[pid, d.get("id", ""), d.get("date", ""), d.get("amount", ""), d.get("tax", ""), d.get("note", "")]
+            for pid, p in (data.get("positions") or {}).items() if isinstance(p, dict) for d in (p.get("distributions") or []) if isinstance(d, dict)]
+    tables["ausschuettungen"] = (["position", "id", "date", "amount", "tax", "note"], sorted(dist, key=lambda r: (str(r[0]), str(r[2]), str(r[1]))))
     return tables
 
 

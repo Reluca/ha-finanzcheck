@@ -54,7 +54,7 @@ FinanzCheck is a **local finance integration for Home Assistant**: an overview o
 For every way: dry run first, duplicate bookings are detected (repeating an import is harmless), then rules, fixed items and transfer detection assign the bookings. Everything runs locally. Details: [User manual](docs/MANUAL.md#importing-a-bank-statement).
 
 ## Screenshots
-All images show invented demo data. The user interface follows the language of the signed-in user; the images show the German version.
+All images show invented data (demo or test data, no real accounts or transactions). The user interface follows the language of the signed-in user; the images show the German version.
 
 | | |
 |---|---|
@@ -64,7 +64,15 @@ All images show invented demo data. The user interface follows the language of t
 | ![Welcome](docs/images/welcome.png)<br>**Welcome card** on an empty installation | ![CSV import](docs/images/csv-mapping.png)<br>**CSV import:** map the columns |
 | ![Prices via CSV](docs/images/csv-prices.png)<br>**Prices via CSV** with dry run | ![Options](docs/images/options.png)<br>**Options** of the integration |
 | ![Guided setup](docs/images/wizard.png)<br>**Guided setup** (step by step) | ![Import](docs/images/import.png)<br>**Import:** bank statement, import log, prices |
-| ![Settings](docs/images/settings.png)<br>**Settings:** rules, setup, export, maintenance | |
+| ![Settings](docs/images/settings.png)<br>**Settings:** rules, setup, export, maintenance | ![Split a transaction](docs/images/split.png)<br>**Split a transaction** across categories |
+| ![Suggestions](docs/images/learn.png)<br>**Suggestions from assignments** (learned locally) | ![Detect and alerts](docs/images/recurring.png)<br>**Detect & alerts** for fixed items |
+| ![Budgets](docs/images/budgets.png)<br>**Budgets** with traffic light | ![Calendar and forecast](docs/images/outlook.png)<br>**Calendar & forecast** |
+| ![Year analysis](docs/images/year.png)<br>**Year analysis** | ![Returns](docs/images/returns.png)<br>**Returns** and benchmark |
+| ![History](docs/images/position-history.png)<br>**Position history** with return and cost comparison | ![Allocation](docs/images/allocation.png)<br>**Allocation & price alerts** |
+| ![Import with account](docs/images/import-konto.png)<br>**Check a statement** with the account of the transactions | ![Skipped file](docs/images/import-skipped.png)<br>**Unreadable file** is skipped |
+| ![Import successful](docs/images/import-done.png)<br>**Import successful** | ![Choose icon](docs/images/icon-picker.png)<br>**Choose icon** with search |
+| ![Earlier transactions](docs/images/assign-items.png)<br>**Assign earlier transactions** | ![Edit category](docs/images/category-edit.png)<br>**Edit category:** merge, delete |
+| ![Encrypted export](docs/images/export-enc.png)<br>**Encrypted export** | |
 
 
 ## View in Home Assistant
@@ -78,7 +86,7 @@ All images show invented demo data. The user interface follows the language of t
 ## Documentation
 - [**User manual**](docs/MANUAL.md) – what you can do in which tab with which button, with typical workflows
 - [Calculation rules](docs/CALCULATION.md) – plan/actual, assigning bookings, FIFO, prices, statistics
-- [View in Home Assistant](docs/DASHBOARD.en.md) · [Grafana](docs/GRAFANA.en.md)
+- [View in Home Assistant](docs/DASHBOARD.en.md) · [Grafana](docs/GRAFANA.en.md) · [Interfaces](docs/API.en.md)
 - [Services](docs/SERVICES.md) – all actions with their fields (for automations and scripts)
 - [Privacy](docs/PRIVACY.md) – what is stored where, all internet connections, limits
 - [Data format, updates and backup](docs/DATA.md) – how data is stored and backed up, what applies on updates

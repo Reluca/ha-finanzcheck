@@ -134,8 +134,9 @@ class DemoTest(unittest.TestCase):
         self.assertGreater(data["snapshot"]["net_worth"], 0)
         self.assertGreater(data["portfolio"]["totals"]["value"], 0)
         self.assertEqual(len(data["history"]["net_worth"]) > 10, True)
-        for b in s.bookings.values():  # jede Demo-Buchung hat eine existierende Kategorie
-            self.assertIn(b["category"], s.categories)
+        for b in s.bookings.values():  # jede Demo-Buchung hat eine existierende Kategorie (aufgeteilte je Teil)
+            for c in ([sp["category"] for sp in b["splits"]] if b.get("splits") else [b["category"]]):
+                self.assertIn(c, s.categories)
 
     def test_demo_remove_restores_exactly(self):
         s = new_store()
@@ -187,6 +188,86 @@ class DemoTest(unittest.TestCase):
         self.assertIsNotNone(s.pnl_start)
         ob.remove_demo(s)
         self.assertIsNone(s.pnl_start)
+
+
+class DemoContentTest(unittest.TestCase):
+    """T-095: die Demo-Daten decken das Jahr ab und füllen jeden Reiter und Dialog."""
+
+    def setUp(self):
+        self.s = new_store()
+        ob.apply_demo(self.s, TODAY)
+
+    def test_whole_year_two_accounts_and_loan(self):
+        s = self.s
+        months = {b["date"][:7] for b in s.bookings.values()}
+        self.assertEqual(months, {f"2026-{m:02d}" for m in range(1, 13)})
+        accs = {a["name"]: aid for aid, a in s.accounts.items()}
+        self.assertEqual(len(accs), 3)
+        used = {b.get("own_account") for b in s.bookings.values()}
+        self.assertEqual(used, {accs["Demo-Girokonto"], accs["Demo-Tagesgeld"]})  # jeder Umsatz hat ein Konto, beide Konten haben Umsätze
+        self.assertTrue(s.accounts[accs["Demo-Darlehen"]]["liability"])
+        self.assertTrue(s.accounts[accs["Demo-Tagesgeld"]]["rate"] and s.accounts[accs["Demo-Tagesgeld"]]["interest"])
+
+    def test_balances_match_bookings(self):
+        s = self.s
+        for aid in (a for a, x in s.accounts.items() if not x.get("liability")):
+            hist = s.balances[aid]
+            first = min(hist)
+            total = round(hist[first] + sum(b["amount"] for b in s.bookings.values() if b.get("own_account") == aid), 2)
+            self.assertAlmostEqual(hist[max(hist)], total, places=2)
+
+    def test_transfers_cancel_out(self):
+        s = self.s
+        tr = [b for b in s.bookings.values() if b["kind"] == "transfer"]
+        self.assertGreaterEqual(len(tr), 20)
+        self.assertEqual(round(sum(b["amount"] for b in tr), 2), 0.0)
+        self.assertTrue(all(b["posted"] for b in tr))
+
+    def test_features_have_content(self):
+        s = self.s
+        d = paneldata.build_data(s, "2026-12", TODAY)
+        self.assertTrue(any(i.get("extra", {}).get("contract_end") for i in s.items.values()))
+        self.assertTrue(s.settings.get("partials"))
+        self.assertTrue(any(b.get("splits") for b in s.bookings.values()))
+        self.assertTrue(any(c.get("budget") for c in s.categories.values()))
+        self.assertTrue(any(p.get("watch") for p in s.positions.values()))
+        self.assertGreaterEqual(len(s.positions), 3)
+        self.assertTrue(any(t.get("plan_id") for t in s.transactions.values()))
+        self.assertTrue(any(t["side"] == "sell" for t in s.transactions.values()))
+        self.assertTrue(any(p.get("distributions") for p in s.positions.values()))
+        self.assertTrue(d["onboarding"]["demo"])
+
+    def test_hints_suggestions_and_alerts(self):
+        s = self.s
+        rec = sys.modules.get("fco.recurring") or self._load("recurring")
+        found = rec.detect(s.bookings, s.rules, TODAY, posten=s.items)
+        self.assertTrue(any("fitness" in f["pattern"] for f in found), found)
+        kinds = {a["kind"] for a in rec.alerts(s.items, s.bookings, TODAY)}
+        self.assertIn("notice", kinds)
+        self.assertIn("amount_changed", kinds)
+        learn = bk.learn_suggestions(s.bookings, s.rules, bk.LEARN_DEFAULT)
+        self.assertTrue(any("hofladen" in x["pattern"] for x in learn), learn)
+        budgets = self._load("budget").status(s.categories, bk.spending_by_category_month(s.bookings, s.categories), "2026-11")
+        self.assertTrue({r["level"] for r in budgets} >= {"ok", "warn", "over"}, [(r["name"], r["level"]) for r in budgets])
+
+    def test_rules_keep_demo_stable(self):
+        """„Regeln neu anwenden“ verändert die Demo-Zuordnung nicht."""
+        s = self.s
+        plan = bk.reclassify_plan(s.bookings, s.items, s.accounts, s.rules, s.find_category)
+        self.assertEqual(plan, [])
+
+    def test_removal_is_exact_with_partials(self):
+        s = self.s
+        ob.remove_demo(s)
+        self.assertTrue(ob.is_empty(s))
+        self.assertNotIn("partials", s.settings)
+
+    def _load(self, name):
+        spec = importlib.util.spec_from_file_location(f"fco.{name}", base / f"{name}.py")
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[f"fco.{name}"] = mod
+        spec.loader.exec_module(mod)
+        return mod
 
 
 class EnglishTest(unittest.TestCase):

@@ -32,6 +32,9 @@ users; the panel and the HA dashboard ([DASHBOARD.en.md](DASHBOARD.en.md)) do no
 3. **Import the dashboard:** Grafana → Dashboards → New → **Import** → upload the JSON file. In the **MariaDB** field choose the data source from step 2 → Import.
 4. Pick a suitable time range at the top right (for example “Last 12 months”).
 
+## More series
+Besides the dashboard's series there are more statistic IDs (per account, portfolio per owner, running expenses per month). The complete list is in [API.en.md](API.en.md). You can build your own panels with the same SQL queries (tables `statistics_meta` and `statistics`, filter `statistic_id LIKE 'finanzcheck:%'`). The budget and alert counters (`budget_over_count` etc.) are **not** statistic series; they are in Home Assistant's normal state history.
+
 ## Troubleshooting
 
 | Symptom | Cause and remedy |

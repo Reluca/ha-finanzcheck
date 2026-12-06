@@ -100,6 +100,150 @@ el._data = D; el._tab = "overview"; el.render();
       if (el._suggest) { console.log("FALSCH: ohne Vorschlag kein Angebot"); process.exitCode = 1; }
       el._hass.callWS = keepWS;
     }
+    // Positionsverlauf (T-007): Kennzahlen, Zeilen mit Ausschüttung, Löschweg
+    {
+      const keepWS = el._hass.callWS;
+      const hist = { position: "p1", name: "Fonds X", last_price: 12.5, last_price_date: "2026-11-30",
+        summary: { units: 10, eingesetzt: 100, erloes: 0, ausschuettungen: 5, gebuehren: 1, steuern: 1, wert: 125, kursgewinn: 25, wertentwicklung: 30, rendite_prozent: 30, oversold: false },
+        rows: [{ kind: "buy", id: "t1", date: "2026-01-02", units: 10, price: 10, fees: 1, tax: null, note: "", gross: 100, cash: -101, units_after: 10, net_invested_after: 101 },
+          { kind: "dividend", id: "d1", date: "2026-05-02", units: null, price: null, fees: 0, tax: 1, note: "", gross: 5, cash: 5, units_after: 10, net_invested_after: 96 }] };
+      el._hass.callWS = async (m) => (m.service === "get_position_history" ? { response: hist } : keepWS(m));
+      await el.do_pos_history("p1");
+      const last = [...shown].reverse().find((h) => String(h).includes("Fonds X")) || "";
+      if (!last.includes("Distribution") || !last.includes("dist-del") || !last.includes("Return on invested")) { console.log("FEHLT: Verlaufsdialog"); process.exitCode = 1; }
+      el._hass.callWS = keepWS;
+    }
+    // Renditen, Jahresentwicklung, wiederkehrende Zahlungen und Hinweise (T-010, T-011, T-017, T-018)
+    {
+      const keepWS = el._hass.callWS;
+      const cid = Object.keys(data.categories || {})[0];
+      const resp = {
+        get_returns: { complete: true, total_irr_prozent: 4.2, positions: [{ id: "p1", name: "Fonds X", irr_prozent: 5.1, twr: { prozent: 12.3, tage: 400, pa_prozent: 11.1 }, wertentwicklung: 30, eingesetzt: 100 }, { id: "p2", name: "Fonds X", irr_prozent: null, twr: null, wertentwicklung: null, eingesetzt: 5 }] },
+        get_depot_history: { years: [{ year: 2025, eingezahlt: 100, davon_sparplan: 50, erloes: 0, ausschuettungen: 2, wert_ende: 110, wertzuwachs: 10, laufend: false }, { year: 2026, eingezahlt: 10, davon_sparplan: 10, erloes: 0, ausschuettungen: 0, wert_ende: null, wertzuwachs: null, laufend: true }] },
+        get_item_alerts: { hinweise: [{ kind: "amount_changed", item: "i", name: "Strom", date: "2026-11-03", planned: 50, paid: 58, diff_percent: 16 }, { kind: "missing", item: "i", name: "Strom", month: "2026-11", due: "2026-11-03", planned: 50 }] },
+        suggest_fixed_items: { vorschlaege: [{ pattern: "netflix", name: "Netflix", sign: "out", amount: 12.99, amount_median: 12.99, rhythm: "monthly", every: 1, day: 3, count: 4, first: "2026-08-03", last: "2026-11-03", category: cid, dates: [] }, { pattern: "x", name: "Versicherung", sign: "out", amount: 300, amount_median: 300, rhythm: "yearly", every: 12, day: 20, count: 2, first: "2025-11-20", last: "2026-11-20", category: null, dates: [] }] },
+      };
+      el._hass.callWS = async (m) => (resp[m.service] ? { response: resp[m.service] } : keepWS(m));
+      await el.do_returns(); await el.do_depot_years(); await el.do_recurring_open();
+      const html = [...shown].reverse().find((h) => String(h).includes("Detected recurring")) || "";
+      if (!html.includes("Netflix") || !html.includes("Payment missing") || !html.includes("recurring-item")) { console.log("FEHLT: Erkennungsdialog"); process.exitCode = 1; }
+      el.do_recurring_item("1");
+      el.shadowRoot.querySelectorAll(".overlay").forEach((o) => o.remove());
+      el._hass.callWS = keepWS;
+    }
+    // Budgets (T-020, T-021)
+    {
+      const keepWS = el._hass.callWS;
+      const bud = (id, name, level, pct) => ({ id, name, budget: 100, carry: true, carry_in: 20, available: 120, spent: 90, remaining: 30, percent: pct, level, from: "2026-01", history: [{ month: "2026-10", spent: 50, available: 100 }, { month: "2026-11", spent: 130, available: 100 }] });
+      el._hass.callWS = async (m) => (m.service === "get_budgets" ? { response: { month: "2026-11", budgets: [bud("c1", "Lebensmittel", "over", 108), bud("c2", "Freizeit", "warn", 85), bud("c3", "Reisen", "ok", 10)] } } : keepWS(m));
+      await el.do_budgets_open();
+      const html = [...shown].reverse().find((h) => String(h).includes("Budgets 2026")) || "";
+      if (!html.includes("over budget") || !html.includes("80 % used") || !html.includes("budget-set")) { console.log("FEHLT: Budgetdialog"); process.exitCode = 1; }
+      el._hass.callWS = keepWS;
+    }
+    // Kalender, Prognose, Ausreißer (T-019, T-022) und Kostenbasis-Verfahren (T-008)
+    {
+      const keepWS = el._hass.callWS;
+      const resp = { calendar: { month: "2026-12", rows: [{ item: "i", name: "Miete", date: "2026-12-03", amount: 800, income: false, state: "paid", paid: 800 }, { item: "j", name: "Lohn", date: "2026-12-25", amount: 2000, income: true, state: "open", paid: null }, { item: "k", name: "Strom", date: "2026-12-01", amount: 50, income: false, state: "overdue", paid: null }],
+        expense_total: 850, expense_open: 50, income_total: 2000, income_open: 2000 }, forecast: { month: "2026-12", kind: "forecast", booked: 900, open_fixed: 50, variable_rest: 210, forecast: 1160 },
+        outliers: [{ id: "c", name: "Lebensmittel", spent: 520, usual: 300, limit: 400, months: 6 }] };
+      el._hass.callWS = async (m) => (m.service === "get_outlook" ? { response: resp } : keepWS(m));
+      await el.do_outlook_open();
+      const html = [...shown].reverse().find((h) => String(h).includes("Calendar and forecast")) || "";
+      if (!html.includes("overdue") || !html.includes("Expected total") || !html.includes("Unusually high")) { console.log("FEHLT: Kalenderdialog"); process.exitCode = 1; }
+      const m4 = { basis: 100, realized: 10, unrealized: 5, total: 15 };
+      el._hass.callWS = async (m) => (m.service === "get_position_history" ? { response: { position: "p", name: "Fonds X", summary: { units: 1, eingesetzt: 1, erloes: 0, ausschuettungen: 0, gebuehren: 0, steuern: 0, wert: 1, kursgewinn: 0, wertentwicklung: 0, rendite_prozent: 0 }, rows: [], verfahren: { fifo: m4, lifo: m4, hifo: m4, avg: m4 } } } : keepWS(m));
+      await el.do_pos_history("p");
+      el._hass.callWS = keepWS;
+    }
+    // Jahresanalyse (T-039)
+    {
+      const keepWS = el._hass.callWS;
+      const mo = Array.from({ length: 12 }, (_, i) => ({ month: `2026-${String(i + 1).padStart(2, "0")}`, income: 100, expense: 80, fixed: 50, balance: 20 }));
+      const resp = { year: 2026, months: mo, income: 1200, expense: 960, balance: 240, fixed: 600, variable: 360, fixed_share: 62.5, categories: [{ category: "c", name: "Lebensmittel", amount: 300 }], projection: { income: 1300, expense: 1000, balance: 300 }, complete: false, tax: { count: 2, expense: 50, income: 0 } };
+      el._hass.callWS = async (m) => (m.service === "get_year_analysis" ? { response: resp } : keepWS(m));
+      await el.do_year_open();
+      const html = [...shown].reverse().find((h) => String(h).includes("Yearly analysis")) || "";
+      if (!html.includes("Fixed cost share") || !html.includes("Projected expenses")) { console.log("FEHLT: Jahresanalyse"); process.exitCode = 1; }
+      el._hass.callWS = keepWS;
+    }
+    // Vorschläge aus Zuordnungen (T-031): Dialog mit Liste, ausgeschaltet, leer; Weg zum Regelformular
+    {
+      const cid = Object.keys(data.categories || {})[0];
+      const keepWS = el._hass.callWS;
+      const list = [{ pattern: "dorfladen", category: cid, item: null, sign: "out", treffer: 4, gesamt: 4, offen: 2, beispiele: [] }];
+      for (const resp of [{ aktiv: true, schwelle: 3, vorschlaege: list }, { aktiv: true, schwelle: 3, vorschlaege: [] }, { aktiv: false, schwelle: 0, vorschlaege: [] }, { aktiv: true, schwelle: 7, vorschlaege: list }]) {
+        el._hass.callWS = async (m) => (m.service === "suggest_categories" ? { response: resp } : keepWS(m));
+        await el.do_learn_open();
+      }
+      el._hass.callWS = async (m) => (m.service === "suggest_categories" ? { response: { aktiv: true, schwelle: 3, vorschlaege: list } } : keepWS(m));
+      await el.do_learn_open();
+      const before = sent.length;
+      el.do_learn_rule("0");
+      if (!el._learn || el._learn.vorschlaege[0].pattern !== "dorfladen") { console.log("FEHLT: Vorschlag gemerkt"); process.exitCode = 1; }
+      el.shadowRoot.querySelectorAll(".overlay").forEach((o) => o.remove());
+      el._hass.callWS = keepWS;
+    }
+  }
+  // Import-Details (T-090): Prüfansicht mit zugeklapptem Bereich und Erfolgsfenster nach dem Import
+  {
+    const keepCall = el.call;
+    const dry = { dry_run: true, neu: 3, duplikate: 2, duplikate_kennung: 2, duplikate_text: 1, konto_ergaenzt: 1, moegliche_dubletten: 1, kategorien: { Lebensmittel: 2, Fixposten: 1 },
+      uebersprungen: [{ date: "2026-11-02", amount: -12.5, text: "Edeka", reason: "bereits vorhanden (gleiche Kennung)" }], moegliche: [], konten: [{ datei: "a.pdf", anzahl: 3, account: "", how: "" }], ohne_konto: [], dateien: ["a.pdf"], dateien_uebersprungen: [{ datei: "fremd.pdf", grund: "kein bekanntes Kontoauszug-Layout" }] };
+    el._up = { statements: [{ datei: "a.pdf", von: "2026-10-01", bis: "2026-10-31", anzahl: 3, saldo_ok: true, anschluss_ok: true }], hinweise: [], skipped: [{ datei: "fremd.pdf", grund: "kein bekanntes Kontoauszug-Layout" }] }; el._impAcc = {};
+    await el.finishUpload({ ok: false, problems: [], statements: [], skipped: [{ datei: "x.pdf", grund: "kein bekanntes Kontoauszug-Layout" }] });
+    if (![...shown].some((h) => String(h).includes("not read and skipped"))) { console.log("FEHLT: übersprungene Dateien im Ablehnungsfenster"); process.exitCode = 1; }
+    el.call = async () => dry; await el.renderImportDry();
+    const html = [...shown].reverse().find((h) => String(h).includes("Import details")) || "";
+    if (!html.includes("<details") || html.includes("<details open")) { console.log("FEHLT: Import-Details zugeklappt"); process.exitCode = 1; }
+    ctx.confirm = () => true; el.call = async () => ({ ...dry, dry_run: false, file_deleted: true }); await el.do_bimport_real(""); ctx.confirm = () => false;
+    const ok = [...shown].reverse().find((h) => String(h).includes("Import successful")) || "";
+    if (!ok.includes("3 new bookings imported") || !ok.includes("Import details")) { console.log("FEHLT: Import erfolgreich"); process.exitCode = 1; }
+    el.shadowRoot.querySelectorAll(".overlay").forEach((o) => o.remove()); el.call = keepCall;
+  }
+  // Frühere Umsätze einem neuen Posten zuordnen (T-092)
+  {
+    const keepCall = el.call; const sentCalls = [];
+    const ch = (id, item) => ({ id, date: "2026-10-30", counterparty: "Edeka", purpose: "", amount: 12.5, von: {}, nach: { item, category: null } });
+    el.call = async (svc, d) => { sentCalls.push([svc, d]); return svc === "apply_rules" && d.dry_run ? { aenderungen: [ch("b1", "it1"), ch("b2", "it1"), ch("b3", "other")] } : { geaendert: 2 }; };
+    await el.offerAssign("it1");
+    const html = [...shown].reverse().find((h) => String(h).includes("Assign earlier bookings?")) || "";
+    if (!html.includes("2 already imported bookings match this item")) { console.log("FEHLT: Zuordnen-Rückfrage"); process.exitCode = 1; }
+    await el.do_assign_go();
+    const go = sentCalls.find(([svc, d]) => svc === "apply_rules" && !d.dry_run);
+    if (!go || JSON.stringify(go[1].ids) !== JSON.stringify(["b1", "b2"])) { console.log("FEHLT: nur die passenden Umsätze zuordnen"); process.exitCode = 1; }
+    sentCalls.length = 0; el.call = async () => ({ aenderungen: [ch("b9", "other")] }); const n = shown.length; await el.offerAssign("it1");
+    if (shown.slice(n).some((h) => String(h).includes("Assign earlier bookings?"))) { console.log("FEHLT: keine Rückfrage ohne Treffer"); process.exitCode = 1; }
+    el.shadowRoot.querySelectorAll(".overlay").forEach((o) => o.remove()); el.call = keepCall;
+  }
+  // Kategorien löschen und zusammenführen (T-093)
+  {
+    const keepCall = el.call, keepForm = el.openForm; const sentCalls = [];
+    D.categories.t1 = { name: "Lebensmittel", direction: "expense", archived: false }; D.categories.t2 = { name: "Energie", direction: "expense", archived: false };
+    el.call = async (svc, d) => { sentCalls.push([svc, d]); return svc === "merge_categories" ? { dry_run: d.dry_run, umsaetze: 4, posten: 1, regeln: 2, budget: 0, budget_uebernommen: true } : {}; };
+    let form = null; el.openForm = (o) => { form = o; };
+    el.catMergeForm("t1");
+    if (!form || !form.fields[0].o.some(([k]) => k === "t2") || form.fields[0].o.some(([k]) => k === "t1")) { console.log("FEHLT: Zielauswahl ohne Quelle"); process.exitCode = 1; }
+    ctx.confirm = () => true; await form.onSubmit({ target: "t2" }); ctx.confirm = () => false;
+    if (!sentCalls.some(([svc, d]) => svc === "merge_categories" && d.dry_run === false && d.target === "t2")) { console.log("FEHLT: Zusammenführen ausgeführt"); process.exitCode = 1; }
+    sentCalls.length = 0; let refused = false; try { await form.onSubmit({ target: "t2" }); } catch (e) { refused = true; }
+    if (!refused || sentCalls.some(([, d]) => d.dry_run === false)) { console.log("FEHLT: ohne Bestätigung nichts ändern"); process.exitCode = 1; }
+    ctx.confirm = () => true; await el.catDelete("t1"); ctx.confirm = () => false;
+    if (!sentCalls.some(([svc]) => svc === "delete_category")) { console.log("FEHLT: Löschen"); process.exitCode = 1; }
+    el.do_cat_edit("t1"); if (!form.extra || form.extra.length !== 2) { console.log("FEHLT: Knöpfe im Kategorieformular"); process.exitCode = 1; }
+    delete D.categories.t1; delete D.categories.t2; el.call = keepCall; el.openForm = keepForm;
+  }
+  // Symbolauswahl mit Suche (T-091)
+  {
+    const search = el.constructor.iconSearch;
+    const has = (q, n) => search(q).some((i) => i.name === n);
+    if (!has("Haus", "mdi:home") || !has("strom", "mdi:flash") || !has("auto", "mdi:car") || !has("büro", "mdi:office-building") || !has("insurance", "mdi:shield-check")) { console.log("FEHLT: Symbolsuche findet Standardbegriffe nicht"); process.exitCode = 1; }
+    if (search("xyzzyq").length !== 0 || search("").length < 150 || !has("kfz versicherung", "mdi:shield-car")) { console.log("FEHLT: Symbolsuche leer/alle/mehrere Wörter"); process.exitCode = 1; }
+    const inp = { value: "", parentElement: null };
+    el.iconPicker(inp);
+    const html = [...shown].reverse().find((h) => String(h).includes("Choose icon")) || "";
+    if (!html.includes("data-icon=\"mdi:home\"") || !html.includes("Search term")) { console.log("FEHLT: Symbolauswahl-Fenster"); process.exitCode = 1; }
+    el.shadowRoot.querySelectorAll(".overlay").forEach((o) => o.remove());
   }
   const e1 = { id: "i1", time: "2026-12-03T10:15", added: 12, merged: 1, stats: { duplikate: 3, geloescht_uebersprungen: 2, manuell_zugeordnet: 1, umbuchungen: 1, posten: 4, moegliche_dubletten: 2 },
     possible: [{ date: "2026-11-12", amount: -12.5, text: "Edeka", existing_date: "2026-11-10", existing_text: "Edeka" }, { date: "2026-11-13", amount: -3, text: "", existing_date: "2026-11-12", existing_text: "" }],
@@ -114,7 +258,7 @@ el._data = D; el._tab = "overview"; el.render();
   el.call = async () => ({ entfernt: 5, manuell_wiederhergestellt: 0, dry_run: true });
   await el.do_import_undo("i1");
   globalThis.confirm = () => true; await el.do_import_undo_go("i1"); await el.do_forget_deleted(); globalThis.confirm = () => false;
-  ["MyBank", "Shop · x", "colA · colB · colC · colD · colE · colF …"].forEach((t) => dataStrings.add(t)); // Beispiel-Daten des Tests, keine Oberflächentexte
+  ["dorfladen", "Lohn", "Miete", "Lebensmittel", "Freizeit", "Reisen", "Fonds X", "Strom", "Netflix", "Versicherung", "MyBank", "Shop · x", "colA · colB · colC · colD · colE · colF …"].forEach((t) => dataStrings.add(t)); // Beispiel-Daten des Tests, keine Oberflächentexte
   D.csv_profiles = [{ id: "ab12cd34", name: "MyBank", columns: ["colA", "colB", "colC", "colD", "colE", "colF", "colG"], used: "2026-12-04" }, { id: "ef56", name: "", columns: [], used: null }];
   el._tab = "tools"; el.render();
   el.do_csvprof_rename("ab12cd34"); el.shadowRoot.querySelectorAll(".overlay").forEach((o) => o.remove());
@@ -139,6 +283,20 @@ el._data = D; el._tab = "overview"; el.render();
   el.call = async () => ({ geprueft: 1, aenderungen: [] }); await el.runRulesPlan({});
   { const st = el.rpNew(); el.rpHtml(st); el.rpHtml({ ...st, open: true }); el.rpHtml({ ...st, kind: "all", open: true }); el.rpHtml({ ...st, kind: "custom", editing: false, from: "2026-11-03", to: "2026-11-09" }); el.rpHtml({ ...st, kind: "custom", open: true, editing: true, from: "2026-11-10", to: "2026-11-20", v: { s: [2026, 10], e: [2026, 10] } }); try { el.rpResult({ kind: "custom", from: null, to: null }); } catch (e) { el.toast(e.message); } }
   el.call = keepCall;
+}
+// Umsatz aufteilen (T-066): Dialog leer und mit vorhandener Aufteilung, Liste, Meldungen
+{
+  const bid2 = Object.keys(D.bookings).find((k) => !D.bookings[k].item && D.bookings[k].kind !== "transfer");
+  if (bid2) {
+    const cs2 = Object.keys(D.categories), keep2 = D.bookings[bid2], half = keep2.amount / 2;
+    Object.values(D.categories).forEach((c) => dataStrings.add(String(c.name).trim()));  // Kategorienamen sind Nutzerdaten
+    Object.values(D.bookings).forEach((x) => { if (String(x.rule || "").startsWith("Standard ")) dataStrings.add(x.rule.slice(9).trim()); });  // Kategoriename in der Herkunft (Standardregel)
+    el.do_booking_split(bid2);
+    D.bookings[bid2] = { ...keep2, category: null, locked: true, rule: "aufgeteilt", splits: [{ id: "s1", amount: half, category: cs2[0], note: "Notiz" }, { id: "s2", amount: half, category: cs2[1], note: "" }] };
+    el.do_booking_split(bid2); el._tab = "bookings"; el._bfilter = "all"; el._month = keep2.date.slice(0, 7); el.render();
+    for (const m of ["Eine Aufteilung braucht mindestens 2 Zeilen", "Höchstens 20 Teile", "Bitte für jede Zeile eine Kategorie wählen", "Bitte für jede Zeile einen Betrag ungleich 0 eintragen", "Der Rest muss 0 sein (jetzt 1,00)", "Aufteilung gespeichert", "Aufteilung aufgehoben"]) el.toast(m);
+    D.bookings[bid2] = keep2; el.render();
+  }
 }
 // Kurs-Hinweis (fehlend, veraltet, letzter Abruf ohne Kurs)
 {

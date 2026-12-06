@@ -127,7 +127,14 @@ class PortfolioTests(unittest.TestCase):
         pos = {"A": {"name": "A"}}
         out = d.portfolio(pos, [tx("buy", 10, 10, "2026-01-01")], {"A": {"2026-02-01": 11.0}})
         self.assertEqual(out["totals"], {"cost_basis": 100.0, "value": 110.0, "unrealized": 10.0, "realized": 0.0,
-                                         "hist_pnl": 0.0, "gain_total": 10.0})
+                                         "distributions": 0.0, "hist_pnl": 0.0, "gain_total": 10.0})
+
+    def test_distributions_not_in_gain_total(self):
+        pos = {"A": {"name": "A", "distributions": [{"id": "d", "date": "2026-02-01", "amount": 4.5}]}}
+        out = d.portfolio(pos, [tx("buy", 10, 10, "2026-01-01")], {"A": {"2026-02-01": 11.0}})
+        self.assertEqual(out["positions"][0]["distributions"], 4.5)
+        self.assertEqual(out["totals"]["distributions"], 4.5)
+        self.assertEqual(out["totals"]["gain_total"], 10.0)
 
     def test_hist_pnl(self):
         # A: historisch +50, aktiv, offen +10; B: archiviert (verkauft), historisch -20 zählt nur in der Summe

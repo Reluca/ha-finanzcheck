@@ -106,6 +106,8 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(s["plan_expense_next"], 10.0)
         e = snapshot.compute(store(), date(2026, 11, 29))
         self.assertEqual((e["net_worth"], e["pending_confirm"], e["price_date"]), (0.0, 0, None))
+        for k in ("upcoming_expense_open", "forecast_expense", "portfolio_distributions", "budget_over_count", "budget_warn_count", "item_alert_count", "price_alert_count"):
+            self.assertEqual(e[k], 0, k)  # neue Sensoren (T-024, T-020, T-018) liefern ohne Daten 0
 
 
 class DepotSeriesTests(unittest.TestCase):

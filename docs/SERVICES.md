@@ -6,6 +6,8 @@ All services are in the `finanzcheck` domain and can be called in Home Assistant
 |---|---|
 | [`add_category`](#add_category) | Add category |
 | [`update_category`](#update_category) | Update category |
+| [`delete_category`](#delete_category) | Delete category |
+| [`merge_categories`](#merge_categories) | Merge categories |
 | [`add_item`](#add_item) | Add item |
 | [`update_item`](#update_item) | Update item |
 | [`set_amount`](#set_amount) | Set amount |
@@ -19,6 +21,21 @@ All services are in the `finanzcheck` domain and can be called in Home Assistant
 | [`set_price`](#set_price) | Set price |
 | [`add_transaction`](#add_transaction) | Add booking |
 | [`update_transaction`](#update_transaction) | Update booking |
+| [`add_distribution`](#add_distribution) | Record distribution |
+| [`delete_distribution`](#delete_distribution) | Delete distribution |
+| [`get_position_history`](#get_position_history) | Get position history |
+| [`get_returns`](#get_returns) | Get returns |
+| [`get_benchmark`](#get_benchmark) | Compare portfolio with benchmark |
+| [`get_allocation`](#get_allocation) | Get allocation and price alerts |
+| [`get_year_analysis`](#get_year_analysis) | Get yearly analysis |
+| [`set_tax_relevant`](#set_tax_relevant) | Mark transaction as tax relevant |
+| [`export_tax_year`](#export_tax_year) | Export tax relevant transactions of a year |
+| [`get_outlook`](#get_outlook) | Get calendar, forecast and outliers |
+| [`set_budget`](#set_budget) | Set budget |
+| [`get_budgets`](#get_budgets) | Get budgets |
+| [`suggest_fixed_items`](#suggest_fixed_items) | Detect recurring payments |
+| [`get_item_alerts`](#get_item_alerts) | Get fixed item alerts |
+| [`get_depot_history`](#get_depot_history) | Get depot history by year |
 | [`delete_transaction`](#delete_transaction) | Delete booking |
 | [`add_plan`](#add_plan) | Add plan |
 | [`update_plan`](#update_plan) | Update plan |
@@ -36,10 +53,18 @@ All services are in the `finanzcheck` domain and can be called in Home Assistant
 | [`add_booking`](#add_booking) | Add transaction |
 | [`update_booking`](#update_booking) | Update transaction |
 | [`delete_booking`](#delete_booking) | Delete transaction |
+| [`split_booking`](#split_booking) | Split transaction |
+| [`unsplit_booking`](#unsplit_booking) | Remove split |
 | [`add_rule`](#add_rule) | Add rule |
 | [`update_rule`](#update_rule) | Update rule |
 | [`delete_rule`](#delete_rule) | Delete rule |
 | [`suggest_rule`](#suggest_rule) | Suggest rule |
+| [`suggest_categories`](#suggest_categories) | Suggest categories |
+| [`set_learn_threshold`](#set_learn_threshold) | Threshold for category suggestions |
+| [`set_default_account`](#set_default_account) | Default account for bookings |
+| [`assign_booking_account`](#assign_booking_account) | Assign account to bookings |
+| [`add_partial_payment`](#add_partial_payment) | Record partial payment |
+| [`undo_partial_payment`](#undo_partial_payment) | Undo partial payment |
 | [`move_rule`](#move_rule) | Move rule |
 | [`rename_csv_profile`](#rename_csv_profile) | Rename CSV profile |
 | [`delete_csv_profile`](#delete_csv_profile) | Delete CSV profile |
@@ -84,6 +109,24 @@ All services are in the `finanzcheck` domain and can be called in Home Assistant
 | `color` | text | Optional color of the category. |
 | `extra_fields` | object (JSON/YAML) | Names of additional fields for items of this category. |
 | `archived` | yes/no | Archive the entry (hidden, history is kept). |
+
+## delete_category
+
+**Delete category** – Deletes a category that is not used anywhere (no bookings, items, rules or budget).
+
+| Field | Type | Description |
+|---|---|---|
+| **`id`** | text | ID of the category. |
+
+## merge_categories
+
+**Merge categories** – Moves all bookings, items and rules of one category to another category of the same direction and deletes the first. Preview by default.
+
+| Field | Type | Description |
+|---|---|---|
+| **`source`** | text | Category that is merged and then deleted. |
+| **`target`** | text | Category that receives everything. |
+| `dry_run` | yes/no | Only count what would change. |
 
 ## add_item
 
@@ -192,6 +235,9 @@ No fields.
 | `ud` | text | Sub-depot number. |
 | `group` | text | Optional group name. |
 | `hist_pnl` | number | Gain or loss until the start date of the gain calculation. |
+| `units` | number | Optional: current holding. Creates a first buy booking together with buy price and date. |
+| `buy_price` | number | Price per unit of the first buy booking (required with units). |
+| `buy_date` | date | Date of the first buy booking (default: today). |
 | **`name`** | text | Name of the entry. |
 | `isin` | text | ISIN for automatic price lookup. |
 | `asset_class` | text | For example fund, ETF or stock. |
@@ -212,6 +258,8 @@ No fields.
 | `name` | text | Name of the entry. |
 | `isin` | text | ISIN for automatic price lookup. |
 | `asset_class` | text | For example fund, ETF or stock. |
+| `alert_low` | number | Alert when the latest price reaches or falls below this value (empty = off) |
+| `alert_high` | number | Alert when the latest price reaches or exceeds this value (empty = off) |
 | `owner` | text | Owner of the entry. |
 | `archived` | yes/no | Archive the entry (hidden, history is kept). |
 
@@ -253,6 +301,128 @@ No fields.
 | `fees` | number | Fees in the configured currency. |
 | `note` | text | Free note. |
 | `recompute_pair` | yes/no | Recalculate the buy part of a switch. |
+
+## add_distribution
+
+**Record distribution** – Records a distribution or dividend of a position (net amount credited to the account). It counts in the position history and performance but does not change holdings, cost basis or total gain/loss.
+
+| Field | Type | Description |
+|---|---|---|
+| **`position`** | text | ID of the position |
+| **`date`** | date | Payment date |
+| **`amount`** | number | Amount credited |
+| `tax` | number | Taxes withheld, information only |
+| `note` | text | Free text |
+
+## delete_distribution
+
+**Delete distribution** – Removes a recorded distribution.
+
+| Field | Type | Description |
+|---|---|---|
+| **`position`** | text | ID of the position |
+| **`id`** | text | ID of the distribution |
+
+## get_position_history
+
+**Get position history** – Returns all transactions and distributions of a position in chronological order with running holdings, plus invested amount, proceeds, income and performance.
+
+| Field | Type | Description |
+|---|---|---|
+| **`position`** | text | ID of the position |
+
+## get_returns
+
+**Get returns** – Returns per position the money-weighted (IRR/XIRR, % p.a.) and time-weighted return (TWR), plus the money-weighted return of all positions together. Values that cannot be computed are empty (never 0).
+
+No fields.
+
+## get_benchmark
+
+**Compare portfolio with benchmark** – Compares the portfolio return with the price development of a position (e.g. a world ETF on the watchlist) since the first purchase.
+
+| Field | Type | Description |
+|---|---|---|
+| **`position`** | text | Position ID with prices. |
+| `from` | text | YYYY-MM-DD; default: first booking of the portfolio. |
+
+## get_allocation
+
+**Get allocation and price alerts** – Returns the split of the portfolio value by asset class, depot and provider and positions with a triggered price alert. Changes nothing.
+
+No fields.
+
+## get_year_analysis
+
+**Get yearly analysis** – Returns for a year income, expenses and balance per month, fixed cost share, spending per category and the projection.
+
+| Field | Type | Description |
+|---|---|---|
+| `year` | number | Default: current year |
+
+## set_tax_relevant
+
+**Mark transaction as tax relevant** – Marks a transaction as tax relevant (or removes the mark).
+
+| Field | Type | Description |
+|---|---|---|
+| **`id`** | text | ID of the transaction |
+| **`value`** | yes/no | On or off |
+
+## export_tax_year
+
+**Export tax relevant transactions of a year** – Returns all transactions marked tax relevant in a calendar year as CSV text (semicolon).
+
+| Field | Type | Description |
+|---|---|---|
+| **`year`** | number | Calendar year |
+
+## get_outlook
+
+**Get calendar, forecast and outliers** – Returns for a month the payment calendar of fixed items, the forecast of monthly spending and categories with unusually high spending. Changes nothing.
+
+| Field | Type | Description |
+|---|---|---|
+| `month` | text | YYYY-MM, default: current month |
+
+## set_budget
+
+**Set budget** – Sets the monthly budget of an expense category (0 removes it). Optionally carries unspent budget over to the next month.
+
+| Field | Type | Description |
+|---|---|---|
+| **`category`** | text | ID of the category |
+| **`amount`** | number | 0 removes the budget |
+| `carry` | yes/no | Carry unspent budget over to the next month |
+| `from` | text | YYYY-MM, default: current month |
+
+## get_budgets
+
+**Get budgets** – Returns per category with a budget: budget, carry-over, spent, remaining, percent, status (ok / warning from 80 % / over) and the last 12 months.
+
+| Field | Type | Description |
+|---|---|---|
+| `month` | text | YYYY-MM, default: current month |
+
+## suggest_fixed_items
+
+**Detect recurring payments** – Detects recurring payments (monthly, quarterly, yearly) in the booking history and suggests them as fixed items. Changes nothing.
+
+No fields.
+
+## get_item_alerts
+
+**Get fixed item alerts** – Reports changed amounts and missing payments of fixed items. Changes nothing.
+
+No fields.
+
+## get_depot_history
+
+**Get depot history by year** – Returns per year deposits (of which savings plans), proceeds, distributions, year-end value and the pure price gain. Optionally for a single position.
+
+| Field | Type | Description |
+|---|---|---|
+| `position` | text | ID of the position (empty = all) |
 
 ## delete_transaction
 
@@ -333,6 +503,10 @@ No fields.
 | `number` | text | Account or depot number. |
 | `owner` | text | Owner of the entry. |
 | `kind` | text | Type of the entry. (example: `Sparkonto`) |
+| `liability` | yes/no | The balance is a debt and counts negatively in the total |
+| `rate` | number | The balance increases automatically by this amount at the turn of the month |
+| `cap` | number | The rate raises the balance at most up to this value (for example building society sum) |
+| `interest` | number | Interest rate for balances, booked monthly onto the balance (not for debts). |
 | `balance` | number | Balance in the configured currency. |
 | `date` | text | Date (YYYY-MM-DD). |
 
@@ -348,6 +522,10 @@ No fields.
 | `number` | text | Account or depot number. |
 | `owner` | text | Owner of the entry. |
 | `kind` | text | Type of the entry. |
+| `liability` | yes/no | The balance is a debt and counts negatively in the total |
+| `rate` | number | The balance increases automatically by this amount at the turn of the month |
+| `cap` | number | The rate raises the balance at most up to this value (for example building society sum) |
+| `interest` | number | Interest rate for balances, booked monthly onto the balance (not for debts). |
 | `archived` | yes/no | Archive the entry (hidden, history is kept). |
 
 ## set_balance
@@ -412,6 +590,7 @@ No fields.
 | `direction` | choice | expense, income, saving or provision. |
 | `category` | text | ID or name of the category. |
 | `note` | text | Free note. |
+| `own_account` | text | Account the booking belongs to (optional). |
 
 ## update_booking
 
@@ -428,6 +607,7 @@ No fields.
 | `item` | text | ID of the fixed item. |
 | `kind` | choice | Type of the entry. |
 | `account` | text | ID of the account. |
+| `own_account` | text | Account the booking belongs to (empty = none). Does not change any balance. |
 | `note` | text | Free note. |
 
 ## delete_booking
@@ -437,6 +617,23 @@ No fields.
 | Field | Type | Description |
 |---|---|---|
 | **`id`** | text | ID of the entry. |
+
+## split_booking
+
+**Split transaction** – Split a transaction across several categories (2 to 20 parts, the sum must equal the amount).
+
+| Field | Type | Description |
+|---|---|---|
+| **`id`** | text | ID of the transaction. |
+| **`parts`** | object (JSON/YAML) | List of category (category ID), amount (signed like the transaction) and optional note. |
+
+## unsplit_booking
+
+**Remove split** – Remove the split of a transaction; it is categorised like a new transaction.
+
+| Field | Type | Description |
+|---|---|---|
+| **`id`** | text | ID of the transaction. |
 
 ## add_rule
 
@@ -479,6 +676,59 @@ No fields.
 | Field | Type | Description |
 |---|---|---|
 | **`id`** | text | ID of the entry. |
+
+## suggest_categories
+
+**Suggest categories** – Suggests rules from earlier assignments: same counterparty assigned the same way several times while more transactions are still open. Changes nothing.
+
+No fields.
+
+## set_learn_threshold
+
+**Threshold for category suggestions** – How often a counterparty must be assigned the same way before a suggestion appears (2 to 50). 0 turns suggestions off.
+
+| Field | Type | Description |
+|---|---|---|
+| **`threshold`** | number | Number of equal assignments, 0 = off |
+
+## set_default_account
+
+**Default account for bookings** – Account preselected in the Bookings tab (empty = all accounts).
+
+| Field | Type | Description |
+|---|---|---|
+| `account` | text | Account ID or empty. |
+
+## assign_booking_account
+
+**Assign account to bookings** – Assigns bookings to an account afterwards (selection, all of an import or all without account). Changes no amounts and no balance.
+
+| Field | Type | Description |
+|---|---|---|
+| `account` | text | Account ID; empty clears the assignment. |
+| `ids` | object (JSON/YAML) | List of booking IDs. |
+| `import_id` | text | All bookings of this import. |
+| `only_unassigned` | yes/no | Do not change bookings that have an account. |
+
+## add_partial_payment
+
+**Record partial payment** – Records a partial payment for an item in a month; the actual amount is the sum of the partial payments.
+
+| Field | Type | Description |
+|---|---|---|
+| **`id`** | text | Item ID. |
+| **`month`** | text | YYYY-MM. (example: `2026-12`) |
+| **`amount`** | number | Amount of the partial payment. |
+| `date` | text | Payment date (optional). |
+
+## undo_partial_payment
+
+**Undo partial payment** – Undoes the last partial payment of an item in a month.
+
+| Field | Type | Description |
+|---|---|---|
+| **`id`** | text | Item ID. |
+| **`month`** | text | YYYY-MM. (example: `2026-12`) |
 
 ## move_rule
 
@@ -601,6 +851,9 @@ No fields.
 |---|---|---|
 | `dry_run` | yes/no | Only check and report, write nothing. |
 | `delete_file` | yes/no | Delete the import file after a successful import. |
+| `account` | text | Account ID for all files of this import (otherwise detected via the own IBAN, or file_accounts). |
+| `file_accounts` | object (JSON/YAML) | Mapping file name → account ID. |
+| `without_account` | yes/no | Deliberately import without account assignment when no account is known for files. |
 
 ## post_transfers
 

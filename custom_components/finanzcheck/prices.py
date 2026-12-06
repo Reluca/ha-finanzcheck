@@ -125,6 +125,22 @@ def parse_chart_live(
     return out, meta.get("currency"), live
 
 
+def convert_series(prices: dict[str, float], fx: dict[str, float]) -> dict[str, float]:
+    """Rechnet Kurse einer Fremdwährung mit Tageskursen (Wechselkurs je Tag) in die Heimatwährung um (T-076).
+
+    Fehlt für einen Tag der Wechselkurs (Wochenende, Feiertag), gilt der letzte frühere; liegt keiner davor, der erste spätere. Tage ohne
+    jeden Wechselkurs entfallen (leere Kursreihe heißt: nicht umrechenbar)."""
+    days = sorted(fx)
+    out: dict[str, float] = {}
+    for day, price in prices.items():
+        if not days:
+            break
+        earlier = [d for d in days if d <= day]
+        rate = fx[earlier[-1]] if earlier else fx[days[0]]
+        out[day] = round(price * rate, 4)
+    return out
+
+
 class YahooProvider:
     def __init__(self, session) -> None:
         self._session = session
@@ -149,6 +165,11 @@ class YahooProvider:
             "GET", CHART_URL.format(symbol=symbol), params={"range": range_, "interval": "1d"}
         )
         return parse_chart_live(data, datetime.now(timezone.utc).timestamp())
+
+    async def async_fx(self, from_cur: str, to_cur: str, range_: str) -> dict[str, float] | None:
+        """Tageskurse der Fremdwährung in `to_cur` (Yahoo-Symbol z. B. USDEUR=X) für die Umrechnung von Kursen (T-076); None ohne Treffer."""
+        got = await self._try(f"{from_cur.upper()}{to_cur.upper()}=X", range_, to_cur)
+        return got[0] if got else None
 
     async def _try(
         self, symbol: str, range_: str, currency: str = "EUR"

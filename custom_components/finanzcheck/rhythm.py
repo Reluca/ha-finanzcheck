@@ -5,13 +5,16 @@ Monate werden als "YYYY-MM"-Strings geführt (ym).
 Rhythmus-Formen:
   {"every": n, "from": "YYYY-MM"}   alle n Monate ab "from" (1=monatlich, 3=quartalsweise, 12=jährlich)
   {"months": [2, 5, 8, 11]}         feste Monatsliste in jedem Jahr
+  {"days": 14, "first": "YYYY-MM-DD"}  alle 7/14/28 Tage ab dem ersten Termin (T-075); im Monat fallen 2 bis 5 Termine an, der Plan-Betrag gilt je Termin
 """
 
 from __future__ import annotations
 
 import calendar
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
+
+DAY_STEPS = (7, 14, 28)
 
 
 def parse_ym(ym: str) -> tuple[int, int]:
@@ -27,8 +30,36 @@ def month_index(ym: str) -> int:
     return y * 12 + m - 1
 
 
+def day_dates(rhythm: dict[str, Any], ym: str) -> list[date]:
+    """Termine eines Tage-Rhythmus ({"days": n, "first": Datum}) im Monat ym (leer bei anderem Rhythmus oder vor dem ersten Termin)."""
+    if "days" not in rhythm:
+        return []
+    step = int(rhythm["days"])
+    if step not in DAY_STEPS:
+        raise ValueError("days muss 7, 14 oder 28 sein")
+    first = date.fromisoformat(rhythm["first"])
+    y, m = parse_ym(ym)
+    start, end = date(y, m, 1), date(y, m, calendar.monthrange(y, m)[1])
+    k = 0 if first >= start else (start - first).days // step + (1 if (start - first).days % step else 0)
+    d = first + timedelta(days=k * step)
+    out = []
+    while d <= end:
+        out.append(d)
+        d += timedelta(days=step)
+    return out
+
+
+def occurrences(rhythm: dict[str, Any], ym: str) -> int:
+    """Wie oft fällt der Posten im Monat an? Monatsrhythmen 0 oder 1, Tage-Rhythmus je nach Kalender 2 bis 5."""
+    if "days" in rhythm:
+        return len(day_dates(rhythm, ym))
+    return 1 if is_due(rhythm, ym) else 0
+
+
 def is_due(rhythm: dict[str, Any], ym: str) -> bool:
     """Ist der Posten im Monat ym fällig?"""
+    if "days" in rhythm:
+        return bool(day_dates(rhythm, ym))
     if "months" in rhythm:
         return parse_ym(ym)[1] in rhythm["months"]
     every = int(rhythm.get("every", 1))
@@ -76,7 +107,13 @@ def planned(item: dict[str, Any], ym: str) -> float:
     """Geplanter Betrag im Monat ym (0, wenn nicht fällig oder nicht aktiv)."""
     if not is_active(item, ym) or not is_due(item["rhythm"], ym):
         return 0.0
-    return amount_for(item, ym) or 0.0
+    return (amount_for(item, ym) or 0.0) * occurrences(item["rhythm"], ym)
+
+
+def item_due_date(item: dict[str, Any], ym: str) -> date:
+    """Erster Fälligkeitstag des Postens im Monat: beim Tage-Rhythmus der erste Termin, sonst der Fälligkeitstag des Postens."""
+    days = day_dates(item.get("rhythm") or {}, ym)
+    return days[0] if days else due_date(ym, item.get("due_day"))
 
 
 def due_date(ym: str, due_day: Any) -> date:
@@ -123,7 +160,7 @@ def month_summary(
         enabled = is_auto(item, categories)
         if (
             actual is None and plan > 0 and today is not None and enabled
-            and due_date(ym, item.get("due_day")) <= today
+            and item_due_date(item, ym) <= today
         ):
             actual, auto, source = plan, True, "auto"
         if plan == 0.0 and actual is None:

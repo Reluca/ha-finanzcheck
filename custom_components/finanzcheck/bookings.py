@@ -4,7 +4,9 @@ Umsatz ("booking"):
   {"date", "valuta", "amount" (negativ = Ausgabe), "type", "counterparty", "purpose", "iban",
    "source": "bank" | "manual", "key", "category" (Kategorie-ID oder None), "item" (Posten-ID oder None),
    "kind": "normal" | "transfer", "account" (Konto-ID bei Umbuchung), "locked" (vom Nutzer gesetzt, Regeln
-   überschreiben es nicht), "posted" (Umbuchung auf den Kontostand verbucht), "note", "rule"}
+   überschreiben es nicht), "posted" (Umbuchung auf den Kontostand verbucht), "note", "rule",
+   optional "splits" (Aufteilung auf mehrere Kategorien, T-065): [{"id", "amount" (mit Vorzeichen wie der Umsatz), "category", "note"}];
+   mit Aufteilung ist "category" des Umsatzes leer, Datum/Betrag/Konto bleiben die des Ursprungsumsatzes}
 
 Annahme (mit dem Nutzer abgestimmt): Auf dem Hauptkonto laufen alle Einnahmen und alle Ausgaben. Was nicht zu einem
 Fixposten oder einer Umbuchung gehört, ist eine laufende (variable) Ausgabe.
@@ -296,11 +298,27 @@ def classify(
     return out
 
 
+SIG_FOOTER = r"erstellt am|Bitte beachten Sie|Kontonummer|Bu-Tag"
+# Bis v0.17.0 stand hinter "Kontonummer" ein unsichtbares Steuerzeichen (Backspace) im Muster; der Marker schnitt dadurch nichts ab (T-067).
+# Signaturen, die damit gemerkt wurden (gelöschte Umsätze), werden weiter erkannt: booking_sig_variants liefert beide Fassungen.
+SIG_FOOTER_V0 = SIG_FOOTER.replace("Kontonummer", "Kontonummer\x08")
+
+
+def _sig(b: dict[str, Any], footer: str) -> str:
+    # Seitenkopf/-fuß des PDFs, der in älteren Importen am letzten Umsatz eines Auszugs im Zweck hängt, wird abgeschnitten
+    purpose = re.split(footer, b.get("purpose") or "")[0].strip()
+    return f'{b["date"]}|{b["amount"]:.2f}|{b.get("type", "")}|{b.get("counterparty", "")}|{purpose[:60]}'
+
+
 def booking_sig(b: dict[str, Any]) -> str:
     """Grobe Signatur (Anfang des Verwendungszwecks): erkennt denselben Umsatz auch, wenn sich der Zweck-Text am Ende unterscheidet."""
-    # Seitenkopf/-fuß des PDFs, der in älteren Importen am letzten Umsatz eines Auszugs im Zweck hängt, wird abgeschnitten
-    purpose = re.split(r"erstellt am|Bitte beachten Sie|Kontonummer|Bu-Tag", b.get("purpose") or "")[0].strip()
-    return f'{b["date"]}|{b["amount"]:.2f}|{b.get("type", "")}|{b.get("counterparty", "")}|{purpose[:60]}'
+    return _sig(b, SIG_FOOTER)
+
+
+def booking_sig_variants(b: dict[str, Any]) -> list[str]:
+    """Die heutige Signatur und, falls abweichend, die der Version bis 0.17.0 (für den Abgleich mit gemerkten gelöschten Umsätzen)."""
+    new, old = _sig(b, SIG_FOOTER), _sig(b, SIG_FOOTER_V0)
+    return [new] if new == old else [new, old]
 
 
 REF_WORDS = {"eref", "mref", "cred", "svwz", "kref", "abwa", "end2end", "noref", "nonref", "iban", "bic", "kundenreferenz", "mandatsref", "glaeubiger", "id"}
@@ -330,13 +348,57 @@ def text_overlap(a: frozenset[str], b: frozenset[str]) -> float:
     return len(a & b) / min(len(a), len(b))
 
 
+MAX_SPLITS = 20
+
+
+def booking_shares(b: dict[str, Any]) -> list[dict[str, Any]]:
+    """Anteile eines Umsatzes für die Auswertung (T-065): ohne Aufteilung genau ein Anteil (Betrag, Kategorie, Posten des Umsatzes),
+    mit Aufteilung je Teil (Betrag, Kategorie, kein Posten). Alle Auswertungen nach Kategorie lesen nur darüber."""
+    parts = b.get("splits")
+    if not parts:
+        return [{"amount": b["amount"], "category": b.get("category"), "item": b.get("item")}]
+    return [{"amount": p["amount"], "category": p.get("category"), "item": None} for p in parts]
+
+
+def _cents(x: Any) -> int:
+    return int(round(float(x) * 100))
+
+
+def plan_split(b: dict[str, Any], parts: list[dict[str, Any]], categories: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """Prüft eine Aufteilung und gibt die Teile für das Feld `splits` zurück; wirft ValueError mit verständlichem Text.
+    Regeln (T-065): 2 bis 20 Teile, kein Teil mit Betrag 0, nur bekannte Kategorien, Summe (in ganzen Cent) gleich dem Umsatzbetrag,
+    keine Umbuchung und kein Umsatz mit Fixposten. Gemischte Vorzeichen (Rabatt, Pfand) sind erlaubt."""
+    if b.get("kind") == "transfer":
+        raise ValueError("Umbuchungen lassen sich nicht aufteilen")
+    if b.get("item"):
+        raise ValueError("Umsätze mit Fixposten lassen sich nicht aufteilen (zuerst den Fixposten lösen)")
+    if not isinstance(parts, list) or len(parts) < 2:
+        raise ValueError("Eine Aufteilung braucht mindestens 2 Teile")
+    if len(parts) > MAX_SPLITS:
+        raise ValueError(f"Höchstens {MAX_SPLITS} Teile erlaubt")
+    out: list[dict[str, Any]] = []
+    total = 0
+    for n, p in enumerate(parts, 1):
+        cents = _cents(p.get("amount", 0))
+        if cents == 0:
+            raise ValueError(f"Teil {n}: Betrag darf nicht 0 sein")
+        if p.get("category") not in categories:
+            raise ValueError(f"Teil {n}: Kategorie unbekannt")
+        total += cents
+        out.append({"id": f"s{n}", "amount": cents / 100, "category": p["category"], "note": str(p.get("note") or "")[:120]})
+    if total != _cents(b["amount"]):
+        diff = (total - _cents(b["amount"])) / 100
+        raise ValueError(f"Die Teile ergeben {total / 100:.2f} statt {b['amount']:.2f} (Differenz {diff:+.2f})")
+    return out
+
+
 def suggest_rule(bookings: dict[str, dict[str, Any]], rules: dict[str, dict[str, Any]], bid: str) -> dict[str, Any] | None:
     """Regelvorschlag nach einer manuellen Zuordnung (T-005): "Wenn der Text <Gegenseite> enthält, dann <Kategorie/Posten>".
     Kein Vorschlag (None), wenn der Umsatz keine Zuordnung oder keine brauchbare Gegenseite hat, eine Umbuchung ist, es keine weiteren
     Umsätze mit dieser Gegenseite gibt oder eine gleiche Regel schon besteht. `aenderbar`: so viele weitere Umsätze hätten eine andere
     Zuordnung (von Hand gesetzte zählen nie mit); `beispiele`: bis zu drei davon."""
     b = bookings.get(bid)
-    if not b or b.get("kind") == "transfer":
+    if not b or b.get("kind") == "transfer" or b.get("splits"):
         return None
     cat, item = b.get("category"), b.get("item")
     pattern = fold(b.get("counterparty") or "")[:30].strip()
@@ -354,6 +416,54 @@ def suggest_rule(bookings: dict[str, dict[str, Any]], rules: dict[str, dict[str,
     change.sort(key=lambda x: x["date"], reverse=True)
     return {"pattern": pattern, "category": cat, "item": item, "sign": "out" if neg else "in", "aehnliche": len(similar), "aenderbar": len(change),
             "beispiele": [{"date": x["date"], "amount": x["amount"], "text": (x.get("counterparty") or x.get("purpose") or "")[:40]} for x in change[:3]]}
+
+
+LEARN_DEFAULT = 3  # Standardschwelle: so viele gleiche Zuordnungen braucht ein Vorschlag (0 = aus)
+LEARN_MIN_SHARE = 0.8  # so groß muss der Anteil der häufigsten Zuordnung an allen Zuordnungen der Gegenseite sein
+
+
+def _auto_assigned(x: dict[str, Any]) -> bool:
+    """Nur automatisch zugeordnet (Auffangkategorie, Regel "keine Regel", nicht gesperrt): gilt wie ein offener Umsatz (T-085)."""
+    return not x.get("locked") and x.get("rule") == "keine Regel"
+
+
+def learn_suggestions(bookings: dict[str, dict[str, Any]], rules: dict[str, dict[str, Any]], threshold: int = LEARN_DEFAULT,
+                      min_share: float = LEARN_MIN_SHARE) -> list[dict[str, Any]]:
+    """Kategorievorschläge aus bisherigen Zuordnungen (T-031, ohne KI, nur lokal gezählt).
+
+    Wurde dieselbe Gegenseite (gleiche Richtung Einnahme/Ausgabe) mindestens `threshold`-mal gleich zugeordnet und macht diese Zuordnung
+    mindestens `min_share` aller Zuordnungen der Gegenseite aus, und gibt es noch nicht zugeordnete Umsätze dieser Gegenseite, entsteht ein
+    Vorschlag: Muster, Ziel (Kategorie oder Posten), `treffer` (bisherige gleiche Zuordnungen), `gesamt` (alle Zuordnungen der Gegenseite),
+    `offen` (so viele Umsätze würde er betreffen) und bis zu drei `beispiele`. Wendet nichts an; Umbuchungen, aufgeteilte Umsätze und
+    gesperrte Umsätze zählen nicht; als offen gilt auch ein ungesperrter Umsatz mit nur der Auffangkategorie (Regel "keine Regel"), er zählt nicht als Zuordnung (T-085); mit threshold 0 oder weniger gibt es keine Vorschläge. Eine gleiche aktive Regel unterdrückt ihn."""
+    if threshold <= 0:
+        return []
+    groups: dict[tuple[str, bool], dict[tuple[Any, Any], int]] = defaultdict(lambda: defaultdict(int))
+    for x in bookings.values():
+        if x.get("kind") == "transfer" or x.get("splits"):
+            continue
+        pat = fold(x.get("counterparty") or "")[:30].strip()
+        if len(pat) < 3 or not (x.get("category") or x.get("item")) or _auto_assigned(x):
+            continue
+        groups[(pat, x["amount"] < 0)][(x.get("category") or None, x.get("item") or None)] += 1
+    out: list[dict[str, Any]] = []
+    for (pat, neg), targets in groups.items():
+        (cat, item), hits = max(targets.items(), key=lambda kv: kv[1])
+        total = sum(targets.values())
+        if hits < threshold or hits / total < min_share:
+            continue
+        if any(not r.get("archived") and pat in {fold(p) for p in (r.get("pattern") or "").split("|")}
+               and (r.get("category") or None) == cat and (r.get("item") or None) == item for r in rules.values()):
+            continue
+        open_ = [x for x in bookings.values() if (x["amount"] < 0) == neg and x.get("kind") != "transfer" and not x.get("splits") and not x.get("locked")
+                 and (not (x.get("category") or x.get("item")) or _auto_assigned(x)) and pat in text_of(x)]
+        if not open_:
+            continue
+        open_.sort(key=lambda x: x["date"], reverse=True)
+        out.append({"pattern": pat, "category": cat, "item": item, "sign": "out" if neg else "in", "treffer": hits, "gesamt": total, "offen": len(open_),
+                    "beispiele": [{"date": x["date"], "amount": x["amount"], "text": (x.get("counterparty") or x.get("purpose") or "")[:40]} for x in open_[:3]]})
+    out.sort(key=lambda v: (-v["offen"], -v["treffer"], v["pattern"]))
+    return out
 
 
 def import_files(statements: Any) -> list[dict[str, Any]]:
@@ -384,7 +494,6 @@ def plan_import(
     `deleted`: gemerkte gelöschte Bank-Umsätze ({"key", "sig"}); sie werden nicht wieder angelegt (T-036).
     Rückgabe: add, remove, stats, `skipped` (übersprungene Umsätze mit Grund, für das Importprotokoll, T-003) und `possible` (importierte Umsätze, die einem vorhandenen sehr ähnlich sind: mögliche Dubletten, T-059).
     """
-    known = {b.get("key") for b in existing.values() if b.get("source") == "bank"}
     gone_keys = {d.get("key") for d in (deleted or []) if d.get("key")}
     gone_sigs: dict[str, int] = defaultdict(int)  # nur für diesen Lauf heruntergezählt, der gemerkte Bestand bleibt unverändert
     for d in deleted or []:
@@ -395,18 +504,38 @@ def plan_import(
     def skip(nb: dict[str, Any], reason: str) -> None:
         skipped.append({"date": nb["date"], "amount": nb["amount"], "text": (nb.get("counterparty") or nb.get("purpose") or "")[:40], "reason": reason})
 
-    sigs: dict[str, int] = defaultdict(int)
-    for b in existing.values():
-        if b.get("source") == "bank":
-            sigs[booking_sig(b)] += 1
     manual = {i: b for i, b in existing.items() if b.get("source") == "manual" and not b.get("merged")}
     # vorhandene Bank-Umsätze mit normalisiertem Text (T-059); `used`: schon einem neuen Umsatz zugeordnet
-    pool = [{"b": b, "tok": text_tokens(b), "nsig": norm_sig(b), "used": False} for b in existing.values() if b.get("source") == "bank"]
+    pool = [{"id": i, "b": b, "own": b.get("own_account"), "tok": text_tokens(b), "nsig": norm_sig(b), "sig": booking_sig(b), "used": False, "sig_used": False}
+            for i, b in existing.items() if b.get("source") == "bank"]
+    by_key: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    by_sig: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for p in pool:
+        by_key[p["b"].get("key")].append(p)
+        by_sig[p["sig"]].append(p)
     possible: list[dict[str, Any]] = []
+    assign: dict[str, str] = {}  # vorhandener Umsatz ohne Konto -> Konto (T-081), beim erneuten Import des Auszugs
+
+    def compat(p: dict[str, Any], own: str | None) -> bool:
+        """Kann der vorhandene Umsatz derselbe sein? Nur, wenn kein Konto bekannt ist oder es dasselbe Konto ist (T-081)."""
+        return p["own"] is None or own is None or p["own"] == own
+
+    def pick(cands: list[dict[str, Any]], own: str | None, flag: str | None = None) -> dict[str, Any] | None:
+        ok = [p for p in cands if compat(p, own) and not (flag and p[flag])]
+        return min(ok, key=lambda p: p["own"] is None) if ok else None  # gleiches Konto vor "ohne Konto"
+
+    def claim(p: dict[str, Any], own: str | None) -> bool:
+        """Ein bereits vorhandener Umsatz ohne Konto bekommt das Konto des erneut importierten Auszugs."""
+        if own and p["own"] is None:
+            p["own"] = own
+            assign[p["id"]] = own
+            stats["konto_ergaenzt"] += 1
+            return True
+        return False
 
     def take(nb: dict[str, Any], nsig: str) -> None:
         """Merkt, dass ein vorhandener Umsatz zu `nb` gehört (bevorzugt mit gleichem Text), damit er nicht noch einmal als mögliche Dublette zählt."""
-        same = [p for p in pool if not p["used"] and p["b"]["date"] == nb["date"] and abs(p["b"]["amount"] - nb["amount"]) < 0.005]
+        same = [p for p in pool if not p["used"] and compat(p, nb.get("own_account")) and p["b"]["date"] == nb["date"] and abs(p["b"]["amount"] - nb["amount"]) < 0.005]
         hit = next((p for p in same if p["nsig"] == nsig), same[0] if same else None)
         if hit:
             hit["used"] = True
@@ -417,40 +546,51 @@ def plan_import(
     for nb in new:
         sig = booking_sig(nb)
         nsig = norm_sig(nb)
-        if nb["key"] in known:
-            sigs[sig] = max(0, sigs[sig] - 1)
-            take(nb, nsig)
+        own = nb.get("own_account")
+        by_account = pick(by_key.get(nb["key"], []), own)
+        if by_account is not None:
+            by_account["sig_used"] = by_account["used"] = True
+            added = claim(by_account, own)
             stats["duplikate"] += 1
             stats["duplikate_kennung"] += 1
-            skip(nb, "bereits vorhanden (gleiche Kennung)")
+            skip(nb, "bereits vorhanden (gleiche Kennung" + (", Konto ergänzt)" if added else ")"))
             continue
-        if sigs[sig] > 0:  # gleicher Umsatz, nur der Zweck-Text weicht am Ende ab (z. B. Seitenkopf im PDF)
-            sigs[sig] -= 1
+        if own and any(p["own"] and p["own"] != own for p in by_key.get(nb["key"], [])):
+            stats["gleich_anderes_konto"] += 1  # derselbe Umsatz liegt schon auf einem anderen Konto: wird als eigener Umsatz dieses Kontos angelegt
+        hit = pick(by_sig.get(sig, []), own, "sig_used")
+        if hit is not None:  # gleicher Umsatz, nur der Zweck-Text weicht am Ende ab (z. B. Seitenkopf im PDF)
+            hit["sig_used"] = True
             take(nb, nsig)
+            added = claim(hit, own)
             stats["duplikate"] += 1
             stats["duplikate_umsatz"] += 1
-            skip(nb, "bereits vorhanden (gleicher Umsatz)")
+            skip(nb, "bereits vorhanden (gleicher Umsatz" + (", Konto ergänzt)" if added else ")"))
             continue
-        same_text = next((p for p in pool if not p["used"] and p["nsig"] == nsig), None)
+        same_text = next((p for p in pool if not p["used"] and p["nsig"] == nsig and compat(p, own)), None)
         if same_text:  # gleicher Tag, Betrag und Text, nur anders geschrieben oder mit anderer Referenz (T-059)
             same_text["used"] = True
+            added = claim(same_text, own)
             stats["duplikate"] += 1
             stats["duplikate_text"] += 1
-            skip(nb, "bereits vorhanden (gleicher Umsatz, Text anders geschrieben)")
+            skip(nb, "bereits vorhanden (gleicher Umsatz, Text anders geschrieben" + (", Konto ergänzt)" if added else ")"))
             continue
-        if nb["key"] in gone_keys or gone_sigs[sig] > 0:  # von dir gelöscht: nicht wieder anlegen
-            if gone_sigs[sig] > 0:
-                gone_sigs[sig] -= 1
+        gone_hit = next((v for v in booking_sig_variants(nb) if gone_sigs[v] > 0), None)  # auch Signaturen der Version bis 0.17.0 (T-067)
+        if nb["key"] in gone_keys or gone_hit:  # von dir gelöscht: nicht wieder anlegen
+            if gone_hit:
+                gone_sigs[gone_hit] -= 1
             stats["geloescht_uebersprungen"] += 1
             skip(nb, "von dir gelöscht")
             continue
-        rec = {**nb, "source": "bank", "locked": False, "posted": False, "note": ""}
+        rec = {k: v for k, v in nb.items() if k not in ("datei", "own_iban")}
+        rec.update({"source": "bank", "locked": False, "posted": False, "note": ""})
+        if not rec.get("own_account"):
+            rec.pop("own_account", None)
         d0 = date.fromisoformat(nb["date"])
         # mögliche Dublette: gleicher Betrag, Datum höchstens POSSIBLE_DAYS auseinander, ähnlicher Text. Wird importiert, aber ausgewiesen (T-059).
         ntok = text_tokens(nb)
         near = [
             (text_overlap(ntok, p["tok"]), p) for p in pool
-            if not p["used"] and abs(p["b"]["amount"] - nb["amount"]) < 0.005 and abs((date.fromisoformat(p["b"]["date"]) - d0).days) <= POSSIBLE_DAYS
+            if not p["used"] and compat(p, own) and abs(p["b"]["amount"] - nb["amount"]) < 0.005 and abs((date.fromisoformat(p["b"]["date"]) - d0).days) <= POSSIBLE_DAYS
         ]
         near = [x for x in near if x[0] >= POSSIBLE_OVERLAP]
         if near:
@@ -464,6 +604,7 @@ def plan_import(
             (
                 i for i, m in manual.items()
                 if abs(m["amount"] - nb["amount"]) < 0.005 and abs((date.fromisoformat(m["date"]) - d0).days) <= 7
+                and (m.get("own_account") is None or own is None or m.get("own_account") == own)
             ),
             None,
         )
@@ -477,13 +618,60 @@ def plan_import(
                 rec["category"], rec["locked"] = m["category"], True
             if m.get("item"):
                 rec["item"], rec["locked"] = m["item"], True
+            if m.get("splits"):  # Aufteilung bleibt beim Zusammenführen erhalten (gleicher Betrag, T-065)
+                rec["splits"], rec["category"], rec["item"], rec["locked"], rec["rule"] = m["splits"], None, None, True, "aufgeteilt"
             remove.append(mid)
             stats["manuell_zugeordnet"] += 1
         stats["neu"] += 1
         stats["umbuchungen"] += rec["kind"] == "transfer"
         stats["posten"] += bool(rec["item"])
         add.append(rec)
-    return {"add": add, "remove": remove, "stats": dict(stats), "skipped": skipped, "possible": possible}
+    return {"add": add, "remove": remove, "stats": dict(stats), "skipped": skipped, "possible": possible, "assign": assign}
+
+
+def assign_accounts(
+    new: list[dict[str, Any]],
+    statements: Any,
+    accounts: dict[str, dict[str, Any]],
+    file_accounts: dict[str, str] | None = None,
+    account: str | None = None,
+) -> dict[str, Any]:
+    """Ordnet die Umsätze einer Importdatei den Konten zu (T-081) und setzt `own_account` an jedem Umsatz (soweit bekannt).
+
+    Reihenfolge: Auswahl je Datei (`file_accounts`), sonst gemeinsames Konto (`account`), sonst Erkennung über die eigene IBAN im Auszug
+    (CAMT.053/MT940) gegen die Kontonummer der Konten. Rückgabe: files (je Datei: datei, account, how = "gewählt"/"erkannt"/None, anzahl,
+    own_iban) und missing (Dateien ohne Konto). Wirft ValueError bei unbekanntem Konto."""
+    file_accounts = file_accounts or {}
+    for aid in [*file_accounts.values(), *([account] if account else [])]:
+        if aid not in accounts:
+            raise ValueError("Konto unbekannt")
+    by_iban = {norm_iban(a.get("number")): aid for aid, a in accounts.items() if not a.get("archived") and norm_iban(a.get("number"))}
+    hints = {str(s.get("datei") or ""): s.get("own_iban") for s in (statements if isinstance(statements, list) else []) if isinstance(s, dict)}
+    files: dict[str, dict[str, Any]] = {}
+    for name in hints:
+        files[name] = {"datei": name, "account": None, "how": None, "anzahl": 0, "own_iban": hints[name]}
+    for b in new:
+        name = str(b.get("datei") or "")
+        f = files.setdefault(name, {"datei": name, "account": None, "how": None, "anzahl": 0, "own_iban": None})
+        f["anzahl"] += 1
+        aid, how = file_accounts.get(name), "gewählt"
+        if not aid and account:
+            aid = account
+        if not aid:
+            iban = norm_iban(b.get("own_iban") or hints.get(name))
+            aid, how = by_iban.get(iban), "erkannt"
+        if aid:
+            b["own_account"] = aid
+            f["account"], f["how"] = aid, (how if f["how"] in (None, how) else "gemischt")
+    return {"files": [f for f in files.values() if f["anzahl"]], "missing": [f["datei"] for f in files.values() if f["anzahl"] and f["account"] is None]}
+
+
+def in_account(b: dict[str, Any], account: str | None) -> bool:
+    """Gehört der Umsatz zur Kontoauswahl? None = alle, "-" = ohne Konto, sonst Konto-ID (T-081)."""
+    if account is None:
+        return True
+    own = b.get("own_account") or None
+    return own is None if account == "-" else own == account
 
 
 def in_range(b: dict[str, Any], date_from: str | None, date_to: str | None) -> bool:
@@ -514,6 +702,8 @@ def reclassify(
         if new != (b.get("category"), b.get("item"), b.get("kind"), b.get("account")):
             b["category"], b["item"], b["kind"], b["account"], b["rule"] = cat, c["item"], c["kind"], c["account"], c["rule"]
             changed += 1
+        elif not b.get("rule"):
+            b["rule"] = c["rule"]  # Zuordnung gleich geblieben, aber noch ohne Regelvermerk (z. B. manueller Umsatz mit Auffangkategorie, T-085)
     return {"geprueft": len(bookings), "geaendert": changed}
 
 
@@ -558,13 +748,21 @@ def bank_actuals(bookings: dict[str, dict[str, Any]], items: dict[str, dict[str,
     return {k: round(v, 2) for k, v in out.items()}
 
 
-def month_overview(bookings: dict[str, dict[str, Any]], ym: str) -> dict[str, Any]:
-    """Laufende Ausgaben und weitere Summen des Monats (ohne Fixposten und ohne Umbuchungen)."""
+def month_overview(bookings: dict[str, dict[str, Any]], ym: str, account: str | None = None) -> dict[str, Any]:
+    """Alle Einnahmen und Ausgaben des Monats.
+
+    Einnahmen: Festeinnahmen (Umsatz mit Posten, Betrag > 0, z. B. Gehalt, Rente, Solar-Vergütung) und sonstige Einnahmen (ohne Posten).
+    Ausgaben: Fixposten (Umsatz mit Posten, Betrag < 0) und laufende Ausgaben (ohne Posten). Umbuchungen zwischen eigenen Konten
+    zählen nicht dazu, sie stehen getrennt. saldo = Einnahmen - Ausgaben; saldo_nach_umbuchungen = saldo - abgehend + eingehend
+    (= Veränderung des Kontos, auf dem importiert wird).
+    `account` (T-081): None = alle Konten, "-" = Umsätze ohne Konto, sonst die Konto-ID (Feld `own_account` des Umsatzes).
+    """
     by_cat: dict[str, dict[str, float]] = defaultdict(lambda: {"sum": 0.0, "count": 0})
-    v = {"variable_expense": 0.0, "other_income": 0.0, "fixed_expense": 0.0, "transfers_out": 0.0, "transfers_in": 0.0,
+    by_income: dict[str, dict[str, float]] = defaultdict(lambda: {"sum": 0.0, "count": 0})
+    v = {"variable_expense": 0.0, "other_income": 0.0, "fixed_income": 0.0, "fixed_expense": 0.0, "transfers_out": 0.0, "transfers_in": 0.0,
          "unassigned": 0, "count": 0}
     for b in bookings.values():
-        if b["date"][:7] != ym:
+        if b["date"][:7] != ym or not in_account(b, account):
             continue
         v["count"] += 1
         if b.get("kind") == "transfer":
@@ -573,18 +771,34 @@ def month_overview(bookings: dict[str, dict[str, Any]], ym: str) -> dict[str, An
         if b.get("item"):
             if b["amount"] < 0:
                 v["fixed_expense"] -= b["amount"]
+            else:
+                v["fixed_income"] += b["amount"]
+                e = by_income[f'item:{b["item"]}']
+                e["sum"] += b["amount"]
+                e["count"] += 1
             continue
+        sign = -1 if b["amount"] < 0 else 1
         if b["amount"] < 0:
             v["variable_expense"] -= b["amount"]
         else:
             v["other_income"] += b["amount"]
-        c = by_cat[b.get("category") or "-"]
-        c["sum"] += -b["amount"] if b["amount"] < 0 else b["amount"]
-        c["count"] += 1
-        if not b.get("category") or not b.get("locked") and b.get("rule") == "keine Regel":
+        for sh in booking_shares(b):  # aufgeteilte Umsätze zählen je Teil (T-065); die Monatssumme bleibt gleich
+            if b["amount"] > 0:
+                e = by_income[f'cat:{sh["category"] or "-"}']
+                e["sum"] += sh["amount"]
+                e["count"] += 1
+            c = by_cat[sh["category"] or "-"]
+            c["sum"] += sh["amount"] * sign
+            c["count"] += 1
+        if not b.get("splits") and (not b.get("category") or not b.get("locked") and b.get("rule") == "keine Regel"):
             v["unassigned"] += 1
+    v["income_total"] = v["fixed_income"] + v["other_income"]
+    v["expense_total"] = v["fixed_expense"] + v["variable_expense"]
+    v["balance"] = v["income_total"] - v["expense_total"]
+    v["balance_after_transfers"] = v["balance"] - v["transfers_out"] + v["transfers_in"]
     out = {k: round(x, 2) if isinstance(x, float) else x for k, x in v.items()}
     out["by_category"] = {k: {"sum": round(x["sum"], 2), "count": int(x["count"])} for k, x in by_cat.items()}
+    out["income_by_source"] = {k: {"sum": round(x["sum"], 2), "count": int(x["count"])} for k, x in by_income.items()}
     return out
 
 
@@ -604,14 +818,15 @@ def spending_by_category_month(
     for b in bookings.values():
         if b.get("kind") == "transfer":
             continue
-        cat = categories.get(b.get("category") or "")
-        name = cat["name"] if cat else "Ohne Kategorie"
-        direction = cat.get("direction") if cat else ("expense" if b["amount"] < 0 else "income")
-        if direction == "income":
-            continue
-        entry = out.setdefault(category_slug(name), {"name": name, "months": {}})
-        ym = b["date"][:7]
-        entry["months"][ym] = round(entry["months"].get(ym, 0.0) - b["amount"], 2)
+        for sh in booking_shares(b):  # aufgeteilte Umsätze zählen je Teil (T-065)
+            cat = categories.get(sh["category"] or "")
+            name = cat["name"] if cat else "Ohne Kategorie"
+            direction = cat.get("direction") if cat else ("expense" if sh["amount"] < 0 else "income")
+            if direction == "income":
+                continue
+            entry = out.setdefault(category_slug(name), {"name": name, "months": {}})
+            ym = b["date"][:7]
+            entry["months"][ym] = round(entry["months"].get(ym, 0.0) - sh["amount"], 2)
     return out
 
 

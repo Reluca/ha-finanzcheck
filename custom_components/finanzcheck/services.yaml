@@ -17,6 +17,14 @@ update_category:
     color: {selector: {text: {}}}
     extra_fields: {selector: {object: {}}}
     archived: {selector: {boolean: {}}}
+delete_category:
+  fields:
+    id: {required: true, selector: {text: {}}}
+merge_categories:
+  fields:
+    source: {required: true, selector: {text: {}}}
+    target: {required: true, selector: {text: {}}}
+    dry_run: {selector: {boolean: {}}}
 add_item:
   fields:
     auto_actual: {selector: {boolean: {}}}
@@ -80,6 +88,9 @@ add_position:
     ud: {selector: {text: {}}}
     group: {selector: {text: {}}}
     hist_pnl: {selector: {number: {mode: box, step: 0.01}}}
+    units: {selector: {number: {mode: box, step: any, min: 0}}}
+    buy_price: {selector: {number: {mode: box, step: any, min: 0}}}
+    buy_date: {selector: {date: {}}}
     name: {required: true, selector: {text: {}}}
     isin: {selector: {text: {}}}
     asset_class: {selector: {text: {}}}
@@ -95,6 +106,8 @@ update_position:
     name: {selector: {text: {}}}
     isin: {selector: {text: {}}}
     asset_class: {selector: {text: {}}}
+    alert_low: {selector: {number: {min: 0, mode: box, step: any}}}
+    alert_high: {selector: {number: {min: 0, mode: box, step: any}}}
     owner: {selector: {text: {}}}
     archived: {selector: {boolean: {}}}
 set_price:
@@ -121,6 +134,57 @@ update_transaction:
     fees: {selector: {number: {mode: box, min: 0, step: 0.01}}}
     note: {selector: {text: {}}}
     recompute_pair: {default: true, selector: {boolean: {}}}
+add_distribution:
+  fields:
+    position: {required: true, selector: {text: {}}}
+    date: {required: true, selector: {date: {}}}
+    amount: {required: true, selector: {number: {min: 0, step: any, mode: box}}}
+    tax: {selector: {number: {min: 0, step: any, mode: box}}}
+    note: {selector: {text: {}}}
+delete_distribution:
+  fields:
+    position: {required: true, selector: {text: {}}}
+    id: {required: true, selector: {text: {}}}
+get_position_history:
+  fields:
+    position: {required: true, selector: {text: {}}}
+get_returns:
+  fields: {}
+get_benchmark:
+  fields:
+    position: {required: true, selector: {text: {}}}
+    from: {selector: {text: {}}}
+get_allocation:
+  fields: {}
+get_year_analysis:
+  fields:
+    year: {selector: {number: {min: 2000, max: 2100, mode: box}}}
+set_tax_relevant:
+  fields:
+    id: {required: true, selector: {text: {}}}
+    value: {required: true, selector: {boolean: {}}}
+export_tax_year:
+  fields:
+    year: {required: true, selector: {number: {min: 2000, max: 2100, mode: box}}}
+get_outlook:
+  fields:
+    month: {selector: {text: {}}}
+set_budget:
+  fields:
+    category: {required: true, selector: {text: {}}}
+    amount: {required: true, selector: {number: {min: 0, step: any, mode: box}}}
+    carry: {selector: {boolean: {}}}
+    from: {selector: {text: {}}}
+get_budgets:
+  fields:
+    month: {selector: {text: {}}}
+suggest_fixed_items:
+  fields: {}
+get_item_alerts:
+  fields: {}
+get_depot_history:
+  fields:
+    position: {selector: {text: {}}}
 delete_transaction:
   fields:
     id: {required: true, selector: {text: {}}}
@@ -166,6 +230,10 @@ add_account:
     number: {selector: {text: {}}}
     owner: {selector: {text: {}}}
     kind: {example: Sparkonto, selector: {text: {}}}
+    liability: {selector: {boolean: {}}}
+    rate: {selector: {number: {min: 0, mode: box, step: any}}}
+    cap: {selector: {number: {min: 0, mode: box, step: any}}}
+    interest: {selector: {number: {min: 0, max: 100, mode: box, step: any}}}
     balance: {selector: {number: {mode: box, step: 0.01}}}
     date: {selector: {text: {}}}
 update_account:
@@ -176,6 +244,10 @@ update_account:
     number: {selector: {text: {}}}
     owner: {selector: {text: {}}}
     kind: {selector: {text: {}}}
+    liability: {selector: {boolean: {}}}
+    rate: {selector: {number: {min: 0, mode: box, step: any}}}
+    cap: {selector: {number: {min: 0, mode: box, step: any}}}
+    interest: {selector: {number: {min: 0, max: 100, mode: box, step: any}}}
     archived: {selector: {boolean: {}}}
 set_balance:
   fields:
@@ -205,6 +277,7 @@ add_booking:
     direction: {selector: {select: {options: [expense, income]}}}
     category: {selector: {text: {}}}
     note: {selector: {text: {}}}
+    own_account: {selector: {text: {}}}
 update_booking:
   fields:
     id: {required: true, selector: {text: {}}}
@@ -216,8 +289,16 @@ update_booking:
     item: {selector: {text: {}}}
     kind: {selector: {select: {options: [normal, transfer]}}}
     account: {selector: {text: {}}}
+    own_account: {selector: {text: {}}}
     note: {selector: {text: {}}}
 delete_booking:
+  fields:
+    id: {required: true, selector: {text: {}}}
+split_booking:
+  fields:
+    id: {required: true, selector: {text: {}}}
+    parts: {required: true, selector: {object: {}}}
+unsplit_booking:
   fields:
     id: {required: true, selector: {text: {}}}
 add_rule:
@@ -242,6 +323,30 @@ delete_rule:
 suggest_rule:
   fields:
     id: {required: true, selector: {text: {}}}
+suggest_categories:
+  fields: {}
+set_learn_threshold:
+  fields:
+    threshold: {required: true, selector: {number: {min: 0, max: 50, mode: box}}}
+set_default_account:
+  fields:
+    account: {selector: {text: {}}}
+assign_booking_account:
+  fields:
+    account: {selector: {text: {}}}
+    ids: {selector: {object: {}}}
+    import_id: {selector: {text: {}}}
+    only_unassigned: {default: true, selector: {boolean: {}}}
+add_partial_payment:
+  fields:
+    id: {required: true, selector: {text: {}}}
+    month: {required: true, example: "2026-12", selector: {text: {}}}
+    amount: {required: true, selector: {number: {mode: box, min: 0, step: 0.01}}}
+    date: {selector: {text: {}}}
+undo_partial_payment:
+  fields:
+    id: {required: true, selector: {text: {}}}
+    month: {required: true, example: "2026-12", selector: {text: {}}}
 move_rule:
   fields:
     id: {required: true, selector: {text: {}}}
@@ -294,6 +399,9 @@ import_bookings:
   fields:
     dry_run: {default: true, selector: {boolean: {}}}
     delete_file: {default: true, selector: {boolean: {}}}
+    account: {selector: {text: {}}}
+    file_accounts: {selector: {object: {}}}
+    without_account: {default: false, selector: {boolean: {}}}
 post_transfers:
   fields:
     dry_run: {default: true, selector: {boolean: {}}}

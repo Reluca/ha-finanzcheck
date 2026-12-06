@@ -8,7 +8,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
-from . import accounts, bookings, depot, rhythm
+from . import accounts, bookings, budget, depot, outlook, recurring, rhythm
 
 
 def _next_month(today: date) -> str:
@@ -44,7 +44,18 @@ def compute(store: Any, today: date) -> dict[str, Any]:
         if pid in store.positions and not store.positions[pid].get("archived")
         and v.get("day") in store.prices.get(pid, {})
     }
+    cal = outlook.calendar_month(store.items, cats, bks, ym, today)
+    fc = outlook.forecast(store.items, cats, bks, ym, today)
+    stat = budget.status(cats, bookings.spending_by_category_month(bks, cats), ym, months=1)
+    dist = round(sum(float(d.get("amount") or 0.0) for p in store.positions.values() if not p.get("archived") for d in p.get("distributions") or []), 2)
     return {
+        "upcoming_expense_open": cal["expense_open"],
+        "forecast_expense": fc["forecast"],
+        "budget_over_count": sum(1 for b in stat if b["level"] == "over"),
+        "budget_warn_count": sum(1 for b in stat if b["level"] == "warn"),
+        "item_alert_count": len(recurring.alerts(store.items, {k: v for k, v in bks.items()}, today)),
+        "portfolio_distributions": dist,
+        "price_alert_count": len(depot.price_alerts(depot.portfolio(store.positions, list(store.transactions.values()), store.prices, None, start)["positions"])),
         "plan_expense": round(total(cur, "expense", "plan"), 2),
         "actual_expense": actual("expense"),
         "plan_income": round(total(cur, "income", "plan"), 2),

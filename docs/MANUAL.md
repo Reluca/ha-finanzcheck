@@ -50,8 +50,12 @@ Key terms:
 |---|---|
 | **Start guided setup** | The assistant walks you through six steps: categories, accounts, portfolio, positions with opening balance, fixed items, bank transactions. Every step can be **skipped**; **Quit assistant** stops at any time. |
 | **Create starter pack** | Creates common categories (groceries, energy, salary …). Existing ones are not changed. |
-| **Load demo data** | Made-up sample data to try things out. A banner at the top offers **Remove demo data**, which deletes only the demo entries. While demo data is active, no long-term statistics are written. |
+| **Load demo data** | Made-up sample data to try things out, for the current year (January until today): two accounts with transactions and transfers, a loan, items with alerts and a partial payment, budgets, a portfolio with a savings plan, watchlist and price alert. A banner at the top offers **Remove demo data**, which deletes only the demo entries. While demo data is active, no long-term statistics are written. |
 | **Start on my own** | Hides the card; you create everything yourself. |
+
+![Welcome card](images/welcome.png)
+
+![Guided setup](images/wizard.png)
 
 3. The **“First steps” checklist** on the Overview then shows what is still missing; **Open** jumps to the right tab. **Hide** closes it; under *Settings* you can show it again.
 
@@ -80,9 +84,9 @@ Here you create **categories** and **fixed items**. The items make up the plan f
 | Button | Purpose |
 |---|---|
 | **+ New item** | Create a new fixed amount (form below). |
-| **+ New category** | Create a new group: name, direction (expense/income/savings/provision), optional icon (e.g. `mdi:home`). The checkbox “amounts count as actual automatically from the due date” is meant for salary, pension and standing orders. |
+| **+ New category** | Create a new group: name, direction (expense/income/savings/provision), optional icon: **Choose icon …** opens a picker with search (e.g. “house”) and a grid; you can also type the name (e.g. `mdi:home`) by hand. The checkbox “amounts count as actual automatically from the due date” is meant for salary, pension and standing orders. |
 | **Show archived** | Shows archived items and categories. |
-| **Edit category** (on each category) | Name, icon, automatic actual, archive. |
+| **Edit category** (on each category) | Name, icon, automatic actual, archive. **Delete** removes a category that is no longer used anywhere; if transactions, items, rules or a budget still use it, FinanzCheck names the numbers and deletes nothing. **Merge …** moves transactions, items, rules and budget into another category (preview first, then confirmation) and deletes the old one. |
 | **Edit** (on an item) | Name, category, validity, rhythm, due day, note. |
 | **Change amount** | New amount **from a month onwards**. Earlier months keep the old amount. Use this for price increases instead of overwriting the item. |
 | **Archive / Activate** | Hide an item without losing its history. |
@@ -95,6 +99,18 @@ Here you create **categories** and **fixed items**. The items make up the plan f
 - **Actual automatic:** *yes* = the amount counts as paid from the due date (salary, standing order); *no* = you enter the actual yourself or it comes from a transaction; *like category* = setting of the category
 - Optional: **Who**, **contract number**, **note**
 
+**New item and earlier transactions:** After saving a new item (also from “Detect & alerts”), FinanzCheck asks **Assign earlier transactions?** if already imported transactions match the item. The list shows date, counterparty and amount; **Assign** applies them, **Close** leaves everything unchanged. Transactions you set by hand are not touched. The sign must match the direction: an “expense” item does not take income.
+
+![Items](images/items.png)
+
+![Choose icon](images/icon-picker.png)
+
+![Edit category](images/category-edit.png)
+
+![Merge category](images/category-merge.png)
+
+![Assign earlier transactions](images/assign-items.png)
+
 ## 5. Month tab (plan and actual)
 
 The month view compares plan and actual per item.
@@ -104,17 +120,21 @@ The month view compares plan and actual per item.
 - Each row of the item list has an **actual field**: type an amount and press **Enter** or **Tab** to save. **Saving an empty field** deletes your own value.
 - The tag next to the value shows its origin: **Bank** (from an assigned transaction), **automatic** (from the due date). **Your own value always takes precedence.**
 
+![Month with partial payment](images/month.png)
+
 ## 6. Transactions tab (account movements)
 
 All individual account movements end up here, from bank statements or entered by hand.
 
+![Transactions](images/bookings.png)
+
 ### Top: month, filter, key figures
 - Change the **month** as in the Month tab.
 - **View:** *All*, *Open (unassigned)*, *Running expenses*, *Fixed items*, *Transfers*, *Income*, *Entered manually*.
-- Tiles: running expenses, fixed items (bank), transfers, other income, **Open** (not yet assigned).
+- Tiles in three groups: **Income** (fixed income such as salary or pension, other, total), **Expenses** (running, fixed items, total) and **Balance** (income minus expenses, transfers between your own accounts kept apart, “Balance after transfers” as the change of the account), plus **Open** (not yet assigned). Below, “Income by source” shows where the income comes from.
 
 ### Entering an expense or income by hand
-Enter description, amount (always positive), date, category and expense/income, then **Add**. Good for cash payments.
+Enter description, amount (always positive), date, category, optionally a **fixed item** (e.g. salary: type and category adjust, the transaction then counts as fixed income or a fixed item) and expense/income, then **Add**. Good for cash payments. If there is no suitable fixed item yet, create it first in the Items tab.
 
 ### The transaction table
 - Click a **column header** to sort; click again to reverse.
@@ -125,10 +145,16 @@ Enter description, amount (always positive), date, category and expense/income, 
 | Button in the row | Purpose |
 |---|---|
 | **Rule** | Turn this transaction into a **rule**: “if the text contains …, assign category/item …”. The form explains in if-then wording what happens. The rule applies to future imports right away; **it does not change existing transactions** — use “Re-apply rules” (Settings tab) for that. |
+| **Split** | Distribute the transaction across **several categories** (see below). Not for transactions with a fixed item or transfers. |
 | **Edit** | Change category, fixed item, note. For **manual** transactions also amount, date, description. **Bank transactions stay unchanged** (only assignment and note). Here you can also mark a **transfer to one of your own accounts**. |
 | **Delete** | Remove the transaction. A bank transaction comes back when the same file is read again. |
 
 Bank statement import, rules and maintenance are in the **Import** and **Settings** tabs (section 9).
+
+#### Splitting a transaction
+A shop purchase with groceries and drugstore items can be spread over several categories: **Split** on the row opens the “Split transaction” dialog. For each row choose a category, an amount (without sign) and an optional note; **Rest** puts the amount still open into that row, **Distribute evenly** divides the amount equally (leftover cents go to the first rows in order), **+ Add row** and ✕ change the number of rows (2 to 20). The **Rest** display must be 0 before **Save** is possible. A discount or deposit can be entered with a minus. The list then shows *split (n)* instead of the category (hover for the parts); monthly overview, category totals and the month card count each part, and the overall totals stay the same. Rules and “Re-apply rules” never change a split transaction; its amount cannot be changed. **Remove split** (same dialog, button “Split” on the row) undoes it and the transaction is categorised like a new one.
+
+![Split a transaction](images/split.png)
 
 Rules also apply to **manually entered** transactions as long as you do not pick a category when adding them (rule text = description). If you pick a category, the transaction counts as set by hand.
 
@@ -144,9 +170,15 @@ One row per account with bank, owner, type, balance, date, change and a small hi
 | **Edit** | Change master data. |
 | **Archive** | The account no longer counts in totals and histories. |
 
+![Accounts](images/accounts.png)
+
 ## 8. Portfolio tab
 
 Three levels: **portfolio** (e.g. at a bank) → **position** (fund, ETF, share) → **booking** (purchase, sale, switch).
+
+![Portfolio](images/depot.png)
+
+![Position history](images/position-history.png)
 
 ### Bar at the top
 - **+ New portfolio**, **+ New position**, **+ New booking**, **+ New plan**
@@ -167,7 +199,10 @@ Table with value, gain/loss unrealized and total. **Edit** changes name, owners 
 | **Prices (CSV)** | Load a price history from a CSV file (e.g. redemption prices from a fund company). You see a preview first and assign the date and price columns. |
 | **Booking** | New booking for this position. |
 | **Bookings** | Filters the booking table to this position. |
+| **History** | Opens the position **history**: all bookings and distributions in chronological order with cash flow, holdings after and "net invested", above it the key figures: **invested** (purchases incl. fees), **proceeds** from sales, **distributions** (net), current **value**, **price gain** (value + proceeds − invested), **performance** (incl. distributions) and **return** on the invested amount. Here you also record **distributions** (dividends; net amount, taxes for information only) and delete them again. A distribution changes neither holdings, cost basis nor "total G/L", but counts in the history. The history covers all recorded bookings, "total G/L" in the depot starts at the profit calculation date. Services `get_position_history`, `add_distribution`, `delete_distribution`. |
 | **Edit** | Name, ISIN, portfolio, sub-portfolio, group, historic gain/loss, price symbol, archive. |
+
+With **+ New position** you can optionally enter the existing **holding** (units), the **buy price** and the **buy date** right away; FinanzCheck then creates the first buy booking (a holding without a buy price is rejected). Without these fields you add the quantity later with **Booking**.
 
 ### Bookings
 Purchases, sales and switches with date, units, price, fee, tax. **Important:** this is only an entry in FinanzCheck, **nothing is triggered at your bank or broker**. **Correct** and **Delete** per row; **Show all bookings** removes the limit of the latest 60.
@@ -177,10 +212,12 @@ A plan creates bookings automatically on the due day, e.g. “100 € monthly in
 
 ## 9. Import and Settings tabs
 
+![Import tab](images/import.png)
+
 ### Import tab
 | Section | Button | Purpose |
 |---|---|---|
-| **Import bank statement** | **Upload bank statement (PDF or CSV)** | The main way in for transactions. See [Importing a bank statement](#importing-a-bank-statement). |
+| **Import bank statement** | **Upload bank statement (PDF, CSV, CAMT.053 or MT940)** | The main way in for transactions. See [Importing a bank statement](#importing-a-bank-statement). |
 | | **Import log** | Every import with time, **file(s)**, new transactions, duplicates and ones you deleted. **Undo …** removes exactly the transactions of one import (preview first, then confirmation). The “File(s)” column names the source files; **Details** shows format (CSV, PDF with the detected layout), period and count per file. Imports from earlier versions show “unknown”. |
 | **Prices** | **Fetch prices now** | Fetches prices immediately. Otherwise this runs every 3 hours by itself. Both only work if the **online price lookup** (Settings tab) is switched on (off at first on new installations; when off, nothing goes to the internet). You set up a second source (Alpha Vantage) in the [options](#10-integration-options). |
 | | **Prices from CSV file …** | Load a price history from a CSV file; you choose the position, see a preview and map the date and price columns. |
@@ -193,6 +230,7 @@ A plan creates bookings automatically on the due day, e.g. “100 € monthly in
 | | **Up / Down** (per rule) | Changes the **order**: the rules are numbered and **the first matching rule applies**. If a general rule (“market”) sits before a more specific one (“edeka market”), move the specific one up. After that come your fixed items, then the default rules. Also available as service `move_rule`. The order affects new imports and “Re-apply rules”. |
 | | **Edit / Delete** (per rule) | Change or remove a rule. Your rules take precedence over the default rules. |
 | | **Re-apply rules** | First choose the **period** (presets such as Today, Current month, Last year, All transactions, or **Custom** with two calendars and “Apply”), then **Run**. A **preview** follows with current and new assignment per transaction and a checkbox (all ticked at first); **Change selected** applies only the ticked ones. Transactions you set by hand are never changed. |
+| | **Suggestions from assignments** | Counts locally (no AI, no internet) how often you assigned the same counterparty the same way. From the **threshold** (default 3 equal assignments, making up at least 80 % of all assignments of that counterparty) and if there are still **open** transactions for it, a suggestion appears with the number of earlier hits and open transactions. Nothing is ever applied automatically: **Create rule** opens the normal rule form, then check in **Re-apply rules** with a preview what would change. Set the threshold (2 to 10, or **Off**) in the same dialog; services `suggest_categories`, `set_learn_threshold`. A transaction that only landed in “Other expenses/income” automatically (rule “no rule”) without you assigning it by hand also counts as open; it does not count as an assignment. Transfers, split transactions and manually locked transactions are not counted. |
 | | Checkbox **Use default rules for German merchants** | Turns the bundled assignment rules (REWE, Aldi, …) on or off. Turn it off if you are not in Germany or want only your own rules. |
 | **CSV profiles** | **Rename** / **Delete** | Shows the remembered CSV mappings (name, columns, last used; at most 10). The name starts as the file name and can be changed freely. **Delete** forgets a mapping that is no longer right; the next file with these columns is detected automatically again. |
 | **Online price lookup** | Checkbox **Use online price lookup** | Switches every internet price lookup on or off. |
@@ -207,6 +245,10 @@ A plan creates bookings automatically on the due day, e.g. “100 € monthly in
 | **Maintenance** | **Post transfers to accounts …** | Transfers (e.g. checking → savings) change account balances. The dry run shows what would be posted; “included” means the amount is already part of the entered balance. |
 | | **Rebuild statistics** | Rewrites the long-term statistics. Otherwise this runs automatically shortly after every change. |
 
+![Suggestions from assignments](images/learn.png)
+
+![Settings](images/settings.png)
+
 In every window the buttons are at the bottom right in one row: the action, and “Cancel” or “Close” at the far right.
 
 ## 10. Integration options
@@ -218,12 +260,83 @@ Settings → Devices & services → **FinanzCheck** → **Configure**:
 
 ## 11. Typical workflows
 
+### Viewing bookings per account
+In the Bookings tab choose the **account** next to the month: **All accounts**, a single account or **no account**. List, income/expenses, balance and categories of the month then apply to this selection only. With “All accounts” the table shows an **Account** column. The **default account for bookings** (Settings tab, Rules area) is preselected; if none is set, “All accounts”. The choice in the tab applies to the session and does not change the setting. Only the Bookings tab is filtered; Month, Overview, budgets, year analysis, sensors and statistics use all accounts.
+**Assign account …** assigns existing bookings afterwards: all without account, the shown ones or all of an import. Single bookings: dialog **Edit** (“Account of the booking”). Amounts and balances never change. You create accounts in the Accounts tab; an account with bookings can be archived.
+
 ### Importing a bank statement
-1. **Import** tab → **Upload bank statement (PDF or CSV)** and choose one or more files (either only PDF or only CSV).
+1. **Import** tab → **Upload bank statement (PDF, CSV, CAMT.053 or MT940)** and choose one or more files (one format per upload).
 2. **PDF (known layouts only: VR banks, Sparkasse with separate debit/credit columns):** PDF statements are built differently from bank to bank and even between branches of the same bank; we cannot guarantee that your PDF is read. **Your PDF is not read?** Send us an anonymised sample as an issue (all names, IBANs, account numbers, amounts and payment purposes replaced, layout and columns unchanged, never a real statement); we will then build the reader for an upcoming version. If it is not recognised, use the CSV (export in online banking) or convert the PDF to CSV with a converter. FinanzCheck strictly checks that the balances add up and that statements follow each other without gaps. On any deviation **nothing** is saved and the reason is shown.
+2a. **CAMT.053 (XML) and MT940 (text; extensions .xml, .sta, .mt940, .940 or .txt):** the standardised formats offered by many banks (online banking: "Export" → "CAMT" or "MT940"). They contain opening and closing balances, so the **strict balance check** applies as for PDF: if a statement does not add up to the cent, nothing is saved and the difference is shown. If the balances are missing the file is imported with a note. Pending (not yet booked) transactions are skipped, reversals are taken over with the opposite sign. There is no mapping dialog. For security, XML files with a document type declaration are rejected and the size is limited to 10 MB. Duplicates are recognised as with the other formats.
 3. **CSV (any bank):** the dialog **CSV import: map columns** opens. Check the preview of the first rows and the automatically detected mapping (date, amount, counterparty, purpose …). Correct wrong columns, set **Date format** and **Reverse sign** if needed, click **Check again**, then **Create import file + dry run**. Below, **Detected transactions** lists all transactions of the file (up to 300) with date, amount and text before anything is written. The mapping is remembered for future files with the same column headers (manage it under Settings → **CSV profiles**). Sparkasse (CSV-CAMT, CSV-MT940) and VR bank exports are usually detected without any changes. Rows marked as pending (not yet booked) are not imported; the message gives their number, and they are included once booked in the next export. If the counterparty IBAN is missing but account number and bank code exist, the IBAN is built from them (only used to match your own accounts).
 4. The **dry run** shows how many transactions are new. FinanzCheck detects duplicates itself, even when the same transaction comes from another export variant (different spelling, reference in only one file, counterparty inside the purpose). Similar but uncertain cases (same amount, date at most 3 days apart, similar text) are **imported** and listed as **possible duplicates** in the dry run and in the import log; if one is a duplicate, delete it under “Transactions” (or undo the whole import). Only **Import now** saves.
+4a. **Unreadable files:** If you upload several files together and one of them is not a bank statement (for example a notice from the bank as PDF), it is **skipped** and marked in the check window with “no known statement layout”; the readable files are checked and imported as usual. If all files are unreadable, nothing is imported. Balances and continuity of the readable statements are still checked strictly.
+
+![Skipped file](images/import-skipped.png)
+
+5a. **Account of the bookings (since 0.18.0):** The dry run shows the **account** per file. For CAMT.053 and MT940 FinanzCheck detects it via the own IBAN in the statement (the account number/IBAN must be stored on the account), otherwise you choose it per file from the list, also **+ Create new account …**. Without an account the button only offers **Import without account**. **Importing again:** if the bookings are already stored without an account they are not created twice but get the account; category, note and assignment stay. The account does not change any balance.
+![Statement checked with account of the transactions](images/import-konto.png)
+
+5b. **Import details and success message:** In the check window the **Import details** section is collapsed (new transactions, duplicates, categories of the new transactions; **Technical details** only when needed). After **Import now** the message **Import successful** shows the number of new transactions.
+
+![Import successful](images/import-done.png)
+
 5. Afterwards, in the Transactions tab with the **Open** filter, go through the unassigned transactions: pick a category or create a permanent assignment with **Rule** (for existing transactions afterwards use Settings → **Re-apply rules**).
+
+### Portfolio: returns, yearly development, realised gains
+- **G/L columns:** *Total G/L* = *historic G/L* + *realised G/L* (sold units) + *open G/L* (held units at the latest price). The **Income** column shows recorded distributions (net) in addition; they are not part of *Total G/L*.
+- **Returns:** The **Returns** button shows per position the **money-weighted return** (internal rate of return, XIRR, % per year; takes into account when you paid money in, including distributions) and the **time-weighted return** (TWR; adjusted for deposits and withdrawals, shows the development of the price itself, "p.a." only from one year), plus the money-weighted return of all positions together. If a price is missing "–" is shown (never 0). Very short periods give mathematically high values that are not meaningful. The position **History** shows the same figures. Service `get_returns`.
+- **Yearly development:** The **Yearly development** button shows per year deposits (of which savings plan), proceeds, distributions, year-end value and the **gain from prices** (end value − start value − deposits + proceeds). It shows how much of the growth comes from your money (savings plan, extra purchases) and how much from prices. Service `get_depot_history`.
+
+![Returns](images/returns.png)
+
+### Recurring payments, alerts and budgets
+- **Detect & alerts** (Items tab): finds recurring payments in your transactions without a fixed item (same counterparty, amount ±7.5 %, regular interval: monthly and quarterly from 3, yearly from 2 payments, not ended) and suggests them as fixed items. **Create as item** opens the form prefilled for review; nothing changes automatically. If an active fixed item already exists for the counterparty, no suggestion appears any more; after creating it the entry disappears from the list and FinanzCheck offers to assign matching earlier transactions. Above it are **alerts** for existing fixed items: *Amount changed* (last payment deviates by more than 5 % from the plan) and *Payment missing* (due last month, nothing booked, grace period plus 7 days elapsed). Services `suggest_fixed_items`, `get_item_alerts`.
+- **Budgets** (Items tab): monthly budget per expense category with spent, remaining, percent and traffic light (*80 % used*, *over budget*) plus a chart of the last 12 months. With **carry-over**, unspent budget is carried to the next month; an overspend is not deducted from the next month. The month follows the month selection. Services `set_budget`, `get_budgets`; fields `budget`, `budget_carry`, `budget_from` on the category (no migration).
+
+![Detect & alerts](images/recurring.png)
+
+![Budgets](images/budgets.png)
+
+### Templates, notice periods and unexpected payments
+- **From template …** (Items tab) prefills the “New item” form with name and rhythm for typical fixed costs (insurance, electricity, water, sewage, waste, property tax, club fee, vehicle tax and insurance, internet, mobile phone, streaming). You enter amount and due date yourself; nothing is created until you save.
+- On an item you can enter a **contract end** and a **notice period in days**. Under **Detect & alerts** the alert **Notice period** appears 30 days before the deadline (it stays visible afterwards until you change the contract end).
+- **Unexpected payment:** a booking belongs to an item in a month in which it is not due according to its rhythm (last 45 days).
+- **Notifications:** FinanzCheck sends nothing itself. The sensor `item_alert_count` (and `budget_over_count`, `price_alert_count`) can be used in a Home Assistant automation, example in [API.en.md](API.en.md).
+
+### Calendar, forecast and year analysis
+- **Calendar & forecast** (Items tab): preview of the coming months from fixed items, their rhythm and the history of running expenses, with the balance per month. It is a calculation from your data, not a prediction by the bank.
+- **Year analysis** (Bookings tab): months with income, expenses and balance, fixed-cost share, projection and categories; switch the year with ◀/▶. **Tax-relevant bookings as CSV** writes the bookings you marked as tax relevant on the booking.
+
+![Calendar and forecast](images/outlook.png)
+
+![Year analysis](images/year.png)
+
+### Portfolio: watchlist, benchmark, crypto, foreign currency
+- **Watchlist:** **+ Add to watchlist** creates a watched value without holdings (name, ISIN or price symbol). It appears in its own **Watchlist** section, does not count towards the portfolio value and has price targets (price alert, sensor `price_alert_count`). **Take into holdings** turns it into a normal position, **Remove** archives it.
+- **Benchmark:** in the **Returns** dialog choose a position with prices (e.g. a world ETF on the watchlist) and **Compare with portfolio**: price development of the benchmark since the first purchase in the portfolio, per year, against the money-weighted return (IRR) of the portfolio. Simplified and not investment advice.
+- **Crypto:** asset class “Crypto” and the Yahoo symbol as **price symbol**, e.g. `BTC-EUR`; no ISIN needed. Unit counts may have up to 6 decimal places.
+- **Foreign currency:** enter the **currency of the price source** (e.g. USD) on the position. The price is converted into the home currency at Yahoo's daily exchange rate (`USDEUR=X`) and stored that way; earlier prices keep their exchange rate of that time. Purchases, sales and prices you enter by hand are entered in the home currency. If there is no exchange rate nothing is stored and the retrieval report says so.
+
+### Portfolio: allocation, price targets, cost methods
+- **Allocation & price alerts** (Portfolio tab): shares of the portfolio value by **asset class** (field on the position, e.g. stock, ETF, bond), by depot and by owner.
+- **Price targets:** enter a lower and upper limit on the position; if the latest price is outside, the sensor `price_alert_count` shows the number and the panel shows a note.
+- **Position history** additionally shows a comparison of **FIFO, LIFO, HIFO** and **average cost** (for information only), the **internal rate of return (IRR)** and the **time-weighted return (TWR)**. Both are approximations from your bookings and known prices, not a tax calculation.
+
+![Allocation and price alerts](images/allocation.png)
+
+### Weekly and 14-day payments, partial payment, interest
+- **Rhythm “weekly / every 14 / 28 days”** (create or edit an item): you enter the **first date**; the amount is due on **every date**, i.e. 2 to 5 times a month. Plan, calendar & forecast and the actual amount (sum of the item's bookings) use this. The item's due day does not apply; the dates do.
+- **Partial payment** (Month tab): the **Partial payment** button records a partial amount; the actual amount is the sum, the **remainder** is shown next to it. **Undo** takes back the last partial payment. A value entered manually before counts as the first partial payment; a new manual value replaces all partial payments.
+- **Interest on savings accounts:** enter the **interest rate in % per year** on the account. At the turn of the month FinanzCheck books interest on the previous month's balance (compounded monthly), then the savings rate; the maximum balance still applies. No interest is booked on debts. This is an approximation, not a bank calculation; enter actual credits as a new balance.
+
+### Accounts: debts and savings rate
+On an account you can enter **debt** (e.g. a loan; the balance counts negative), a monthly **savings rate**, an **interest rate** and a **maximum balance**. The savings rate is carried forward once per month until the maximum is reached. Net worth shows **assets** and **debts** separately.
+
+### Password-protected backup
+Settings → **Export encrypted (.fcbak)** (password at least 8 characters, entered twice) creates a `.fcbak` file. When restoring, FinanzCheck asks for the password. **The password is not stored; if you forget it, the data is gone.** Keep it apart from the backup.
+
+![Encrypted export](images/export-enc.png)
 
 ### Adding a new fixed item (e.g. a streaming subscription)
 Items → **+ New item** → name, category, amount, rhythm, due day → Save. It appears in the plan immediately from the chosen month.

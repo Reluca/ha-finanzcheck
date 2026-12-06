@@ -68,6 +68,70 @@ for (const x of sent) console.log("  ->", x[0], JSON.stringify(x[1] ?? ""));
 const quick = sent.find((x) => x[0] === "add_booking");
 if (!quick || quick[1].amount !== 123.56 || quick[1].description !== "Einkaufen Edeka" || quick[1].direction !== "expense") { bad++; console.log("Schnellerfassung falsch"); }
 if (sent.filter((x) => x[0] === "add_booking").length !== 1) { bad++; console.log("leere Eingabe darf nichts senden"); }
+// T-066: Dialog "Umsatz aufteilen" (Zustand, Rest, Verteilen, Speichern, Aufheben)
+{
+  const cs = Object.keys(el.D.categories);
+  const bb = el.D.bookings[bid], sgn = bb.amount < 0 ? -1 : 1, saveAmount = bb.amount;
+  const st = el.splNew(bid), H = (ds, v) => el.splHandle(st, ds, v);
+  const must = (c, m) => { if (!c) { bad++; console.log("Aufteilen:", m); } };
+  must(st.rows.length === 2 && st.total === Math.round(Math.abs(saveAmount) * 100) && !st.had, "Startzustand");
+  must(el.splRest(st) === st.total && el.splCheck(st) !== "", "Rest = Betrag, Speichern gesperrt");
+  must(/data-spl="save" disabled/.test(el.splHtml(st)) && el.splHtml(st).includes("Rest:"), "Speichern-Knopf gesperrt, Rest sichtbar");
+  must(H({ spl: "add" }) === "render" && st.rows.length === 3, "Zeile hinzufügen");
+  H({ spl: "even" });  // Restcents der Reihe nach an die ersten Zeilen
+  const cents = st.rows.map((r) => Math.round(Number(r.amt) * 100));
+  must(cents.reduce((x, y) => x + y, 0) === st.total && Math.max(...cents) - Math.min(...cents) <= 1 && cents[0] >= cents[2], "Gleichmäßig verteilen " + cents);
+  must(el.splRest(st) === 0, "Rest 0 nach Verteilen");
+  let err = ""; try { H({ spl: "save" }); } catch (e) { err = e.message; }
+  must(/Kategorie/.test(err), "ohne Kategorien nicht speicherbar: " + err);
+  st.rows.forEach((r, i) => H({ spl: "cat", i }, cs[i % cs.length]));
+  must(H({ spl: "save" }) === "save", "mit Kategorien speicherbar");
+  const parts = el.splParts(st);
+  must(parts.length === 3 && Math.round(parts.reduce((x, p) => x + p.amount, 0) * 100) === Math.round(saveAmount * 100) && parts.every((p) => Math.sign(p.amount) === sgn), "Teile mit Vorzeichen des Umsatzes");
+  H({ spl: "amt", i: 0 }, "0"); err = ""; try { H({ spl: "save" }); } catch (e) { err = e.message; }
+  must(/ungleich 0/.test(err), "Betrag 0 abgelehnt");
+  H({ spl: "amt", i: 0 }, ""); H({ spl: "amt", i: 1 }, ""); H({ spl: "amt", i: 2 }, "");
+  H({ spl: "amt", i: 0 }, "1,50"); H({ spl: "rest", i: 1 });  // Rest auf Zeile 2
+  must(el.splRest(st) === st.total - 150 - Math.round(Number(st.rows[1].amt) * 100) && Number(st.rows[1].amt) === (st.total - 150) / 100, "Rest auf diese Zeile: " + st.rows[1].amt);
+  H({ spl: "del", i: 2 }); err = ""; try { H({ spl: "del", i: 0 }); } catch (e) { err = e.message; }
+  must(st.rows.length === 2 && /mindestens 2/.test(err), "Zeilen entfernen, aber nicht unter 2");
+  while (st.rows.length < 20) H({ spl: "add" }); err = ""; try { H({ spl: "add" }); } catch (e) { err = e.message; }
+  must(/20/.test(err), "höchstens 20 Zeilen");
+  must(H({ spl: "close" }) === "cancel" && H({ spl: "unsplit" }) === "unsplit", "Schließen / Aufheben");
+  // Umsatzliste: aufgeteilt (n), nicht "offen", Knopf "Aufteilung"
+  const keep = el.D.bookings[bid];
+  el.D.bookings[bid] = { ...keep, category: null, locked: true, rule: "aufgeteilt", splits: [{ id: "s1", amount: saveAmount / 2, category: cs[0], note: "a" }, { id: "s2", amount: saveAmount / 2, category: cs[1], note: "" }] };
+  const st2 = el.splNew(bid);
+  must(st2.had && st2.rows.length === 2 && el.splRest(st2) === 0 && el.splCheck(st2) === "" && /Aufteilung aufheben/.test(el.splHtml(st2)), "vorhandene Aufteilung geladen");
+  el._tab = "bookings"; el._bfilter = "all"; el._month = el.D.bookings[bid].date.slice(0, 7); el.render();
+  const lst = shadow.innerHTML;
+  must(lst.includes("aufgeteilt (2)") && lst.includes('data-act="booking-split"'), "Liste zeigt aufgeteilt (2) und den Knopf");
+  el._bfilter = "open"; el.render();
+  must(!shadow.innerHTML.includes("aufgeteilt (2)"), "aufgeteilter Umsatz zählt nicht als offen");
+  el._bfilter = "all"; el.D.bookings[bid] = keep; el.render();
+  el.do_booking_split(bid);  // Dialog baut sich ohne Fehler auf
+}
+// T-072: Neue Position mit Anfangsbestand
+{
+  sent.length = 0; el.posForm(null);
+  const pf = forms.pop(), base = { name: "Fonds X", isin: "", depot: "", ud: "", group: "", hist_pnl: "", cur_price: "", cur_date: "2026-12-05" };
+  if (!["units", "buy_price", "buy_date"].every((n) => pf.fields.some((f) => f.n === n))) { bad++; console.log("Felder Bestand/Kaufkurs/Kaufdatum fehlen"); }
+  await pf.onSubmit({ ...base, units: "", buy_price: "", buy_date: "2026-12-05" });
+  if (sent[0][1].units !== undefined) { bad++; console.log("ohne Bestand darf units nicht gesendet werden"); }
+  sent.length = 0;
+  await pf.onSubmit({ ...base, units: "12,5".replace(",", "."), buy_price: "80", buy_date: "2026-11-01" });
+  const ap = sent.find((x) => x[0] === "add_position");
+  if (!ap || ap[1].units !== 12.5 || ap[1].buy_price !== 80 || ap[1].buy_date !== "2026-11-01") { bad++; console.log("Bestand nicht korrekt gesendet", JSON.stringify(ap)); }
+  let err = null; try { await pf.onSubmit({ ...base, units: "5", buy_price: "", buy_date: "2026-11-01" }); } catch (e) { err = e; }
+  if (!err) { bad++; console.log("Bestand ohne Kaufkurs muss abgelehnt werden"); }
+}
+const anyItem = Object.keys(data.items || {})[0];
+if (anyItem) {  // T-071: Fixposten im Schnellformular wird mitgesendet
+  inputs.q_amount = { value: "3000" }; inputs.q_item = { value: anyItem }; await el.do_booking_quick(); inputs.q_item = { value: "" };
+  const withItem = sent.filter((x) => x[0] === "add_booking").pop(); // Fixposten gesendet
+  if (!withItem || withItem[1].item !== anyItem) { console.log("FEHLER: Fixposten fehlt im add_booking"); bad++; }
+  if (quick[1].item) { console.log("FEHLER: item ohne Auswahl gesendet"); bad++; }
+}
 // Aktueller Kurs/Gesamtwert bei Position und Kurs setzen (T-062)
 {
   const eq = (a, b, msg) => { if (a !== b && !(typeof a === "number" && typeof b === "number" && Math.abs(a - b) < 1e-9)) { bad++; console.log("T-062:", msg, "->", a, "statt", b); } };

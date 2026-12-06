@@ -12,7 +12,7 @@ This page describes where FinanzCheck stores your data, which internet connectio
 | Long-term statistics (totals, categories per month, portfolio values) | Home Assistant recorder database, statistic IDs `finanzcheck:*` | Plain text in the HA database |
 | Sensor values (totals only) | HA states and history | Any HA user can read them |
 | Uploaded bank statement (PDF/CSV), only until the import | `/config/finanzcheck_import/bookings.json` | Deleted after the import (default: `delete_file: true`) |
-| Data export (ZIP) | Browser download, or with the service `export_data` in `/config/finanzcheck_export/` | Plain text (JSON and CSV), **not encrypted**; the service keeps the file until you delete it |
+| Data export (ZIP) | Browser download, or with the service `export_data` in `/config/finanzcheck_export/` | Plain text (JSON and CSV), **not encrypted** unless you set a password at export (then `.fcbak`, AES-256-GCM; the password is not stored, without it there is no access); the service keeps the file until you delete it |
 | Alpha Vantage key (optional) | Integration options (HA config entry) | Plain text in `/config/.storage/core.config_entries` |
 
 The uploaded PDF/CSV files themselves are not kept. Only the bookings read from them are stored, plus the **file name** (without path) in the import log so it stays clear what came from where. Avoid file names with personal details if that bothers you.
@@ -23,7 +23,7 @@ Requests come from your Home Assistant server. The services see its IP address.
 
 | Target | When | What is sent | What is not |
 |---|---|---|---|
-| **Yahoo Finance** (`query1.finance.yahoo.com`) | Only with the online price lookup switched on. Price lookup: automatically every 3 hours, on “Fetch prices now”, and in the wizard when you enter an ISIN | ISIN (search) or ticker (price history), `User-Agent: Mozilla/5.0` | Amounts, quantities, names, account data |
+| **Yahoo Finance** (`query1.finance.yahoo.com`) | Only with the online price lookup switched on. Price lookup: automatically every 3 hours, on “Fetch prices now”, and in the wizard when you enter an ISIN | ISIN (search) or ticker (price history), for positions in a foreign currency also the exchange-rate symbol (e.g. `USDEUR=X`), `User-Agent: Mozilla/5.0` | Amounts, quantities, names, account data |
 | **OpenFIGI** (`api.openfigi.com`) | Only if Yahoo finds no usable symbol for an ISIN | ISIN, without key or account | as above |
 | **Alpha Vantage** (`www.alphavantage.co`) | Only if you enter your own key in the options and Yahoo returns nothing | Ticker or ISIN as search term and **your API key** | as above |
 | **PyPI** (via Home Assistant's package installer) | Once, at the first PDF upload, if `pypdf` is missing | Package name and version (`pypdf==7.1.1`) | all financial data |

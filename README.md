@@ -55,7 +55,7 @@ FinanzCheck ist eine **lokale Finanzintegration für Home Assistant**: ein Über
 Für alle Wege gilt: Probelauf zuerst, doppelte Umsätze werden erkannt (Wiederholen ist unkritisch), danach ordnen Regeln, Fixposten und Umbuchungs-Erkennung die Umsätze zu. Alles läuft lokal. Ablauf im Detail: [Benutzerhandbuch](docs/HANDBUCH.md#kontoauszug-importieren).
 
 ## Screenshots
-Alle Bilder zeigen erfundene Demo-Daten.
+Alle Bilder zeigen erfundene Daten (Demo- oder Testdaten, keine echten Konten oder Umsätze).
 
 | | |
 |---|---|
@@ -65,7 +65,15 @@ Alle Bilder zeigen erfundene Demo-Daten.
 | ![Willkommen](docs/images/welcome.png)<br>**Willkommenskarte** bei leerer Installation | ![CSV-Import](docs/images/csv-mapping.png)<br>**CSV-Import:** Spalten zuordnen |
 | ![Kurse per CSV](docs/images/csv-prices.png)<br>**Kurse per CSV** mit Probelauf | ![Optionen](docs/images/options.png)<br>**Optionen** der Integration |
 | ![Geführte Einrichtung](docs/images/wizard.png)<br>**Geführte Einrichtung** (Schritt für Schritt) | ![Import](docs/images/import.png)<br>**Import:** Kontoauszug, Importprotokoll, Kurse |
-| ![Einstellungen](docs/images/settings.png)<br>**Einstellungen:** Regeln, Einrichtung, Export, Wartung | |
+| ![Einstellungen](docs/images/settings.png)<br>**Einstellungen:** Regeln, Einrichtung, Export, Wartung | ![Umsatz aufteilen](docs/images/split.png)<br>**Umsatz aufteilen** auf mehrere Kategorien |
+| ![Vorschläge](docs/images/learn.png)<br>**Vorschläge aus Zuordnungen** (lokal gelernt) | ![Erkennen und Hinweise](docs/images/recurring.png)<br>**Erkennen & Hinweise** zu Fixposten |
+| ![Budgets](docs/images/budgets.png)<br>**Budgets** mit Ampel | ![Kalender und Prognose](docs/images/outlook.png)<br>**Kalender & Prognose** |
+| ![Jahresanalyse](docs/images/year.png)<br>**Jahresanalyse** | ![Renditen](docs/images/returns.png)<br>**Renditen** und Vergleichswert |
+| ![Verlauf](docs/images/position-history.png)<br>**Verlauf einer Position** mit Rendite und Kostenvergleich | ![Aufteilung](docs/images/allocation.png)<br>**Aufteilung & Kursalarme** |
+| ![Import mit Konto](docs/images/import-konto.png)<br>**Kontoauszug prüfen** mit Konto der Umsätze | ![Übersprungene Datei](docs/images/import-skipped.png)<br>**Nicht lesbare Datei** wird übersprungen |
+| ![Import erfolgreich](docs/images/import-done.png)<br>**Import erfolgreich** | ![Symbol wählen](docs/images/icon-picker.png)<br>**Symbol wählen** mit Suche |
+| ![Frühere Umsätze](docs/images/assign-items.png)<br>**Frühere Umsätze zuordnen** | ![Kategorie bearbeiten](docs/images/category-edit.png)<br>**Kategorie bearbeiten:** Zusammenführen, Löschen |
+| ![Verschlüsselter Export](docs/images/export-enc.png)<br>**Verschlüsselter Export** | |
 
 
 ## Ansicht in Home Assistant
@@ -79,7 +87,7 @@ Alle Bilder zeigen erfundene Demo-Daten.
 ## Dokumentation
 - [**Benutzerhandbuch**](docs/HANDBUCH.md) – was du in welchem Reiter mit welcher Schaltfläche tun kannst, mit typischen Abläufen
 - [Rechenregeln](docs/RECHENREGELN.md) – Plan/Ist, Zuordnung der Umsätze, FIFO, Kurse, Statistik
-- [Ansicht in Home Assistant](docs/DASHBOARD.md) · [Grafana](docs/GRAFANA.md)
+- [Ansicht in Home Assistant](docs/DASHBOARD.md) · [Grafana](docs/GRAFANA.md) · [Schnittstellen](docs/API.md)
 - [Dienste](docs/DIENSTE.md) – alle Aktionen mit Feldern (für Automationen und Skripte)
 - [Datenschutz](docs/DATENSCHUTZ.md) – was wo gespeichert wird, alle Internetverbindungen, Grenzen
 - [Datenformat, Updates und Sicherung](docs/DATENFORMAT.md) – wie Daten gespeichert und gesichert werden, was bei Updates gilt

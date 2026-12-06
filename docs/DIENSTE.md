@@ -6,6 +6,8 @@ Alle Dienste liegen unter der Domain `finanzcheck` und sind in Home Assistant un
 |---|---|
 | [`add_category`](#add_category) | Kategorie anlegen |
 | [`update_category`](#update_category) | Kategorie ändern |
+| [`delete_category`](#delete_category) | Kategorie löschen |
+| [`merge_categories`](#merge_categories) | Kategorien zusammenführen |
 | [`add_item`](#add_item) | Posten anlegen |
 | [`update_item`](#update_item) | Posten ändern |
 | [`set_amount`](#set_amount) | Betrag ändern |
@@ -19,6 +21,21 @@ Alle Dienste liegen unter der Domain `finanzcheck` und sind in Home Assistant un
 | [`set_price`](#set_price) | Kurs setzen |
 | [`add_transaction`](#add_transaction) | Buchung anlegen |
 | [`update_transaction`](#update_transaction) | Buchung ändern |
+| [`add_distribution`](#add_distribution) | Ausschüttung erfassen |
+| [`delete_distribution`](#delete_distribution) | Ausschüttung löschen |
+| [`get_position_history`](#get_position_history) | Positionsverlauf abrufen |
+| [`get_returns`](#get_returns) | Renditen abrufen |
+| [`get_benchmark`](#get_benchmark) | Depot mit Vergleichswert vergleichen |
+| [`get_allocation`](#get_allocation) | Aufteilung und Kursalarme abrufen |
+| [`get_year_analysis`](#get_year_analysis) | Jahresanalyse abrufen |
+| [`set_tax_relevant`](#set_tax_relevant) | Umsatz als steuerrelevant markieren |
+| [`export_tax_year`](#export_tax_year) | Steuerrelevante Umsätze eines Jahres exportieren |
+| [`get_outlook`](#get_outlook) | Kalender, Prognose und Ausreißer abrufen |
+| [`set_budget`](#set_budget) | Budget setzen |
+| [`get_budgets`](#get_budgets) | Budgets abrufen |
+| [`suggest_fixed_items`](#suggest_fixed_items) | Wiederkehrende Zahlungen erkennen |
+| [`get_item_alerts`](#get_item_alerts) | Hinweise zu Fixposten abrufen |
+| [`get_depot_history`](#get_depot_history) | Depotentwicklung je Jahr abrufen |
 | [`delete_transaction`](#delete_transaction) | Buchung löschen |
 | [`add_plan`](#add_plan) | Plan anlegen |
 | [`update_plan`](#update_plan) | Plan ändern |
@@ -36,10 +53,18 @@ Alle Dienste liegen unter der Domain `finanzcheck` und sind in Home Assistant un
 | [`add_booking`](#add_booking) | Umsatz erfassen |
 | [`update_booking`](#update_booking) | Umsatz ändern |
 | [`delete_booking`](#delete_booking) | Umsatz löschen |
+| [`split_booking`](#split_booking) | Umsatz aufteilen |
+| [`unsplit_booking`](#unsplit_booking) | Aufteilung aufheben |
 | [`add_rule`](#add_rule) | Regel anlegen |
 | [`update_rule`](#update_rule) | Regel ändern |
 | [`delete_rule`](#delete_rule) | Regel löschen |
 | [`suggest_rule`](#suggest_rule) | Regel vorschlagen |
+| [`suggest_categories`](#suggest_categories) | Kategorien vorschlagen |
+| [`set_learn_threshold`](#set_learn_threshold) | Schwelle für Kategorievorschläge |
+| [`set_default_account`](#set_default_account) | Standardkonto für Umsätze |
+| [`assign_booking_account`](#assign_booking_account) | Konto zu Umsätzen zuordnen |
+| [`add_partial_payment`](#add_partial_payment) | Teilzahlung erfassen |
+| [`undo_partial_payment`](#undo_partial_payment) | Teilzahlung rückgängig |
 | [`move_rule`](#move_rule) | Regel verschieben |
 | [`rename_csv_profile`](#rename_csv_profile) | CSV-Profil umbenennen |
 | [`delete_csv_profile`](#delete_csv_profile) | CSV-Profil löschen |
@@ -84,6 +109,24 @@ Alle Dienste liegen unter der Domain `finanzcheck` und sind in Home Assistant un
 | `color` | Text | Optionale Farbe der Kategorie. |
 | `extra_fields` | Objekt (JSON/YAML) | Namen zusätzlicher Felder für Posten dieser Kategorie. |
 | `archived` | Ja/Nein | Archiviert den Eintrag (ausgeblendet, Verlauf bleibt). |
+
+## delete_category
+
+**Kategorie löschen** – Löscht eine Kategorie, die nirgends verwendet wird (keine Umsätze, Posten, Regeln und kein Budget).
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`id`** | Text | Kennung der Kategorie. |
+
+## merge_categories
+
+**Kategorien zusammenführen** – Überträgt alle Umsätze, Posten und Regeln einer Kategorie auf eine andere Kategorie gleicher Richtung und löscht die erste. Standardmäßig nur Vorschau.
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`source`** | Text | Kategorie, die zusammengeführt und danach gelöscht wird. |
+| **`target`** | Text | Kategorie, die alles übernimmt. |
+| `dry_run` | Ja/Nein | Nur zählen, was sich ändern würde. |
 
 ## add_item
 
@@ -192,6 +235,9 @@ Keine Felder.
 | `ud` | Text | Nummer des Unterdepots. |
 | `group` | Text | Optionaler Gruppenname. |
 | `hist_pnl` | Zahl | Ergebnis bis zum Startdatum der Gewinnrechnung. |
+| `units` | Zahl | Optional: aktueller Bestand. Legt zusammen mit Kaufkurs und Kaufdatum gleich eine erste Kaufbuchung an. |
+| `buy_price` | Zahl | Kurs pro Stück der ersten Kaufbuchung (mit Bestand erforderlich). |
+| `buy_date` | date | Datum der ersten Kaufbuchung (Standard: heute). |
 | **`name`** | Text | Name des Eintrags. |
 | `isin` | Text | ISIN für die automatische Kursabfrage. |
 | `asset_class` | Text | Zum Beispiel Fonds, ETF oder Aktie. |
@@ -212,6 +258,8 @@ Keine Felder.
 | `name` | Text | Name des Eintrags. |
 | `isin` | Text | ISIN für die automatische Kursabfrage. |
 | `asset_class` | Text | Zum Beispiel Fonds, ETF oder Aktie. |
+| `alert_low` | Zahl | Alarm, wenn der letzte Kurs diesen Wert erreicht oder unterschreitet (leer = aus) |
+| `alert_high` | Zahl | Alarm, wenn der letzte Kurs diesen Wert erreicht oder überschreitet (leer = aus) |
 | `owner` | Text | Inhaber des Eintrags. |
 | `archived` | Ja/Nein | Archiviert den Eintrag (ausgeblendet, Verlauf bleibt). |
 
@@ -253,6 +301,128 @@ Keine Felder.
 | `fees` | Zahl | Gebühren in der eingestellten Währung. |
 | `note` | Text | Freie Notiz. |
 | `recompute_pair` | Ja/Nein | Berechnet den Kaufteil einer Umschichtung neu. |
+
+## add_distribution
+
+**Ausschüttung erfassen** – Erfasst eine Ausschüttung oder Dividende einer Position (Nettobetrag, der auf dem Konto ankam). Sie zählt in Verlauf und Wertentwicklung der Position, ändert aber Bestand, Einstand und „G/V gesamt“ nicht.
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`position`** | Text | Kennung der Position |
+| **`date`** | date | Zahltag |
+| **`amount`** | Zahl | Betrag, der gutgeschrieben wurde |
+| `tax` | Zahl | Abgeführte Steuern, nur zur Information |
+| `note` | Text | Freitext |
+
+## delete_distribution
+
+**Ausschüttung löschen** – Entfernt eine erfasste Ausschüttung.
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`position`** | Text | Kennung der Position |
+| **`id`** | Text | Kennung der Ausschüttung |
+
+## get_position_history
+
+**Positionsverlauf abrufen** – Liefert alle Buchungen und Ausschüttungen einer Position in zeitlicher Reihenfolge mit laufendem Bestand sowie Einzahlungen, Erlösen, Erträgen und Wertentwicklung.
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`position`** | Text | Kennung der Position |
+
+## get_returns
+
+**Renditen abrufen** – Liefert je Position die geldgewichtete (IZF/XIRR, % p.a.) und zeitgewichtete Rendite (TWR) sowie die geldgewichtete Rendite aller Positionen zusammen. Nicht berechenbare Werte sind leer (nie 0).
+
+Keine Felder.
+
+## get_benchmark
+
+**Depot mit Vergleichswert vergleichen** – Vergleicht die Rendite des Depots mit der Kursentwicklung einer Position (z. B. Welt-ETF auf der Watchlist) seit dem ersten Kauf.
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`position`** | Text | Position-ID mit Kursen. |
+| `from` | Text | JJJJ-MM-TT; Standard: erste Buchung des Depots. |
+
+## get_allocation
+
+**Aufteilung und Kursalarme abrufen** – Liefert die Aufteilung des Depotwerts nach Anlageklasse, Depot und Anbieter sowie Positionen mit ausgelöstem Kursalarm. Ändert nichts.
+
+Keine Felder.
+
+## get_year_analysis
+
+**Jahresanalyse abrufen** – Liefert für ein Jahr Einnahmen, Ausgaben und Saldo je Monat, Fixkostenanteil, Ausgaben je Kategorie und die Hochrechnung.
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| `year` | Zahl | Standard: laufendes Jahr |
+
+## set_tax_relevant
+
+**Umsatz als steuerrelevant markieren** – Markiert einen Umsatz als steuerrelevant (oder hebt die Markierung auf).
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`id`** | Text | Kennung des Umsatzes |
+| **`value`** | Ja/Nein | Ein oder aus |
+
+## export_tax_year
+
+**Steuerrelevante Umsätze eines Jahres exportieren** – Liefert alle steuerrelevant markierten Umsätze eines Kalenderjahres als CSV-Text (Semikolon).
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`year`** | Zahl | Kalenderjahr |
+
+## get_outlook
+
+**Kalender, Prognose und Ausreißer abrufen** – Liefert für einen Monat den Zahlungskalender der Fixposten, die Prognose der Monatsausgaben und Kategorien mit ungewöhnlich hohen Ausgaben. Ändert nichts.
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| `month` | Text | JJJJ-MM, Standard: laufender Monat |
+
+## set_budget
+
+**Budget setzen** – Setzt das Monatsbudget einer Ausgaben-Kategorie (0 entfernt es). Optional wird Nicht-Verbrauchtes in den Folgemonat übertragen.
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`category`** | Text | Kennung der Kategorie |
+| **`amount`** | Zahl | 0 entfernt das Budget |
+| `carry` | Ja/Nein | Nicht verbrauchtes Budget in den Folgemonat übertragen |
+| `from` | Text | JJJJ-MM, Standard: laufender Monat |
+
+## get_budgets
+
+**Budgets abrufen** – Liefert je Kategorie mit Budget Budget, Übertrag, Ausgaben, Rest, Prozent, Ampel (ok/Warnung ab 80 %/überschritten) und den Verlauf der letzten 12 Monate.
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| `month` | Text | JJJJ-MM, Standard: laufender Monat |
+
+## suggest_fixed_items
+
+**Wiederkehrende Zahlungen erkennen** – Erkennt in der Buchungshistorie wiederkehrende Zahlungen (monatlich, vierteljährlich, jährlich) und schlägt sie als Fixposten vor. Ändert nichts.
+
+Keine Felder.
+
+## get_item_alerts
+
+**Hinweise zu Fixposten abrufen** – Meldet geänderte Beträge und ausgebliebene Zahlungen bei Fixposten. Ändert nichts.
+
+Keine Felder.
+
+## get_depot_history
+
+**Depotentwicklung je Jahr abrufen** – Liefert je Jahr Einzahlungen (davon Sparplan), Erlöse, Ausschüttungen, Wert zum Jahresende und den reinen Wertzuwachs. Optional für eine einzelne Position.
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| `position` | Text | Kennung der Position (leer = alle) |
 
 ## delete_transaction
 
@@ -333,6 +503,10 @@ Keine Felder.
 | `number` | Text | Konto- oder Depotnummer. |
 | `owner` | Text | Inhaber des Eintrags. |
 | `kind` | Text | Art des Eintrags. (Beispiel: `Sparkonto`) |
+| `liability` | Ja/Nein | Der Stand ist eine Schuld und zählt in der Summe negativ |
+| `rate` | Zahl | Der Stand erhöht sich zum Monatswechsel automatisch um diese Rate |
+| `cap` | Zahl | Die Rate erhöht den Stand höchstens bis hierhin (zum Beispiel Bausparsumme) |
+| `interest` | Zahl | Zinssatz für Guthaben, wird monatlich auf den Stand gebucht (nicht bei Schulden). |
 | `balance` | Zahl | Kontostand in der eingestellten Währung. |
 | `date` | Text | Datum (JJJJ-MM-TT). |
 
@@ -348,6 +522,10 @@ Keine Felder.
 | `number` | Text | Konto- oder Depotnummer. |
 | `owner` | Text | Inhaber des Eintrags. |
 | `kind` | Text | Art des Eintrags. |
+| `liability` | Ja/Nein | Der Stand ist eine Schuld und zählt in der Summe negativ |
+| `rate` | Zahl | Der Stand erhöht sich zum Monatswechsel automatisch um diese Rate |
+| `cap` | Zahl | Die Rate erhöht den Stand höchstens bis hierhin (zum Beispiel Bausparsumme) |
+| `interest` | Zahl | Zinssatz für Guthaben, wird monatlich auf den Stand gebucht (nicht bei Schulden). |
 | `archived` | Ja/Nein | Archiviert den Eintrag (ausgeblendet, Verlauf bleibt). |
 
 ## set_balance
@@ -412,6 +590,7 @@ Keine Felder.
 | `direction` | Auswahl | expense, income, saving oder provision. |
 | `category` | Text | Kennung oder Name der Kategorie. |
 | `note` | Text | Freie Notiz. |
+| `own_account` | Text | Konto, zu dem der Umsatz gehört (optional). |
 
 ## update_booking
 
@@ -428,6 +607,7 @@ Keine Felder.
 | `item` | Text | Kennung des Fixpostens. |
 | `kind` | Auswahl | Art des Eintrags. |
 | `account` | Text | Kennung des Kontos. |
+| `own_account` | Text | Konto, zu dem der Umsatz gehört (leer = ohne Konto). Ändert keinen Kontostand. |
 | `note` | Text | Freie Notiz. |
 
 ## delete_booking
@@ -437,6 +617,23 @@ Keine Felder.
 | Feld | Typ | Beschreibung |
 |---|---|---|
 | **`id`** | Text | Kennung des Eintrags. |
+
+## split_booking
+
+**Umsatz aufteilen** – Teilt einen Umsatz auf mehrere Kategorien auf (2 bis 20 Teile, Summe muss dem Betrag entsprechen).
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`id`** | Text | Kennung des Umsatzes. |
+| **`parts`** | Objekt (JSON/YAML) | Liste aus category (Kategorie-Kennung), amount (mit Vorzeichen wie der Umsatz) und optional note. |
+
+## unsplit_booking
+
+**Aufteilung aufheben** – Hebt die Aufteilung eines Umsatzes auf; er wird wie ein neuer Umsatz zugeordnet.
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`id`** | Text | Kennung des Umsatzes. |
 
 ## add_rule
 
@@ -479,6 +676,59 @@ Keine Felder.
 | Feld | Typ | Beschreibung |
 |---|---|---|
 | **`id`** | Text | Kennung des Eintrags. |
+
+## suggest_categories
+
+**Kategorien vorschlagen** – Schlägt Regeln aus bisherigen Zuordnungen vor: gleiche Gegenseite mehrfach gleich zugeordnet, aber weitere Umsätze noch offen. Ändert nichts.
+
+Keine Felder.
+
+## set_learn_threshold
+
+**Schwelle für Kategorievorschläge** – Wie oft eine Gegenseite gleich zugeordnet sein muss, bevor ein Vorschlag erscheint (2 bis 50). 0 schaltet die Vorschläge aus.
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`threshold`** | Zahl | Anzahl gleicher Zuordnungen, 0 = aus |
+
+## set_default_account
+
+**Standardkonto für Umsätze** – Konto, das im Reiter Umsätze vorausgewählt ist (leer = alle Konten).
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| `account` | Text | Konto-ID oder leer. |
+
+## assign_booking_account
+
+**Konto zu Umsätzen zuordnen** – Ordnet Umsätze nachträglich einem Konto zu (Auswahl, alle eines Imports oder alle ohne Konto). Ändert keine Beträge und keinen Kontostand.
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| `account` | Text | Konto-ID; leer löscht die Zuordnung. |
+| `ids` | Objekt (JSON/YAML) | Liste der Umsatz-IDs. |
+| `import_id` | Text | Alle Umsätze dieses Imports. |
+| `only_unassigned` | Ja/Nein | Umsätze mit Konto nicht ändern. |
+
+## add_partial_payment
+
+**Teilzahlung erfassen** – Erfasst eine Teilzahlung zu einem Posten im Monat; das Ist ist die Summe der Teilzahlungen.
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`id`** | Text | Posten-ID. |
+| **`month`** | Text | JJJJ-MM. (Beispiel: `2026-12`) |
+| **`amount`** | Zahl | Betrag der Teilzahlung. |
+| `date` | Text | Datum der Zahlung (optional). |
+
+## undo_partial_payment
+
+**Teilzahlung rückgängig** – Nimmt die letzte Teilzahlung eines Postens im Monat zurück.
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`id`** | Text | Posten-ID. |
+| **`month`** | Text | JJJJ-MM. (Beispiel: `2026-12`) |
 
 ## move_rule
 
@@ -601,6 +851,9 @@ Keine Felder.
 |---|---|---|
 | `dry_run` | Ja/Nein | Nur prüfen und berichten, nichts schreiben. |
 | `delete_file` | Ja/Nein | Löscht die Importdatei nach erfolgreichem Import. |
+| `account` | Text | Konto-ID für alle Dateien dieses Imports (sonst Erkennung über die eigene IBAN oder file_accounts). |
+| `file_accounts` | Objekt (JSON/YAML) | Zuordnung Dateiname → Konto-ID. |
+| `without_account` | Ja/Nein | Bewusst ohne Kontozuordnung importieren, wenn für Dateien kein Konto feststeht. |
 
 ## post_transfers
 

@@ -14,6 +14,12 @@ from . import accounts, bookings, depot, onboarding, rhythm, series, snapshot
 HISTORY_DAYS = 400
 
 
+def _overview_by_account(bks: dict, month: str, account_ids: Any = ()) -> dict:
+    """Monatsübersicht je Konto (T-081): Schlüssel = Konto-ID, "-" = Umsätze ohne Konto (immer vorhanden, damit die Ansicht nie leer läuft)."""
+    keys = {"-", *account_ids, *(b.get("own_account") for b in bks.values() if b.get("own_account"))}
+    return {k: bookings.month_overview(bks, month, k) for k in keys}
+
+
 def _history(store: Any, today: date) -> dict[str, list[list[Any]]]:
     daily = series.compute_daily(
         store.accounts, store.balances, store.positions, store.transactions, store.prices, today, store.depots,
@@ -70,6 +76,9 @@ def build_data(store: Any, month: str, today: date, currency: str = "EUR") -> di
         },
         "rules": getattr(store, "rules", {}),
         "booking_overview": bookings.month_overview(getattr(store, "bookings", {}), month),
+        "partials_month": store.partials(month) if hasattr(store, "partials") else {},
+        "booking_overview_accounts": _overview_by_account(getattr(store, "bookings", {}), month, list(store.accounts)),
+        "default_account": (settings.get("default_account") if settings.get("default_account") in store.accounts else None),
         "depots": store.depots,
         "positions": store.positions,
         "last_prices": last_prices,

@@ -46,6 +46,13 @@ DESCRIPTIONS: tuple[SensorEntityDescription, ...] = (
     _eur("portfolio_gain_all", "Depot Gewinn/Verlust seit Kauf", "mdi:sigma"),
     _eur("accounts_total", "Kontostände gesamt", "mdi:bank"),
     _eur("net_worth", "Vermögen gesamt", "mdi:wallet"),
+    _eur("upcoming_expense_open", "Noch offene fällige Ausgaben (Monat)", "mdi:calendar-clock"),
+    _eur("forecast_expense", "Prognose Ausgaben (Monat)", "mdi:chart-timeline-variant"),
+    _eur("portfolio_distributions", "Depot Ausschüttungen (netto)", "mdi:cash-plus"),
+    SensorEntityDescription(key="budget_over_count", translation_key="budget_over_count", icon="mdi:alert-circle", state_class=SensorStateClass.MEASUREMENT),
+    SensorEntityDescription(key="budget_warn_count", translation_key="budget_warn_count", icon="mdi:alert", state_class=SensorStateClass.MEASUREMENT),
+    SensorEntityDescription(key="price_alert_count", translation_key="price_alert_count", icon="mdi:bell-ring", state_class=SensorStateClass.MEASUREMENT),
+    SensorEntityDescription(key="item_alert_count", translation_key="item_alert_count", icon="mdi:bell-alert", state_class=SensorStateClass.MEASUREMENT),
     SensorEntityDescription(
         key="pending_confirm",
         translation_key="pending_confirm",

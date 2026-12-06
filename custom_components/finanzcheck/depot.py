@@ -231,6 +231,302 @@ def fifo(txs: list[dict[str, Any]], last_price: float | None = None) -> dict[str
     }
 
 
+def cost_methods(txs: list[dict[str, Any]], last_price: float | None = None) -> dict[str, Any]:
+    """Vergleich der Kostenbasis-Verfahren FIFO, LIFO, HIFO und gewichteter Durchschnitt (T-008, nur zur Information).
+
+    Gleiche Käufe und Verkäufe, nur die Zuordnung der verkauften Stücke zu den Käufen ändert sich: Realisiert + nicht realisiert ist bei allen
+    Verfahren gleich (Gesamtgewinn), nur die Aufteilung unterscheidet sich. Für die deutsche Steuer gilt FIFO. Kosten je Stück inkl. Gebühren."""
+    ordered = sorted(txs, key=lambda t: (t["date"], 0 if t["side"] == "buy" else 1))
+    out: dict[str, Any] = {}
+    for method in ("fifo", "lifo", "hifo", "avg"):
+        lots: list[list[float]] = []  # [Stück, Kosten je Stück]
+        realized = 0.0
+        for t in ordered:
+            if t["side"] == "buy":
+                if not t["units"]:
+                    continue
+                lots.append([t["units"], (t["units"] * t["price"] + (t.get("fees") or 0.0)) / t["units"]])
+                if method == "avg" and len(lots) > 1:
+                    n = sum(l[0] for l in lots)
+                    lots = [[n, sum(l[0] * l[1] for l in lots) / n]]
+                continue
+            need, cost = t["units"], 0.0
+            while need > EPS and lots:
+                idx = {"fifo": 0, "avg": 0, "lifo": len(lots) - 1, "hifo": max(range(len(lots)), key=lambda i: lots[i][1])}[method]
+                take = min(need, lots[idx][0])
+                cost += take * lots[idx][1]
+                lots[idx][0] -= take
+                need -= take
+                if lots[idx][0] <= EPS:
+                    lots.pop(idx)
+            realized += t["units"] * t["price"] - (t.get("fees") or 0.0) - cost
+        held = sum(l[0] for l in lots)
+        basis = sum(l[0] * l[1] for l in lots)
+        unreal = held * last_price - basis if last_price is not None else None
+        out[method] = {"basis": _money(basis), "realized": _money(realized), "unrealized": _money(unreal) if unreal is not None else None,
+                       "total": _money(realized + unreal) if unreal is not None else None}
+    return out
+
+
+def allocation(rows: list[dict[str, Any]], depots: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
+    """Aufteilung des Depotwerts (T-038) nach Anlageklasse (Feld `asset_class` der Position, leer = „Ohne Anlageklasse“), nach Depot und nach
+    Anbieter (Feld `bank` des Depots, sonst Depotname). Nur Positionen mit Wert zählen; Anteile in Prozent des Gesamtwerts."""
+    depots = depots or {}
+    total = sum(r["value"] for r in rows if r.get("value"))
+    out: dict[str, list[dict[str, Any]]] = {}
+    for key, label_of in (("asset_class", lambda r: (r.get("asset_class") or "").strip() or "Ohne Anlageklasse"),
+                          ("depot", lambda r: (depots.get(r.get("depot") or "") or {}).get("name") or "Ohne Depot"),
+                          ("provider", lambda r: ((depots.get(r.get("depot") or "") or {}).get("bank") or (depots.get(r.get("depot") or "") or {}).get("name") or "Ohne Anbieter"))):
+        acc: dict[str, float] = {}
+        for r in rows:
+            if r.get("value"):
+                acc[label_of(r)] = acc.get(label_of(r), 0.0) + r["value"]
+        out[key] = [{"label": k, "value": _money(v), "percent": round(v / total * 100, 1) if total > EPS else None} for k, v in sorted(acc.items(), key=lambda kv: -kv[1])]
+    return {"total": _money(total), **out}
+
+
+def benchmark(hist: dict[str, float], first: str | None, portfolio_irr: float | None, today: date | None = None) -> dict[str, Any]:
+    """Vergleichswert (T-076): Kursentwicklung einer Position vom ersten Tag des Depots (`first`, erster Kurs am oder nach diesem Tag) bis zum letzten Kurs,
+    als Gesamtwert und pro Jahr (365 Tage), gegenübergestellt dem geldgewichteten Zinsfuß des Depots. Ohne Kurse alles None."""
+    out: dict[str, Any] = {"von": None, "bis": None, "start_kurs": None, "end_kurs": None, "prozent": None, "prozent_pa": None,
+                           "depot_irr_prozent": portfolio_irr, "differenz_pa": None}
+    if not hist:
+        return out
+    days = sorted(hist)
+    start = next((d for d in days if not first or d >= first), None)
+    if start is None or start >= days[-1] or hist[start] <= 0:
+        return out
+    end = days[-1]
+    total = hist[end] / hist[start] - 1
+    span = (date.fromisoformat(end) - date.fromisoformat(start)).days
+    pa = ((1 + total) ** (365 / span) - 1) if span >= 30 else None  # unter einem Monat ist „pro Jahr“ nicht aussagekräftig
+    out.update({"von": start, "bis": end, "start_kurs": hist[start], "end_kurs": hist[end], "prozent": round(total * 100, 2),
+                "prozent_pa": round(pa * 100, 2) if pa is not None else None})
+    if pa is not None and portfolio_irr is not None:
+        out["differenz_pa"] = round(portfolio_irr - pa * 100, 2)
+    return out
+
+
+def price_alerts(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Kursalarme (T-038): Positionen, deren letzter Kurs die Untergrenze (`alert_low`) unterschreitet oder die Obergrenze (`alert_high`) erreicht."""
+    out = []
+    for r in rows:
+        px = r.get("last_price")
+        if px is None:
+            continue
+        lo, hi = r.get("alert_low"), r.get("alert_high")
+        if lo is not None and px <= lo:
+            out.append({"id": r["id"], "name": r["name"], "kind": "low", "price": px, "limit": lo, "date": r.get("last_price_date")})
+        elif hi is not None and px >= hi:
+            out.append({"id": r["id"], "name": r["name"], "kind": "high", "price": px, "limit": hi, "date": r.get("last_price_date")})
+    return out
+
+
+def xirr(flows: list[tuple[date, float]]) -> float | None:
+    """Geldgewichtete Rendite (interner Zinsfuß, XIRR) in Prozent pro Jahr aus datierten Zahlungen (Einzahlung negativ, Rückfluss positiv).
+
+    None (nicht verfügbar), wenn es keine Zahlung in beide Richtungen gibt, der Zeitraum kürzer als ein Tag ist oder kein Zinsfuß gefunden wird.
+    Gelöst per Intervallhalbierung zwischen -99 % und +1000 % (Basis 365 Tage)."""
+    flows = [(d, a) for d, a in flows if abs(a) > EPS]
+    if len(flows) < 2 or not any(a < 0 for _, a in flows) or not any(a > 0 for _, a in flows):
+        return None
+    t0 = min(d for d, _ in flows)
+    if (max(d for d, _ in flows) - t0).days < 1:
+        return None
+
+    def npv(r: float) -> float:
+        return sum(a / (1.0 + r) ** ((d - t0).days / 365.0) for d, a in flows)
+
+    lo, hi = -0.99, 10.0
+    f_lo, f_hi = npv(lo), npv(hi)
+    if f_lo * f_hi > 0:
+        return None
+    for _ in range(200):
+        mid = (lo + hi) / 2
+        f_mid = npv(mid)
+        if f_lo * f_mid <= 0:
+            hi = mid
+        else:
+            lo, f_lo = mid, f_mid
+    return round((lo + hi) / 2 * 100, 2)
+
+
+def twr(txs: list[dict[str, Any]], distributions: list[dict[str, Any]] | None, history: dict[str, float], last_price: float | None,
+        last_day: str | None) -> dict[str, Any] | None:
+    """Zeitgewichtete Rendite einer Position (Teilzeiträume zwischen den Zahlungen verkettet, Ein-/Auszahlungen ohne Einfluss).
+
+    Bewertet wird mit dem Kurs des Tages (sonst mit dem Kurs der Buchung); fehlt für eine Ausschüttung oder das Ende ein Kurs, ist das Ergebnis
+    None (nie 0). Ausschüttungen zählen als Ertrag im Teilzeitraum. Rückgabe: {"prozent": kumuliert, "tage": Dauer, "pa_prozent": p.a. oder None bei < 1 Jahr}."""
+    if not txs or last_price is None or not last_day:
+        return None
+    rank = {"buy": 0, "sell": 1, "dividend": 2}
+    ev = [(t["date"], rank[t["side"]], t) for t in txs] + [(d["date"], 2, {"side": "dividend", "amount": d["amount"], "date": d["date"]}) for d in distributions or []]
+    ev.sort(key=lambda e: (e[0], e[1]))
+    held = 0.0
+    v_prev = 0.0
+    growth = 1.0
+    start = ev[0][0]
+    for day, _, t in ev:
+        hp = history.get(day)
+        if t["side"] == "dividend":
+            if hp is None:
+                hp = price_for(history, date.fromisoformat(day), "current")
+            if hp is None:
+                return None
+            if v_prev > EPS and held > EPS:
+                growth *= (held * hp + t["amount"]) / v_prev
+                v_prev = held * hp
+            continue
+        px = hp if hp is not None else t["price"]
+        before = held * px
+        if v_prev > EPS and held > EPS:
+            growth *= before / v_prev
+        held += t["units"] if t["side"] == "buy" else -t["units"]
+        v_prev = held * px if held > EPS else 0.0
+    if held > EPS:
+        if v_prev > EPS:
+            growth *= held * last_price / v_prev
+        else:
+            return None
+    days = (date.fromisoformat(last_day) - date.fromisoformat(start)).days
+    pct = (growth - 1.0) * 100
+    pa = ((growth ** (365.0 / days)) - 1.0) * 100 if days >= 365 and growth > 0 else None
+    return {"prozent": round(pct, 2), "tage": days, "pa_prozent": round(pa, 2) if pa is not None else None}
+
+
+def yearly_history(positions: dict[str, dict[str, Any]], transactions: list[dict[str, Any]], prices: dict[str, dict[str, float]], today: date,
+                   position: str | None = None) -> list[dict[str, Any]]:
+    """Jahresübersicht der Depotentwicklung (T-011): je Jahr Einzahlungen (Käufe inkl. Gebühren, davon aus Sparplänen), Erlöse, Ausschüttungen,
+    Wert zum Jahresende und Wertzuwachs = Wert Ende - Wert Anfang - Einzahlungen + Erlöse (reiner Kurseffekt, ohne Ausschüttungen).
+    So sieht man, wie viel vom Depotwachstum aus eigenem Geld (Sparplan, Zukäufe) und wie viel aus Kursen stammt.
+    Wert = Bestand zum Stichtag x letzter Kurs bis dahin; fehlt für eine gehaltene Position der Kurs, sind Wert und Wertzuwachs des Jahres None
+    (nie 0). Das laufende Jahr endet heute. Mit `position` nur diese Position."""
+    pids = [position] if position else list(positions)
+    txs = [t for t in transactions if t["position"] in pids]
+    dists = [(pid, d) for pid in pids for d in (positions.get(pid, {}).get("distributions") or [])]
+    days = [t["date"] for t in txs] + [d["date"] for _, d in dists]
+    if not days:
+        return []
+    first = int(min(days)[:4])
+    out: list[dict[str, Any]] = []
+    prev_value: float | None = 0.0
+    for year in range(first, today.year + 1):
+        end = date(year, 12, 31) if year < today.year else today
+        iso_end, iso_start = end.isoformat(), f"{year}-01-01"
+        buys = sum(t["units"] * t["price"] + (t.get("fees") or 0.0) for t in txs if t["side"] == "buy" and iso_start <= t["date"] <= iso_end)
+        plan = sum(t["units"] * t["price"] + (t.get("fees") or 0.0) for t in txs if t["side"] == "buy" and t.get("plan_id") and iso_start <= t["date"] <= iso_end)
+        sells = sum(t["units"] * t["price"] - (t.get("fees") or 0.0) for t in txs if t["side"] == "sell" and iso_start <= t["date"] <= iso_end)
+        divs = sum(d["amount"] for _, d in dists if iso_start <= d["date"] <= iso_end)
+        value: float | None = 0.0
+        for pid in pids:
+            held = sum(t["units"] if t["side"] == "buy" else -t["units"] for t in txs if t["position"] == pid and t["date"] <= iso_end)
+            if held > EPS:
+                px = price_for(prices.get(pid, {}), end, "current")
+                if px is None:
+                    value = None
+                    break
+                value += held * px
+        gain = value - prev_value - buys + sells if value is not None and prev_value is not None else None
+        out.append({"year": year, "eingezahlt": _money(buys), "davon_sparplan": _money(plan), "erloes": _money(sells), "ausschuettungen": _money(divs),
+                    "wert_ende": _money(value) if value is not None else None, "wertzuwachs": _money(gain) if gain is not None else None,
+                    "laufend": year == today.year})
+        prev_value = value
+    return out
+
+
+def portfolio_return(positions: dict[str, dict[str, Any]], transactions: list[dict[str, Any]], prices: dict[str, dict[str, float]]) -> dict[str, Any]:
+    """Renditen je Position (geldgewichtet p.a. und zeitgewichtet) und für alle Positionen zusammen (geldgewichtet; zeitgewichtet für das
+    Gesamtdepot wäre eine Tagesreihe nötig und wird nicht gerechnet). Archivierte Positionen zählen mit, solange sie Buchungen haben."""
+    rows = []
+    all_flows: list[tuple[date, float]] = []
+    total_value = 0.0
+    last_day_all: str | None = None
+    complete = True
+    for pid, pos in positions.items():
+        own = [t for t in transactions if t["position"] == pid]
+        if not own:
+            continue
+        hist = prices.get(pid, {})
+        last_day = max(hist) if hist else None
+        last = hist[last_day] if last_day else None
+        h = position_history(own, pos.get("distributions"), last)
+        flows = [(date.fromisoformat(r["date"]), r["cash"]) for r in h["rows"]]
+        held = h["summary"]["units"]
+        irr = None
+        if last is not None and last_day:
+            fl = flows + ([(date.fromisoformat(last_day), held * last)] if held > EPS else [])
+            irr = xirr(fl)
+            if held > EPS:
+                total_value += held * last
+                last_day_all = max(last_day_all or last_day, last_day)
+        elif held > EPS:
+            complete = False
+        all_flows += flows
+        rows.append({"id": pid, "name": pos["name"], "irr_prozent": irr, "twr": twr(own, pos.get("distributions"), hist, last, last_day),
+                     "wertentwicklung": h["summary"]["wertentwicklung"], "eingesetzt": h["summary"]["eingesetzt"]})
+    total = None
+    if complete and rows:
+        end_day = date.fromisoformat(last_day_all) if last_day_all else max((d for d, _ in all_flows), default=None)
+        if end_day:
+            total = xirr(all_flows + ([(end_day, total_value)] if total_value > EPS else []))
+    return {"positions": rows, "total_irr_prozent": total, "complete": complete}
+
+
+def position_history(txs: list[dict[str, Any]], distributions: list[dict[str, Any]] | None, last_price: float | None = None) -> dict[str, Any]:
+    """Vollständige Verlaufsliste einer Position (T-007): alle Buchungen und Ausschüttungen in zeitlicher Reihenfolge mit laufendem Bestand
+    und laufend eingesetztem Geld, dazu eine Summe, die Einzahlungen, Erlöse, Erträge und Wertentwicklung offenlegt.
+
+    Rechenweg (alle Beträge in Euro, gerundet erst bei der Ausgabe):
+    - Kauf: Geldabfluss = Stück x Kurs + Gebühren; Verkauf: Geldzufluss = Stück x Kurs - Gebühren; Ausschüttung: Geldzufluss = Nettobetrag
+      (Steuern stehen nur als Information dabei und werden nicht noch einmal abgezogen).
+    - `eingesetzt` = Summe aller Käufe inkl. Gebühren, `erloes` = Summe der Verkaufserlöse, `ausschuettungen` = Summe der Nettoausschüttungen.
+    - `wert` = aktueller Bestand x letzter Kurs (None ohne Kurs).
+    - `kursgewinn` = wert + erloes - eingesetzt, `wertentwicklung` = kursgewinn + ausschuettungen (Gesamtertrag seit Erfassung, ohne die
+      Gewinnrechnung ab einem Stichtag, die für „G/V gesamt“ gilt).
+    Reihenfolge am selben Tag: Käufe, Verkäufe, Ausschüttungen."""
+    rank = {"buy": 0, "sell": 1, "dividend": 2}
+    events: list[dict[str, Any]] = []
+    for t in txs:
+        events.append({"kind": t["side"], "id": t.get("id"), "date": t["date"], "units": t["units"], "price": t["price"], "fees": t.get("fees") or 0.0,
+                       "tax": t.get("tax"), "note": t.get("note") or "", "status": t.get("status")})
+    for d in distributions or []:
+        events.append({"kind": "dividend", "id": d.get("id"), "date": d["date"], "units": None, "price": None, "fees": 0.0, "tax": d.get("tax"),
+                       "note": d.get("note") or "", "status": None, "amount_net": d["amount"]})
+    events.sort(key=lambda e: (e["date"], rank[e["kind"]]))
+    held = invested = proceeds = divs = fees = taxes = 0.0
+    rows: list[dict[str, Any]] = []
+    for e in events:
+        if e["kind"] == "buy":
+            gross = e["units"] * e["price"]
+            cash = -(gross + e["fees"])
+            held += e["units"]
+            invested += gross + e["fees"]
+        elif e["kind"] == "sell":
+            gross = e["units"] * e["price"]
+            cash = gross - e["fees"]
+            held -= e["units"]
+            proceeds += cash
+        else:
+            gross = cash = e["amount_net"]
+            divs += cash
+        fees += e["fees"]
+        taxes += e["tax"] or 0.0
+        rows.append({**{k: e[k] for k in ("kind", "id", "date", "units", "price", "fees", "tax", "note", "status")}, "gross": _money(gross), "cash": _money(cash),
+                     "units_after": _units(held), "net_invested_after": _money(invested - proceeds - divs)})
+    value = held * last_price if last_price is not None else None
+    gain = value + proceeds - invested if value is not None else None
+    return {
+        "rows": rows,
+        "summary": {
+            "units": _units(held), "eingesetzt": _money(invested), "erloes": _money(proceeds), "ausschuettungen": _money(divs), "gebuehren": _money(fees),
+            "steuern": _money(taxes), "wert": _money(value) if value is not None else None, "kursgewinn": _money(gain) if gain is not None else None,
+            "wertentwicklung": _money(gain + divs) if gain is not None else None,
+            "rendite_prozent": round((gain + divs) / invested * 100, 2) if gain is not None and invested > EPS else None,
+            "oversold": held < -EPS,
+        },
+    }
+
+
 STALE_DAYS = 5  # älter als so viele Tage gilt der letzte Kurs einer gehaltenen Position als veraltet (Wochenende + Feiertage sind kein Alarm)
 
 
@@ -253,9 +549,10 @@ def price_health(rows: list[dict[str, Any]], today: date, stale_days: int = STAL
     return {"missing": missing, "stale": stale}
 
 
-def _add(tot: dict[str, float], res: dict[str, Any]) -> None:
+def _add(tot: dict[str, float], res: dict[str, Any], dist: float = 0.0) -> None:
     tot["cost_basis"] += res["cost_basis"]
     tot["realized"] += res["realized"]
+    tot["distributions"] += dist
     if res["value"] is not None:
         tot["value"] += res["value"]
         tot["unrealized"] += res["unrealized"]
@@ -266,7 +563,7 @@ def _fmt(tot: dict[str, float]) -> dict[str, float]:
 
 
 def _zero() -> dict[str, float]:
-    return {"cost_basis": 0.0, "value": 0.0, "unrealized": 0.0, "realized": 0.0}
+    return {"cost_basis": 0.0, "value": 0.0, "unrealized": 0.0, "realized": 0.0, "distributions": 0.0}
 
 
 def owner_label(depots: dict[str, dict[str, Any]], depot_id: str | None) -> str:
@@ -332,14 +629,18 @@ def portfolio(
         res = fifo_since(own, hist, start, last) if start and own else fifo(own, last)
         did = pos.get("depot")
         rows.append({"id": pid, "name": pos["name"], "isin": pos.get("isin"), "depot": did,
-                     "ud": pos.get("ud"), "group": pos.get("group"),
+                     "ud": pos.get("ud"), "group": pos.get("group"), "asset_class": pos.get("asset_class"),
+                     "alert_low": pos.get("alert_low"), "alert_high": pos.get("alert_high"),
+                     "watch": bool(pos.get("watch")), "currency": pos.get("currency"),
                      "last_price": last, "last_price_date": last_date,
                      "hist_pnl": hp or None,
+                     "distributions": _money(sum(float(d.get("amount") or 0.0) for d in pos.get("distributions") or [])),
                      "gain_total": _money(hp + res["realized"] + (res["unrealized"] or 0.0)),
                      **res})
-        _add(tot, res)
-        _add(by_depot.setdefault(did or "", _zero()), res)
-        _add(by_owner.setdefault(owner_label(depots, did), _zero()), res)
+        dist = rows[-1]["distributions"]
+        _add(tot, res, dist)
+        _add(by_depot.setdefault(did or "", _zero()), res, dist)
+        _add(by_owner.setdefault(owner_label(depots, did), _zero()), res, dist)
     def _with_hist(t: dict[str, float], h: float) -> dict[str, float]:
         f = _fmt(t)
         return {**f, "hist_pnl": _money(h), "gain_total": _money(h + t["realized"] + t["unrealized"])}

@@ -13,6 +13,7 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
+from . import accounts as accounts_logic
 from . import bookings as booking_logic
 from . import migrations
 from . import rhythm
@@ -175,16 +176,20 @@ class FinanzStore:
 
     def apply_import(self, add: list[dict[str, Any]], remove: list[str], stats: dict[str, int] | None = None,
                      skipped: list[dict[str, Any]] | None = None, now: str | None = None, files: list[dict[str, Any]] | None = None,
-                     possible: list[dict[str, Any]] | None = None) -> int:
+                     possible: list[dict[str, Any]] | None = None, assign: dict[str, str] | None = None) -> int:
         """Umsätze übernehmen. Jeder Import bekommt eine Kennung (`import_id` an den Umsätzen) und einen Protokolleintrag;
         zusammengeführte manuelle Einträge werden darin aufbewahrt, damit der Import rückgängig gemacht werden kann."""
         iid = _new_id()
         merged = {bid: self.bookings.pop(bid) for bid in remove if bid in self.bookings}
         for rec in add:
             self.bookings[_new_id()] = {**rec, "import_id": iid}
+        assigned = [bid for bid in (assign or {}) if bid in self.bookings]  # vorhandene Umsätze ohne Konto, die das Konto ergänzt bekommen (T-081)
+        for bid in assigned:
+            self.bookings[bid]["own_account"] = assign[bid]
         log = self.settings.setdefault("import_log", [])
         log.append({"id": iid, "time": now or datetime.now().isoformat(timespec="minutes"), "added": len(add), "stats": dict(stats or {}),
-                    "skipped": (skipped or [])[:30], "merged": merged, "files": list(files or []), "possible": (possible or [])[:30]})
+                    "skipped": (skipped or [])[:30], "merged": merged, "files": list(files or []), "possible": (possible or [])[:30],
+                    "assigned": assigned})
         del log[: -self.IMPORT_LOG_MAX]
         self._save()
         return len(add)
@@ -201,13 +206,17 @@ class FinanzStore:
         if entry.get("undone"):
             raise KeyError("Dieser Import wurde schon rückgängig gemacht")
         ids = [bid for bid, b in self.bookings.items() if b.get("import_id") == iid]
-        info = {"entfernt": len(ids), "bearbeitet": sum(1 for i in ids if self.bookings[i].get("locked")),
+        assigned = [bid for bid in entry.get("assigned", []) if bid in self.bookings]
+        info = {"konto_zurueckgesetzt": len(assigned), "entfernt": len(ids), "bearbeitet": sum(1 for i in ids if self.bookings[i].get("locked")),
                 "verbucht": sum(1 for i in ids if self.bookings[i].get("posted")),
                 "manuell_wiederhergestellt": len(entry.get("merged", {}))}
         if dry_run:
             return info
         for bid in ids:
             del self.bookings[bid]
+        for bid in assigned:
+            self.bookings[bid].pop("own_account", None)
+        entry["assigned"] = []
         for bid, rec in entry.get("merged", {}).items():
             self.bookings.setdefault(bid, rec)
         entry["merged"] = {}
@@ -332,6 +341,52 @@ class FinanzStore:
         self._save()
         self._save()
 
+    @property
+    def learn_threshold(self) -> int:
+        """Schwelle für Kategorievorschläge aus bisherigen Zuordnungen (T-031); 0 = aus."""
+        v = self.settings.get("learn_threshold", booking_logic.LEARN_DEFAULT)
+        return v if isinstance(v, int) and 0 <= v <= 50 else booking_logic.LEARN_DEFAULT
+
+    def set_learn_threshold(self, value: int) -> None:
+        if not isinstance(value, int) or isinstance(value, bool) or not (value == 0 or 2 <= value <= 50):
+            raise ValueError("Schwelle: 0 (aus) oder 2 bis 50")
+        self.settings["learn_threshold"] = value
+        self._save()
+
+    def set_default_account(self, aid: str | None) -> None:
+        """Standardkonto für den Reiter Umsätze (T-081); None = alle Konten."""
+        if aid:
+            if aid not in self.accounts:
+                raise KeyError(f"Konto {aid} unbekannt")
+            self.settings["default_account"] = aid
+        else:
+            self.settings.pop("default_account", None)
+        self._save()
+
+    def assign_account(self, aid: str | None, ids: list[str] | None = None, import_id: str | None = None, only_unassigned: bool = True) -> int:
+        """Konto nachträglich zuordnen (T-081): für eine Auswahl von Umsätzen oder für alle eines Imports. Ändert keine Beträge und keinen Kontostand.
+        aid None löscht die Zuordnung. Ohne ids/import_id: alle Umsätze ohne Konto."""
+        if aid and aid not in self.accounts:
+            raise KeyError(f"Konto {aid} unbekannt")
+        n = 0
+        for bid, b in self.bookings.items():
+            if ids is not None and bid not in ids:
+                continue
+            if import_id is not None and b.get("import_id") != import_id:
+                continue
+            if only_unassigned and aid and b.get("own_account"):
+                continue
+            if (b.get("own_account") or None) == (aid or None):
+                continue
+            if aid:
+                b["own_account"] = aid
+            else:
+                b.pop("own_account", None)
+            n += 1
+        if n:
+            self._save()
+        return n
+
     def set_pnl_start(self, day: str) -> None:
         self.settings["pnl_start"] = day
         self._save()
@@ -378,6 +433,18 @@ class FinanzStore:
             raise KeyError(f"Konto {aid} unbekannt")
         self.balances.setdefault(aid, {})[day] = balance
         self._save()
+
+    def apply_account_rates(self, today: Any) -> int:
+        """Automatische Sparraten buchen (T-023); gibt die Zahl neuer Stände zurück."""
+        n = 0
+        for u in accounts_logic.rate_updates(self.accounts, self.balances, today):
+            for day, bal in u["entries"]:
+                self.balances.setdefault(u["account"], {})[day] = bal
+                n += 1
+            self.accounts[u["account"]]["rate_applied"] = u["applied"]
+        if n or any(a.get("rate") or a.get("interest") for a in self.accounts.values()):
+            self._save()
+        return n
 
     def delete_balance(self, aid: str, day: str) -> None:
         if self.balances.get(aid, {}).pop(day, None) is None:
@@ -457,6 +524,27 @@ class FinanzStore:
             self._save()
         return len(txs)
 
+    def add_distribution(self, pid: str, day: str, amount: float, tax: float | None, note: str) -> str:
+        """Ausschüttung/Dividende einer Position (T-007): Nettobetrag, der aufs Konto kam; Steuer nur zur Information."""
+        if pid not in self.positions:
+            raise KeyError(f"Position {pid} unbekannt")
+        did = _new_id()
+        entry = {"id": did, "date": day, "amount": amount, "note": note}
+        if tax is not None:
+            entry["tax"] = tax
+        self.positions[pid].setdefault("distributions", []).append(entry)
+        self._save()
+        return did
+
+    def delete_distribution(self, pid: str, did: str) -> None:
+        if pid not in self.positions:
+            raise KeyError(f"Position {pid} unbekannt")
+        rest = [d for d in self.positions[pid].get("distributions", []) if d.get("id") != did]
+        if len(rest) == len(self.positions[pid].get("distributions", [])):
+            raise KeyError("Ausschüttung unbekannt")
+        self.positions[pid]["distributions"] = rest
+        self._save()
+
     def delete_transaction(self, tid: str) -> None:
         if self.transactions.pop(tid, None) is None:
             raise KeyError(f"Transaktion {tid} unbekannt")
@@ -486,6 +574,64 @@ class FinanzStore:
             raise KeyError(f"Kategorie {cid} unbekannt")
         self.categories[cid].update(fields)
         self._save()
+
+    def category_usage(self, cid: str) -> dict[str, int]:
+        """Wo wird die Kategorie verwendet (T-093)? Umsätze (auch Teile aufgeteilter), Posten, Regeln und ein eigenes Budget."""
+        if cid not in self.categories:
+            raise KeyError(f"Kategorie {cid} unbekannt")
+        umsaetze = sum(1 for b in self.bookings.values() if cid == b.get("category") or any(sp.get("category") == cid for sp in b.get("splits") or []))
+        return {"umsaetze": umsaetze, "posten": sum(1 for i in self.items.values() if i.get("category") == cid),
+                "regeln": sum(1 for r in self.rules.values() if r.get("category") == cid), "budget": 1 if self.categories[cid].get("budget") else 0}
+
+    def delete_category(self, cid: str) -> None:
+        """Löscht eine Kategorie, die nirgends verwendet wird (keine Umsätze, Posten, Regeln, kein Budget)."""
+        use = self.category_usage(cid)
+        if any(use.values()):
+            parts = [f"{n} {w}" for n, w in ((use["umsaetze"], "Umsätze"), (use["posten"], "Posten"), (use["regeln"], "Regeln"), (use["budget"], "Budget")) if n]
+            raise ValueError("Die Kategorie wird noch verwendet (" + ", ".join(parts) + "). Zuerst in eine andere Kategorie zusammenführen.")
+        del self.categories[cid]
+        self._save()
+
+    def merge_categories(self, source: str, target: str, dry_run: bool = True) -> dict[str, Any]:
+        """Kategorie `source` in `target` zusammenführen (gleiche Richtung): alle Verweise zeigen danach auf `target`, `source` wird gelöscht.
+        Mit dry_run nur zählen. Ein Budget der Quelle geht auf das Ziel über, wenn das Ziel keins hat."""
+        if source == target:
+            raise ValueError("Quelle und Ziel sind dieselbe Kategorie")
+        src, dst = self.categories.get(source), self.categories.get(target)
+        if src is None or dst is None:
+            raise KeyError("Kategorie unbekannt")
+        if src.get("direction") != dst.get("direction"):
+            raise ValueError("Zusammenführen geht nur bei gleicher Richtung (Ausgabe, Einnahme oder Sparen)")
+        if dst.get("archived"):
+            raise ValueError("Die Zielkategorie ist archiviert")
+        use = self.category_usage(source)
+        out: dict[str, Any] = {"dry_run": dry_run, **use, "budget_uebernommen": bool(src.get("budget") and not dst.get("budget"))}
+        if dry_run:
+            return out
+
+        def fix(b: dict[str, Any]) -> None:
+            if b.get("category") == source:
+                b["category"] = target
+            for sp in b.get("splits") or []:
+                if sp.get("category") == source:
+                    sp["category"] = target
+
+        for b in self.bookings.values():
+            fix(b)
+        for entry in self.settings.get("import_log", []):  # zusammengeführte manuelle Einträge im Protokoll (Rückgängig)
+            for b in (entry.get("merged") or {}).values():
+                fix(b)
+        for coll in (self.items, self.rules):
+            for x in coll.values():
+                if x.get("category") == source:
+                    x["category"] = target
+        if out["budget_uebernommen"]:
+            for k in ("budget", "budget_carry", "budget_from"):
+                if k in src:
+                    dst[k] = src[k]
+        del self.categories[source]
+        self._save()
+        return out
 
     # Posten
     def add_item(self, amount: float, amount_from: str, **fields: Any) -> str:
@@ -518,10 +664,46 @@ class FinanzStore:
         self.items[iid]["amounts"] = sorted(amounts, key=lambda a: a["from"])
         self._save()
 
+    def partials(self, ym: str | None = None) -> dict[str, list[dict[str, Any]]]:
+        """Teilzahlungen (T-075): "Posten|Monat" -> Liste {id, amount, date}; mit ym nur dieser Monat, Schlüssel dann nur die Posten-ID."""
+        all_parts = self.settings.get("partials", {})
+        if ym is None:
+            return all_parts
+        return {k.split("|")[0]: v for k, v in all_parts.items() if k.endswith("|" + ym)}
+
+    def add_partial(self, iid: str, ym: str, amount: float, day: str | None = None) -> float:
+        """Teilzahlung zum Posten und Monat; das Ist ist die Summe der Teilzahlungen. Gibt das neue Ist zurück."""
+        if iid not in self.items:
+            raise KeyError(f"Posten {iid} unbekannt")
+        key = f"{iid}|{ym}"
+        parts = self.settings.setdefault("partials", {}).setdefault(key, [])
+        if not parts and key in self.actuals:  # vorher von Hand erfasster Wert wird als erste Teilzahlung übernommen
+            parts.append({"id": _new_id(), "amount": round(self.actuals[key], 2), "date": None})
+        parts.append({"id": _new_id(), "amount": round(float(amount), 2), "date": day})
+        self.actuals[key] = round(sum(p["amount"] for p in parts), 2)
+        self._save()
+        return self.actuals[key]
+
+    def undo_partial(self, iid: str, ym: str) -> float | None:
+        """Nimmt die letzte Teilzahlung zurück. Gibt das neue Ist zurück (None, wenn keine Teilzahlung mehr da ist)."""
+        key = f"{iid}|{ym}"
+        parts = self.settings.get("partials", {}).get(key)
+        if not parts:
+            raise KeyError("Keine Teilzahlung vorhanden")
+        parts.pop()
+        if parts:
+            self.actuals[key] = round(sum(p["amount"] for p in parts), 2)
+        else:
+            self.settings["partials"].pop(key, None)
+            self.actuals.pop(key, None)
+        self._save()
+        return self.actuals.get(key)
+
     def set_actual(self, iid: str, ym: str, amount: float | None) -> None:
         if iid not in self.items:
             raise KeyError(f"Posten {iid} unbekannt")
         key = f"{iid}|{ym}"
+        self.settings.get("partials", {}).pop(key, None)  # ein von Hand gesetzter Wert ersetzt die Teilzahlungen
         if amount is None:
             self.actuals.pop(key, None)
         else:

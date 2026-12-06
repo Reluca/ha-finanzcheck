@@ -80,6 +80,27 @@
       },
       "net_worth": {
         "name": "Vermögen gesamt"
+      },
+      "upcoming_expense_open": {
+        "name": "Noch offene fällige Ausgaben (Monat)"
+      },
+      "forecast_expense": {
+        "name": "Prognose Ausgaben (Monat)"
+      },
+      "portfolio_distributions": {
+        "name": "Depot Ausschüttungen (netto)"
+      },
+      "budget_over_count": {
+        "name": "Budgets überschritten"
+      },
+      "budget_warn_count": {
+        "name": "Budgets ab 80 % verbraucht"
+      },
+      "item_alert_count": {
+        "name": "Hinweise zu Fixposten"
+      },
+      "price_alert_count": {
+        "name": "Kursalarme ausgelöst"
       }
     },
     "date": {
@@ -395,6 +416,18 @@
           "name": "Historischer Gewinn/Verlust",
           "description": "Ergebnis bis zum Startdatum der Gewinnrechnung."
         },
+        "units": {
+          "name": "Bestand (Stück)",
+          "description": "Optional: aktueller Bestand. Legt zusammen mit Kaufkurs und Kaufdatum gleich eine erste Kaufbuchung an."
+        },
+        "buy_price": {
+          "name": "Kaufkurs",
+          "description": "Kurs pro Stück der ersten Kaufbuchung (mit Bestand erforderlich)."
+        },
+        "buy_date": {
+          "name": "Kaufdatum",
+          "description": "Datum der ersten Kaufbuchung (Standard: heute)."
+        },
         "name": {
           "name": "Name",
           "description": "Name des Eintrags."
@@ -460,6 +493,14 @@
         "archived": {
           "name": "Archiviert",
           "description": "Archiviert den Eintrag (ausgeblendet, Verlauf bleibt)."
+        },
+        "alert_low": {
+          "name": "Kursalarm Untergrenze",
+          "description": "Alarm, wenn der letzte Kurs diesen Wert erreicht oder unterschreitet (leer = aus)"
+        },
+        "alert_high": {
+          "name": "Kursalarm Obergrenze",
+          "description": "Alarm, wenn der letzte Kurs diesen Wert erreicht oder überschreitet (leer = aus)"
         }
       }
     },
@@ -550,6 +591,176 @@
         "recompute_pair": {
           "name": "Gegenbuchung neu berechnen",
           "description": "Berechnet den Kaufteil einer Umschichtung neu."
+        }
+      }
+    },
+    "add_distribution": {
+      "name": "Ausschüttung erfassen",
+      "description": "Erfasst eine Ausschüttung oder Dividende einer Position (Nettobetrag, der auf dem Konto ankam). Sie zählt in Verlauf und Wertentwicklung der Position, ändert aber Bestand, Einstand und „G/V gesamt“ nicht.",
+      "fields": {
+        "position": {
+          "name": "Position",
+          "description": "Kennung der Position"
+        },
+        "date": {
+          "name": "Datum",
+          "description": "Zahltag"
+        },
+        "amount": {
+          "name": "Nettobetrag",
+          "description": "Betrag, der gutgeschrieben wurde"
+        },
+        "tax": {
+          "name": "Steuern",
+          "description": "Abgeführte Steuern, nur zur Information"
+        },
+        "note": {
+          "name": "Notiz",
+          "description": "Freitext"
+        }
+      }
+    },
+    "delete_distribution": {
+      "name": "Ausschüttung löschen",
+      "description": "Entfernt eine erfasste Ausschüttung.",
+      "fields": {
+        "position": {
+          "name": "Position",
+          "description": "Kennung der Position"
+        },
+        "id": {
+          "name": "Kennung",
+          "description": "Kennung der Ausschüttung"
+        }
+      }
+    },
+    "get_position_history": {
+      "name": "Positionsverlauf abrufen",
+      "description": "Liefert alle Buchungen und Ausschüttungen einer Position in zeitlicher Reihenfolge mit laufendem Bestand sowie Einzahlungen, Erlösen, Erträgen und Wertentwicklung.",
+      "fields": {
+        "position": {
+          "name": "Position",
+          "description": "Kennung der Position"
+        }
+      }
+    },
+    "get_returns": {
+      "name": "Renditen abrufen",
+      "description": "Liefert je Position die geldgewichtete (IZF/XIRR, % p.a.) und zeitgewichtete Rendite (TWR) sowie die geldgewichtete Rendite aller Positionen zusammen. Nicht berechenbare Werte sind leer (nie 0).",
+      "fields": {}
+    },
+    "get_benchmark": {
+      "name": "Depot mit Vergleichswert vergleichen",
+      "description": "Vergleicht die Rendite des Depots mit der Kursentwicklung einer Position (z. B. Welt-ETF auf der Watchlist) seit dem ersten Kauf.",
+      "fields": {
+        "position": {
+          "name": "Vergleichsposition",
+          "description": "Position-ID mit Kursen."
+        },
+        "from": {
+          "name": "Ab Datum",
+          "description": "JJJJ-MM-TT; Standard: erste Buchung des Depots."
+        }
+      }
+    },
+    "get_allocation": {
+      "name": "Aufteilung und Kursalarme abrufen",
+      "description": "Liefert die Aufteilung des Depotwerts nach Anlageklasse, Depot und Anbieter sowie Positionen mit ausgelöstem Kursalarm. Ändert nichts.",
+      "fields": {}
+    },
+    "get_year_analysis": {
+      "name": "Jahresanalyse abrufen",
+      "description": "Liefert für ein Jahr Einnahmen, Ausgaben und Saldo je Monat, Fixkostenanteil, Ausgaben je Kategorie und die Hochrechnung.",
+      "fields": {
+        "year": {
+          "name": "Jahr",
+          "description": "Standard: laufendes Jahr"
+        }
+      }
+    },
+    "set_tax_relevant": {
+      "name": "Umsatz als steuerrelevant markieren",
+      "description": "Markiert einen Umsatz als steuerrelevant (oder hebt die Markierung auf).",
+      "fields": {
+        "id": {
+          "name": "Umsatz",
+          "description": "Kennung des Umsatzes"
+        },
+        "value": {
+          "name": "Steuerrelevant",
+          "description": "Ein oder aus"
+        }
+      }
+    },
+    "export_tax_year": {
+      "name": "Steuerrelevante Umsätze eines Jahres exportieren",
+      "description": "Liefert alle steuerrelevant markierten Umsätze eines Kalenderjahres als CSV-Text (Semikolon).",
+      "fields": {
+        "year": {
+          "name": "Jahr",
+          "description": "Kalenderjahr"
+        }
+      }
+    },
+    "get_outlook": {
+      "name": "Kalender, Prognose und Ausreißer abrufen",
+      "description": "Liefert für einen Monat den Zahlungskalender der Fixposten, die Prognose der Monatsausgaben und Kategorien mit ungewöhnlich hohen Ausgaben. Ändert nichts.",
+      "fields": {
+        "month": {
+          "name": "Monat",
+          "description": "JJJJ-MM, Standard: laufender Monat"
+        }
+      }
+    },
+    "set_budget": {
+      "name": "Budget setzen",
+      "description": "Setzt das Monatsbudget einer Ausgaben-Kategorie (0 entfernt es). Optional wird Nicht-Verbrauchtes in den Folgemonat übertragen.",
+      "fields": {
+        "category": {
+          "name": "Kategorie",
+          "description": "Kennung der Kategorie"
+        },
+        "amount": {
+          "name": "Betrag pro Monat",
+          "description": "0 entfernt das Budget"
+        },
+        "carry": {
+          "name": "Übertrag",
+          "description": "Nicht verbrauchtes Budget in den Folgemonat übertragen"
+        },
+        "from": {
+          "name": "Gilt ab Monat",
+          "description": "JJJJ-MM, Standard: laufender Monat"
+        }
+      }
+    },
+    "get_budgets": {
+      "name": "Budgets abrufen",
+      "description": "Liefert je Kategorie mit Budget Budget, Übertrag, Ausgaben, Rest, Prozent, Ampel (ok/Warnung ab 80 %/überschritten) und den Verlauf der letzten 12 Monate.",
+      "fields": {
+        "month": {
+          "name": "Monat",
+          "description": "JJJJ-MM, Standard: laufender Monat"
+        }
+      }
+    },
+    "suggest_fixed_items": {
+      "name": "Wiederkehrende Zahlungen erkennen",
+      "description": "Erkennt in der Buchungshistorie wiederkehrende Zahlungen (monatlich, vierteljährlich, jährlich) und schlägt sie als Fixposten vor. Ändert nichts.",
+      "fields": {}
+    },
+    "get_item_alerts": {
+      "name": "Hinweise zu Fixposten abrufen",
+      "description": "Meldet geänderte Beträge und ausgebliebene Zahlungen bei Fixposten. Ändert nichts.",
+      "fields": {}
+    },
+    "get_depot_history": {
+      "name": "Depotentwicklung je Jahr abrufen",
+      "description": "Liefert je Jahr Einzahlungen (davon Sparplan), Erlöse, Ausschüttungen, Wert zum Jahresende und den reinen Wertzuwachs. Optional für eine einzelne Position.",
+      "fields": {
+        "position": {
+          "name": "Position",
+          "description": "Kennung der Position (leer = alle)"
         }
       }
     },
@@ -726,6 +937,22 @@
         "date": {
           "name": "Datum",
           "description": "Datum (JJJJ-MM-TT)."
+        },
+        "liability": {
+          "name": "Verbindlichkeit",
+          "description": "Der Stand ist eine Schuld und zählt in der Summe negativ"
+        },
+        "rate": {
+          "name": "Monatliche Sparrate",
+          "description": "Der Stand erhöht sich zum Monatswechsel automatisch um diese Rate"
+        },
+        "cap": {
+          "name": "Höchstsaldo",
+          "description": "Die Rate erhöht den Stand höchstens bis hierhin (zum Beispiel Bausparsumme)"
+        },
+        "interest": {
+          "name": "Zinssatz (% pro Jahr)",
+          "description": "Zinssatz für Guthaben, wird monatlich auf den Stand gebucht (nicht bei Schulden)."
         }
       }
     },
@@ -760,6 +987,22 @@
         "archived": {
           "name": "Archiviert",
           "description": "Archiviert den Eintrag (ausgeblendet, Verlauf bleibt)."
+        },
+        "liability": {
+          "name": "Verbindlichkeit",
+          "description": "Der Stand ist eine Schuld und zählt in der Summe negativ"
+        },
+        "rate": {
+          "name": "Monatliche Sparrate",
+          "description": "Der Stand erhöht sich zum Monatswechsel automatisch um diese Rate"
+        },
+        "cap": {
+          "name": "Höchstsaldo",
+          "description": "Die Rate erhöht den Stand höchstens bis hierhin (zum Beispiel Bausparsumme)"
+        },
+        "interest": {
+          "name": "Zinssatz (% pro Jahr)",
+          "description": "Zinssatz für Guthaben, wird monatlich auf den Stand gebucht (nicht bei Schulden)."
         }
       }
     },
@@ -846,6 +1089,10 @@
         "note": {
           "name": "Notiz",
           "description": "Freie Notiz."
+        },
+        "own_account": {
+          "name": "Konto",
+          "description": "Konto, zu dem der Umsatz gehört (optional)."
         }
       }
     },
@@ -892,6 +1139,10 @@
         "note": {
           "name": "Notiz",
           "description": "Freie Notiz."
+        },
+        "own_account": {
+          "name": "Konto des Umsatzes",
+          "description": "Konto, zu dem der Umsatz gehört (leer = ohne Konto). Ändert keinen Kontostand."
         }
       }
     },
@@ -902,6 +1153,30 @@
         "id": {
           "name": "Kennung",
           "description": "Kennung des Eintrags."
+        }
+      }
+    },
+    "split_booking": {
+      "name": "Umsatz aufteilen",
+      "description": "Teilt einen Umsatz auf mehrere Kategorien auf (2 bis 20 Teile, Summe muss dem Betrag entsprechen).",
+      "fields": {
+        "id": {
+          "name": "Kennung",
+          "description": "Kennung des Umsatzes."
+        },
+        "parts": {
+          "name": "Teile",
+          "description": "Liste aus category (Kategorie-Kennung), amount (mit Vorzeichen wie der Umsatz) und optional note."
+        }
+      }
+    },
+    "unsplit_booking": {
+      "name": "Aufteilung aufheben",
+      "description": "Hebt die Aufteilung eines Umsatzes auf; er wird wie ein neuer Umsatz zugeordnet.",
+      "fields": {
+        "id": {
+          "name": "Kennung",
+          "description": "Kennung des Umsatzes."
         }
       }
     },
@@ -982,6 +1257,89 @@
         "id": {
           "name": "Kennung",
           "description": "Kennung des Eintrags."
+        }
+      }
+    },
+    "suggest_categories": {
+      "name": "Kategorien vorschlagen",
+      "description": "Schlägt Regeln aus bisherigen Zuordnungen vor: gleiche Gegenseite mehrfach gleich zugeordnet, aber weitere Umsätze noch offen. Ändert nichts.",
+      "fields": {}
+    },
+    "set_learn_threshold": {
+      "name": "Schwelle für Kategorievorschläge",
+      "description": "Wie oft eine Gegenseite gleich zugeordnet sein muss, bevor ein Vorschlag erscheint (2 bis 50). 0 schaltet die Vorschläge aus.",
+      "fields": {
+        "threshold": {
+          "name": "Schwelle",
+          "description": "Anzahl gleicher Zuordnungen, 0 = aus"
+        }
+      }
+    },
+    "set_default_account": {
+      "name": "Standardkonto für Umsätze",
+      "description": "Konto, das im Reiter Umsätze vorausgewählt ist (leer = alle Konten).",
+      "fields": {
+        "account": {
+          "name": "Konto",
+          "description": "Konto-ID oder leer."
+        }
+      }
+    },
+    "assign_booking_account": {
+      "name": "Konto zu Umsätzen zuordnen",
+      "description": "Ordnet Umsätze nachträglich einem Konto zu (Auswahl, alle eines Imports oder alle ohne Konto). Ändert keine Beträge und keinen Kontostand.",
+      "fields": {
+        "account": {
+          "name": "Konto",
+          "description": "Konto-ID; leer löscht die Zuordnung."
+        },
+        "ids": {
+          "name": "Umsätze",
+          "description": "Liste der Umsatz-IDs."
+        },
+        "import_id": {
+          "name": "Import",
+          "description": "Alle Umsätze dieses Imports."
+        },
+        "only_unassigned": {
+          "name": "Nur ohne Konto",
+          "description": "Umsätze mit Konto nicht ändern."
+        }
+      }
+    },
+    "add_partial_payment": {
+      "name": "Teilzahlung erfassen",
+      "description": "Erfasst eine Teilzahlung zu einem Posten im Monat; das Ist ist die Summe der Teilzahlungen.",
+      "fields": {
+        "id": {
+          "name": "Posten",
+          "description": "Posten-ID."
+        },
+        "month": {
+          "name": "Monat",
+          "description": "JJJJ-MM."
+        },
+        "amount": {
+          "name": "Betrag",
+          "description": "Betrag der Teilzahlung."
+        },
+        "date": {
+          "name": "Datum",
+          "description": "Datum der Zahlung (optional)."
+        }
+      }
+    },
+    "undo_partial_payment": {
+      "name": "Teilzahlung rückgängig",
+      "description": "Nimmt die letzte Teilzahlung eines Postens im Monat zurück.",
+      "fields": {
+        "id": {
+          "name": "Posten",
+          "description": "Posten-ID."
+        },
+        "month": {
+          "name": "Monat",
+          "description": "JJJJ-MM."
         }
       }
     },
@@ -1074,6 +1432,18 @@
         "delete_file": {
           "name": "Datei löschen",
           "description": "Löscht die Importdatei nach erfolgreichem Import."
+        },
+        "account": {
+          "name": "Konto",
+          "description": "Konto-ID für alle Dateien dieses Imports (sonst Erkennung über die eigene IBAN oder file_accounts)."
+        },
+        "file_accounts": {
+          "name": "Konto je Datei",
+          "description": "Zuordnung Dateiname → Konto-ID."
+        },
+        "without_account": {
+          "name": "Ohne Konto",
+          "description": "Bewusst ohne Kontozuordnung importieren, wenn für Dateien kein Konto feststeht."
         }
       }
     },
@@ -1190,6 +1560,34 @@
         "date_order": {
           "name": "Datumsreihenfolge",
           "description": "dmy = Tag.Monat.Jahr, mdy = Monat/Tag/Jahr."
+        }
+      }
+    },
+    "delete_category": {
+      "name": "Kategorie löschen",
+      "description": "Löscht eine Kategorie, die nirgends verwendet wird (keine Umsätze, Posten, Regeln und kein Budget).",
+      "fields": {
+        "id": {
+          "name": "Kennung",
+          "description": "Kennung der Kategorie."
+        }
+      }
+    },
+    "merge_categories": {
+      "name": "Kategorien zusammenführen",
+      "description": "Überträgt alle Umsätze, Posten und Regeln einer Kategorie auf eine andere Kategorie gleicher Richtung und löscht die erste. Standardmäßig nur Vorschau.",
+      "fields": {
+        "source": {
+          "name": "Quelle",
+          "description": "Kategorie, die zusammengeführt und danach gelöscht wird."
+        },
+        "target": {
+          "name": "Ziel",
+          "description": "Kategorie, die alles übernimmt."
+        },
+        "dry_run": {
+          "name": "Nur Vorschau",
+          "description": "Nur zählen, was sich ändern würde."
         }
       }
     }

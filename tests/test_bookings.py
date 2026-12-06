@@ -126,6 +126,27 @@ class ImportBuildTests(unittest.TestCase):
         self.assertIn("PDF-Layout wird nicht erkannt", res["problems"][0])
         self.assertIn("CSV", res["problems"][0])
 
+    def test_foreign_file_is_skipped_others_import(self):
+        """T-087: eine fremde Datei blockiert die gültigen nicht, sie wird gekennzeichnet und übersprungen."""
+        res = bs.build_import([("jan.pdf", RAW), ("x.pdf", "Das ist kein Kontoauszug"), ("feb.pdf", RAW2)])
+        self.assertEqual(res["problems"], [])
+        self.assertIsNotNone(res["payload"])
+        self.assertEqual([r["datei"] for r in res["statements"]], ["jan.pdf", "feb.pdf"])
+        self.assertEqual([s["datei"] for s in res["skipped"]], ["x.pdf"])
+        self.assertEqual(res["payload"]["skipped_files"][0]["datei"], "x.pdf")
+        self.assertTrue(any("x.pdf" in h and "übersprungen" in h for h in res["hinweise"]))
+
+    def test_saldo_problem_still_blocks_with_foreign_file(self):
+        broken = RAW2.replace("3.947,80 H", "3.000,00 H")
+        res = bs.build_import([("jan.pdf", RAW), ("x.pdf", "kein Auszug"), ("feb.pdf", broken)])
+        self.assertIsNone(res["payload"])
+        self.assertTrue(any("Saldo weicht" in p for p in res["problems"]))
+
+    def test_all_foreign_files_rejected(self):
+        res = bs.build_import([("x.pdf", "kein Auszug"), ("y.pdf", "auch nicht")])
+        self.assertIsNone(res["payload"])
+        self.assertEqual(len(res["problems"]), 2)
+
     def test_last_statement_hints_and_merge_with_existing_file(self):
         res = bs.build_import([("feb.pdf", RAW2)], last={"date": "2026-01-30", "closing": 3947.8})
         self.assertEqual(res["hinweise"], [])
@@ -362,6 +383,22 @@ class ReclassifyPlanTests(unittest.TestCase):
         a = next(x for x in plan if x["id"] == "a")
         self.assertEqual((a["nach"]["category"], a["nach"]["category_name"]), (None, "Lebensmittel"))  # Kategorie gibt es noch nicht
 
+    def test_neuer_posten_ordnet_fruehere_umsaetze_zu(self):
+        """T-092: nach dem Anlegen eines Postens zeigt der Probelauf die passenden früheren Umsätze; nur diese werden mit ids zugeordnet."""
+        items = {"i_rente": {"name": "Rente", "direction": "income", "category": "c_rente", "amounts": [{"from": "2026-01", "amount": 1138.08}]}}
+        bks = {
+            "a": {**bk_(amount=1138.08, counterparty="Deutsche Post AG", purpose="RV-RENTE 01.2026", key="a"), "category": "x", "item": None, "kind": "bank", "locked": False},
+            "b": {**bk_(amount=1138.08, counterparty="Deutsche Post AG", purpose="RV-RENTE 02.2026", key="b"), "category": "x", "item": None, "kind": "bank", "locked": True},
+            "c": {**bk_(amount=-12.0, counterparty="Edeka", purpose="Einkauf", key="c"), "category": "y", "item": None, "kind": "bank", "locked": False},
+        }
+        rules = {"r1": {"pattern": "RV-RENTE", "item": "i_rente", "sign": "in", "archived": False}}
+        plan = [x for x in bk.reclassify_plan(bks, items, {}, rules, lambda n: None) if x["nach"]["item"] == "i_rente"]
+        self.assertEqual([x["id"] for x in plan], ["a"])  # b ist gesperrt, c passt nicht
+        bk.reclassify(bks, items, {}, rules, lambda n: "c_x", {"a"})
+        self.assertEqual(bks["a"]["item"], "i_rente")
+        self.assertIsNone(bks["b"]["item"])
+        self.assertIsNone(bks["c"]["item"])
+
     def test_plan_matches_apply(self):
         bks = self.data()
         plan = bk.reclassify_plan(bks, ITEMS, ACCOUNTS, self.RULES, self.resolver)
@@ -438,6 +475,15 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(ov["transfers_out"], 2000.0)
         self.assertEqual(ov["other_income"], 300.0)
         self.assertEqual(ov["by_category"]["food"], {"sum": 150.0, "count": 2})
+        # T-068: Festeinnahmen (gehalt) zählen mit, Saldo = Einnahmen - Ausgaben, Umbuchungen getrennt
+        self.assertEqual(ov["fixed_income"], 3200.0)
+        self.assertEqual(ov["income_total"], 3500.0)
+        self.assertEqual(ov["expense_total"], 191.37)
+        self.assertEqual(ov["balance"], 3308.63)
+        self.assertEqual(ov["balance_after_transfers"], 1308.63)
+        self.assertEqual(ov["income_by_source"]["item:i_gehalt"], {"sum": 3200.0, "count": 1})
+        self.assertEqual(ov["income_by_source"]["cat:x"], {"sum": 300.0, "count": 1})
+        self.assertEqual(round(ov["income_total"] - ov["expense_total"], 2), ov["balance"])
         self.assertEqual(bk.variable_expense_by_month(self.BOOKINGS), {"2026-03": 150.0, "2026-04": 10.0})
 
     def test_bank_actuals_and_month_summary_precedence(self):
@@ -532,6 +578,53 @@ class SparkasseLayout(unittest.TestCase):
         self.assertEqual(bs.build_import([("jan.pdf", RAW)])["statements"][0]["layout"], "vr")
         self.assertEqual(bs.parse_any("Kontostand am 30.09.2026, Auszug Nr. 9 1,00")[0], "sparkasse")
         self.assertIsNone(bs.parse_any("irgendein Text")[0])
+
+
+class SigFooterTests(unittest.TestCase):
+    """T-067: Der Marker "Kontonummer" im Muster von booking_sig schneidet den PDF-Fuß ab; alte Signaturen werden weiter erkannt."""
+    FOOT = "Rechnung 4711 Kontonummer 123456 Bu-Tag Wert Vorgang"
+
+    def test_footer_is_cut_and_old_variant_differs(self):
+        b = bk_(purpose="Rechnung 4711 Kontonummer 123456", counterparty="Shop")
+        clean = bk_(purpose="Rechnung 4711", counterparty="Shop")
+        self.assertEqual(bk.booking_sig(b), bk.booking_sig(clean))
+        old = ""
+        old_sig = bk._sig(b, bk.SIG_FOOTER_V0)
+        self.assertNotEqual(old_sig, bk.booking_sig(b))      # früher blieb der Fuß in der Signatur
+        self.assertIn("Kontonummer", old_sig)
+        self.assertIn("", bk.SIG_FOOTER_V0)
+        self.assertEqual(bk.booking_sig_variants(b), [bk.booking_sig(b), old_sig])
+        self.assertEqual(len(bk.booking_sig_variants(clean)), 1)   # ohne Fuß sind beide Fassungen gleich
+
+    def test_pdf_and_csv_same_booking_is_duplicate(self):
+        pdf = bk_(key="pdf1", source="bank", purpose="Rechnung 4711 Kontonummer 123456 Bu-Tag", counterparty="Shop", amount=-12.5)
+        csv = bk_(key="csv1", purpose="Rechnung 4711", counterparty="Shop", amount=-12.5)
+        plan = bk.plan_import({"p": pdf}, [csv], {}, {}, {}, lambda n: None)
+        self.assertEqual((len(plan["add"]), plan["stats"].get("duplikate")), (0, 1))
+
+    def test_deleted_with_old_signature_stays_deleted(self):
+        nb = bk_(key="neu1", purpose="Rechnung 4711 Kontonummer 123456", counterparty="Shop", amount=-12.5)
+        gone_old = [{"key": "andere", "sig": bk._sig(nb, bk.SIG_FOOTER_V0), "date": nb["date"]}]
+        plan = bk.plan_import({}, [nb], {}, {}, {}, lambda n: None, gone_old)
+        self.assertEqual((len(plan["add"]), plan["stats"].get("geloescht_uebersprungen")), (0, 1))
+
+    def test_deleted_with_new_signature_stays_deleted_and_counts_once(self):
+        a = bk_(key="n1", purpose="Rechnung 4711", counterparty="Shop", amount=-12.5)
+        b = bk_(key="n2", purpose="Rechnung 4711", counterparty="Shop", amount=-12.5)
+        gone = [{"key": "x", "sig": bk.booking_sig(a), "date": a["date"]}]
+        plan = bk.plan_import({}, [a, b], {}, {}, {}, lambda n: None, gone)
+        self.assertEqual((len(plan["add"]), plan["stats"].get("geloescht_uebersprungen")), (1, 1))  # nur einer war gelöscht
+
+    def test_no_control_characters_in_sources(self):
+        allowed = {10, 13, 9}
+        for f in base.glob("*.py"):
+            bad = sorted({hex(ord(c)) for c in f.read_text(encoding="utf-8") if ord(c) < 32 and ord(c) not in allowed})
+            self.assertEqual(bad, [], f.name)
+
+    def test_other_booking_not_swallowed(self):
+        nb = bk_(key="neu2", purpose="Rechnung 9999", counterparty="Shop", amount=-12.5)
+        gone = [{"key": "x", "sig": bk._sig(bk_(purpose="Rechnung 4711 Kontonummer 1", counterparty="Shop", amount=-12.5), bk.SIG_FOOTER_V0), "date": nb["date"]}]
+        self.assertEqual(len(bk.plan_import({}, [nb], {}, {}, {}, lambda n: None, gone)["add"]), 1)
 
 
 if __name__ == "__main__":

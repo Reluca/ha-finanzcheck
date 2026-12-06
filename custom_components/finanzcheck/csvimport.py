@@ -391,7 +391,7 @@ def build_import(
             continue
         reports.append({"datei": name, "von": a["von"], "bis": a["bis"], "anzahl": a["count"], "anfangssaldo": None,
                         "endsaldo": None, "saldo_ok": None, "anschluss_ok": None, "format": "csv"})
-        bookings.extend(a["bookings"])
+        bookings.extend({**x, "datei": name} for x in a["bookings"])
         if a.get("pending"):
             hinweise.append(f"{name}: {a['pending']} vorgemerkte Umsätze übersprungen (noch nicht endgültig gebucht, beim nächsten Export dabei)")
     assign_unique_keys(bookings)

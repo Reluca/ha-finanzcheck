@@ -28,7 +28,7 @@ from . import accounts as acc
 from . import depot, rhythm
 from . import prices as pr
 from . import bookings as bk
-from . import dataexport, importer, onboarding, panel, pricecsv
+from . import budget, dataexport, importer, onboarding, outlook, panel, pricecsv, recurring, yearreport
 from . import snapshot as snap
 from . import stats
 from .const import CONF_ALPHAVANTAGE_KEY, DOMAIN, PANEL_VERSION, currency, user_allowed
@@ -67,6 +67,7 @@ RHYTHM = vol.Any(
     vol.Schema(
         {vol.Required("every"): vol.All(int, vol.Range(min=1, max=120)), vol.Optional("from"): YM}
     ),
+    vol.Schema({vol.Required("days"): vol.In([7, 14, 28]), vol.Required("first"): DAY}),
     vol.Schema({vol.Required("months"): [vol.All(int, vol.Range(min=1, max=12))]}),
 )
 
@@ -92,6 +93,14 @@ SCHEMAS = {
             vol.Optional("extra_fields"): [cv.string],
             vol.Optional("auto_actual"): cv.boolean,
             vol.Optional("archived"): cv.boolean,
+        }
+    ),
+    "delete_category": vol.Schema({vol.Required("id"): cv.string}),
+    "merge_categories": vol.Schema(
+        {
+            vol.Required("source"): cv.string,
+            vol.Required("target"): cv.string,
+            vol.Optional("dry_run", default=True): cv.boolean,
         }
     ),
     "add_item": vol.Schema(
@@ -139,6 +148,8 @@ SCHEMAS = {
             vol.Optional("amount"): vol.Any(None, vol.Coerce(float)),
         }
     ),
+    "add_partial_payment": vol.Schema({vol.Required("id"): cv.string, vol.Required("month"): YM, vol.Required("amount"): POS_NUM, vol.Optional("date"): DAY}),
+    "undo_partial_payment": vol.Schema({vol.Required("id"): cv.string, vol.Required("month"): YM}),
     "get_month": vol.Schema({vol.Required("month"): YM}),
     "list_data": vol.Schema({}),
     "add_depot": vol.Schema(
@@ -166,11 +177,17 @@ SCHEMAS = {
             vol.Required("name"): cv.string,
             vol.Optional("isin"): cv.string,
             vol.Optional("asset_class"): cv.string,
+            vol.Optional("symbol"): cv.string,
+            vol.Optional("currency"): vol.All(cv.string, vol.Match(r"^[A-Za-z]{3}$")),
+            vol.Optional("watch"): cv.boolean,
             vol.Optional("owner"): cv.string,
             vol.Optional("depot"): cv.string,
             vol.Optional("ud"): cv.string,
             vol.Optional("group"): cv.string,
             vol.Optional("hist_pnl"): vol.Any(None, vol.Coerce(float)),  # Gewinn/Verlust bis zum Startdatum (manuell)
+            vol.Optional("units"): POS_NUM,  # Anfangsbestand: legt zusammen mit buy_price eine erste Kaufbuchung an
+            vol.Optional("buy_price"): POS_NUM,
+            vol.Optional("buy_date"): DAY,
         }
     ),
     "update_position": vol.Schema(
@@ -179,12 +196,16 @@ SCHEMAS = {
             vol.Optional("name"): cv.string,
             vol.Optional("isin"): cv.string,
             vol.Optional("asset_class"): cv.string,
+            vol.Optional("currency"): vol.Any("", vol.All(cv.string, vol.Match(r"^[A-Za-z]{3}$"))),
+            vol.Optional("watch"): cv.boolean,
             vol.Optional("owner"): cv.string,
             vol.Optional("symbol"): cv.string,  # leer = neu auflösen
             vol.Optional("depot"): cv.string,
             vol.Optional("ud"): cv.string,
             vol.Optional("group"): cv.string,
             vol.Optional("hist_pnl"): vol.Any(None, vol.Coerce(float)),
+            vol.Optional("alert_low"): vol.Any(None, vol.All(vol.Coerce(float), vol.Range(min=0))),
+            vol.Optional("alert_high"): vol.Any(None, vol.All(vol.Coerce(float), vol.Range(min=0))),
             vol.Optional("archived"): cv.boolean,
         }
     ),
@@ -207,6 +228,36 @@ SCHEMAS = {
             vol.Optional("note", default=""): cv.string,
         }
     ),
+    "add_distribution": vol.Schema(
+        {
+            vol.Required("position"): cv.string,
+            vol.Required("date"): DAY,
+            vol.Required("amount"): POS_NUM,  # Nettobetrag, der auf dem Konto ankam
+            vol.Optional("tax"): vol.All(vol.Coerce(float), vol.Range(min=0)),  # abgeführte Steuern, nur Information
+            vol.Optional("note", default=""): cv.string,
+        }
+    ),
+    "delete_distribution": vol.Schema({vol.Required("position"): cv.string, vol.Required("id"): cv.string}),
+    "get_position_history": vol.Schema({vol.Required("position"): cv.string}),
+    "get_benchmark": vol.Schema({vol.Required("position"): cv.string, vol.Optional("from"): DAY}),
+    "get_returns": vol.Schema({}),
+    "get_allocation": vol.Schema({}),
+    "get_year_analysis": vol.Schema({vol.Optional("year"): vol.All(vol.Coerce(int), vol.Range(min=2000, max=2100))}),
+    "set_tax_relevant": vol.Schema({vol.Required("id"): cv.string, vol.Required("value"): cv.boolean}),
+    "export_tax_year": vol.Schema({vol.Required("year"): vol.All(vol.Coerce(int), vol.Range(min=2000, max=2100))}),
+    "get_outlook": vol.Schema({vol.Optional("month"): YM}),
+    "set_budget": vol.Schema(
+        {
+            vol.Required("category"): cv.string,
+            vol.Required("amount"): vol.All(vol.Coerce(float), vol.Range(min=0, max=1_000_000)),  # 0 entfernt das Budget
+            vol.Optional("carry"): cv.boolean,
+            vol.Optional("from"): YM,
+        }
+    ),
+    "get_budgets": vol.Schema({vol.Optional("month"): YM}),
+    "suggest_fixed_items": vol.Schema({}),
+    "get_item_alerts": vol.Schema({}),
+    "get_depot_history": vol.Schema({vol.Optional("position"): cv.string}),
     "update_transaction": vol.Schema(
         {
             vol.Required("id"): cv.string,
@@ -241,6 +292,10 @@ SCHEMAS = {
     "add_account": vol.Schema(
         {
             vol.Required("name"): cv.string,
+            vol.Optional("liability"): cv.boolean,
+            vol.Optional("rate"): vol.Any(None, vol.All(vol.Coerce(float), vol.Range(min=0))),
+            vol.Optional("cap"): vol.Any(None, vol.All(vol.Coerce(float), vol.Range(min=0))),
+            vol.Optional("interest"): vol.Any(None, vol.All(vol.Coerce(float), vol.Range(min=0, max=100))),
             vol.Optional("bank"): cv.string,
             vol.Optional("number"): cv.string,
             vol.Optional("owner"): cv.string,
@@ -252,6 +307,10 @@ SCHEMAS = {
     "update_account": vol.Schema(
         {
             vol.Required("id"): cv.string,
+            vol.Optional("liability"): cv.boolean,
+            vol.Optional("rate"): vol.Any(None, vol.All(vol.Coerce(float), vol.Range(min=0))),
+            vol.Optional("cap"): vol.Any(None, vol.All(vol.Coerce(float), vol.Range(min=0))),
+            vol.Optional("interest"): vol.Any(None, vol.All(vol.Coerce(float), vol.Range(min=0, max=100))),
             vol.Optional("name"): cv.string,
             vol.Optional("bank"): cv.string,
             vol.Optional("number"): cv.string,
@@ -278,7 +337,9 @@ SCHEMAS = {
             vol.Required("date"): DAY,
             vol.Optional("direction", default="expense"): vol.In(["expense", "income"]),
             vol.Optional("category"): cv.string,
+            vol.Optional("item"): cv.string,
             vol.Optional("note"): cv.string,
+            vol.Optional("own_account"): vol.Any(None, cv.string),
         }
     ),
     "update_booking": vol.Schema(
@@ -292,9 +353,20 @@ SCHEMAS = {
             vol.Optional("item"): vol.Any(None, cv.string),
             vol.Optional("kind"): vol.In(["normal", "transfer"]),
             vol.Optional("account"): vol.Any(None, cv.string),
+            vol.Optional("own_account"): vol.Any(None, cv.string),
             vol.Optional("note"): cv.string,
         }
     ),
+    "split_booking": vol.Schema(
+        {
+            vol.Required("id"): cv.string,
+            vol.Required("parts"): vol.All(
+                [vol.Schema({vol.Required("category"): cv.string, vol.Required("amount"): vol.Coerce(float), vol.Optional("note", default=""): cv.string})],
+                vol.Length(min=2, max=20),
+            ),
+        }
+    ),
+    "unsplit_booking": vol.Schema({vol.Required("id"): cv.string}),
     "delete_booking": vol.Schema({vol.Required("id"): cv.string}),
     "add_rule": vol.Schema(
         {
@@ -318,6 +390,8 @@ SCHEMAS = {
     ),
     "delete_rule": vol.Schema({vol.Required("id"): cv.string}),
     "suggest_rule": vol.Schema({vol.Required("id"): cv.string}),
+    "suggest_categories": vol.Schema({}),
+    "set_learn_threshold": vol.Schema({vol.Required("threshold"): vol.All(vol.Coerce(int), vol.Range(min=0, max=50))}),
     "move_rule": vol.Schema({vol.Required("id"): cv.string, vol.Required("direction"): vol.In(["up", "down"])}),
     "rename_csv_profile": vol.Schema({vol.Required("id"): cv.string, vol.Required("name"): cv.string}),
     "delete_csv_profile": vol.Schema({vol.Required("id"): cv.string}),
@@ -345,6 +419,18 @@ SCHEMAS = {
         {
             vol.Optional("dry_run", default=True): cv.boolean,
             vol.Optional("delete_file", default=True): cv.boolean,
+            vol.Optional("account"): vol.Any(None, cv.string),
+            vol.Optional("file_accounts"): vol.Schema({cv.string: cv.string}),
+            vol.Optional("without_account", default=False): cv.boolean,
+        }
+    ),
+    "set_default_account": vol.Schema({vol.Optional("account"): vol.Any(None, cv.string)}),
+    "assign_booking_account": vol.Schema(
+        {
+            vol.Optional("account"): vol.Any(None, cv.string),
+            vol.Optional("ids"): [cv.string],
+            vol.Optional("import_id"): cv.string,
+            vol.Optional("only_unassigned", default=True): cv.boolean,
         }
     ),
     "post_transfers": vol.Schema({vol.Optional("dry_run", default=True): cv.boolean}),
@@ -415,6 +501,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         d = dict(call.data)
         store.update_category(d.pop("id"), **d)
 
+    def delete_category(call):
+        try:
+            store.delete_category(call.data["id"])
+        except (KeyError, ValueError) as err:
+            raise HomeAssistantError(str(err.args[0])) from err
+
+    def merge_categories(call):
+        try:
+            return store.merge_categories(call.data["source"], call.data["target"], call.data["dry_run"])
+        except (KeyError, ValueError) as err:
+            raise HomeAssistantError(str(err.args[0])) from err
+
     def add_item(call):
         d = dict(call.data)
         cat = store.categories.get(d["category"])
@@ -434,6 +532,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     def set_actual(call):
         store.set_actual(call.data["id"], call.data["month"], call.data.get("amount"))
+
+    def add_partial_payment(call):
+        """Teilzahlung zu einem Posten im Monat (T-075): das Ist wird die Summe der Teilzahlungen; „Rückgängig“ nimmt die letzte zurück."""
+        try:
+            actual = store.add_partial(call.data["id"], call.data["month"], call.data["amount"], call.data.get("date"))
+        except KeyError as err:
+            raise HomeAssistantError(str(err.args[0])) from None
+        plan = rhythm.planned(store.items[call.data["id"]], call.data["month"])
+        return {"ist": actual, "plan": plan, "rest": round(max(plan - actual, 0.0), 2)}
+
+    def undo_partial_payment(call):
+        try:
+            actual = store.undo_partial(call.data["id"], call.data["month"])
+        except KeyError as err:
+            raise HomeAssistantError(str(err.args[0])) from None
+        return {"ist": actual}
 
     def get_month(call):
         return rhythm.month_summary(store.items, store.actuals, call.data["month"])
@@ -460,6 +574,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     def update_account(call):
         d = dict(call.data)
+        if "rate" in d or "interest" in d:
+            d["rate_applied"] = None  # neue Rate: nicht rückwirkend buchen
         store.update_account(d.pop("id"), **d)
 
     def set_balance(call):
@@ -489,8 +605,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             if pos.get("archived") or not (pos.get("isin") or pos.get("symbol")):
                 continue
             try:
+                base = currency(hass)
+                pcur = (pos.get("currency") or base).upper()  # Währung der Kursquelle (T-076); Kurse werden in die Heimatwährung umgerechnet
                 found = await provider.async_find(
-                    pos.get("isin"), pos.get("symbol"), "1mo" if store.prices.get(pid) else "1y", currency(hass)
+                    pos.get("isin"), pos.get("symbol"), "1mo" if store.prices.get(pid) else "1y", pcur
                 )
                 if not found and av and not av_blocked:
                     try:
@@ -504,6 +622,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                         continue
                     if alt:
                         symbol2, hist2 = alt
+                        if pcur != base.upper():
+                            fx2 = await provider.async_fx(pcur, base, "1mo" if store.prices.get(pid) else "1y")
+                            hist2 = pr.convert_series(hist2, fx2) if fx2 else {}
+                            if not hist2:
+                                report[pid] = f"kein Wechselkurs {pcur}/{base} gefunden (Kurs in {base} manuell eintragen)"
+                                failed[pid] = "none"
+                                continue
                         if symbol2 != pos.get("symbol_alt"):
                             store.update_position(pid, symbol_alt=symbol2)
                         live_old = store.price_live.get(pid)
@@ -511,10 +636,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                         report[pid] = f"{store.set_prices(pid, hist2, keep)} neue/geänderte Kurse (Alpha Vantage {symbol2})"
                         continue
                 if not found:
-                    report[pid] = f"kein Kurs in {currency(hass)} gefunden (Kurs manuell mit set_price oder per CSV eintragen)"
+                    report[pid] = f"kein Kurs in {pcur} gefunden (Kurs manuell mit set_price oder per CSV eintragen)"
                     failed[pid] = "none"
                     continue
                 symbol, hist, live = found
+                if pcur != base.upper():
+                    fx = await provider.async_fx(pcur, base, "1mo" if store.prices.get(pid) else "1y")
+                    hist = pr.convert_series(hist, fx) if fx else {}
+                    if not hist:
+                        report[pid] = f"kein Wechselkurs {pcur}/{base} gefunden (Kurs in {base} manuell eintragen)"
+                        failed[pid] = "none"
+                        continue
                 if symbol != pos.get("symbol"):
                     store.update_position(pid, symbol=symbol)
                 note = f", Zwischenstand {live['time']}" if live else ""
@@ -560,7 +692,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         sign = -1 if d.pop("direction") == "expense" else 1
         rec = {"counterparty": d.pop("description"), "purpose": "", "amount": round(sign * d.pop("amount"), 2), "date": d.pop("date")}
         rec["valuta"] = rec["date"]
-        if d.get("category"):
+        if d.get("own_account"):
+            if d["own_account"] not in store.accounts:
+                raise HomeAssistantError("Konto unbekannt")
+            rec["own_account"] = d["own_account"]
+        d.pop("own_account", None)
+        item = d.pop("item", None)
+        if item:  # Fixposten (z. B. Gehalt): Umsatz gehört zum Posten und übernimmt dessen Kategorie
+            if item not in store.items:
+                raise HomeAssistantError(f"Posten {item} unbekannt")
+            rec["item"], rec["category"], rec["locked"] = item, store.items[item].get("category"), True
+            d.pop("category", None)
+        elif d.get("category"):
             rec["category"], rec["locked"] = d.pop("category"), True
         else:
             d.pop("category", None)
@@ -591,12 +734,54 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 fields["amount"] = round(-amount if direction == "expense" else amount, 2)
         elif any(k in d for k in ("description", "date", "amount", "direction")):
             raise HomeAssistantError("Bank-Umsätze: nur Kategorie, Posten, Art, Konto und Notiz sind änderbar")
+        if b.get("splits"):  # aufgeteilter Umsatz (T-065): Betrag, Zuordnung und Art erst nach „Aufteilung aufheben“ änderbar
+            if "amount" in fields and abs(fields["amount"] - b["amount"]) > 0.004:
+                raise HomeAssistantError("Der Betrag eines aufgeteilten Umsatzes ist nicht änderbar (zuerst die Aufteilung aufheben)")
+            if (d.get("category") or None) or (d.get("item") or None) or d.get("kind", b.get("kind")) != b.get("kind") or (d.get("account") or None) != (b.get("account") or None):
+                raise HomeAssistantError("Ein aufgeteilter Umsatz hat keine einzelne Kategorie (zuerst die Aufteilung aufheben)")
+            for k in ("category", "item", "kind", "account"):  # unverändert mitgeschickt: nicht anfassen
+                d.pop(k, None)
+            fields.pop("amount", None)
+        if "own_account" in d:  # Konto des Umsatzes (T-081): ändert weder Betrag noch Kontostand, sperrt die Regeln nicht
+            oa = d.pop("own_account") or None
+            if oa and oa not in store.accounts:
+                raise HomeAssistantError("Konto unbekannt")
+            if oa:
+                fields["own_account"] = oa
+            else:
+                store.bookings[bid].pop("own_account", None)
+                fields["own_account"] = None
         for k in ("category", "item", "kind", "account", "note"):
             if k in d:
                 fields[k] = d.pop(k)
                 if k != "note":
                     fields["locked"] = True
         store.update_booking(bid, **fields)
+
+    def split_booking(call):
+        b = store.bookings.get(call.data["id"])
+        if b is None:
+            raise KeyError(f"Umsatz {call.data['id']} unbekannt")
+        try:
+            parts = bk.plan_split(b, call.data["parts"], store.categories)
+        except ValueError as err:
+            raise HomeAssistantError(str(err)) from err
+        store.update_booking(call.data["id"], splits=parts, category=None, item=None, locked=True, rule="aufgeteilt")
+        return {"teile": len(parts)}
+
+    def unsplit_booking(call):
+        bid = call.data["id"]
+        b = store.bookings.get(bid)
+        if b is None:
+            raise KeyError(f"Umsatz {bid} unbekannt")
+        if not b.get("splits"):
+            raise HomeAssistantError("Dieser Umsatz ist nicht aufgeteilt")
+        rec = {k: v for k, v in b.items() if k != "splits"}
+        rec.update(category=None, locked=False, rule=None)
+        tmp = {bid: rec}
+        bk.reclassify(tmp, store.items, store.accounts, store.rules, store.category_by_name)  # Zuordnung wie bei einem neuen Umsatz
+        store.bookings[bid] = tmp[bid]
+        store.save()
 
     def delete_booking(call):
         store.delete_booking(call.data["id"])
@@ -620,6 +805,30 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         if call.data["id"] not in store.bookings:
             raise HomeAssistantError(f"Umsatz {call.data['id']} unbekannt")
         return {"vorschlag": bk.suggest_rule(store.bookings, store.rules, call.data["id"])}
+
+    def suggest_categories(call):
+        n = store.learn_threshold
+        return {"aktiv": n > 0, "schwelle": n, "vorschlaege": bk.learn_suggestions(store.bookings, store.rules, n)}
+
+    def set_default_account(call):
+        try:
+            store.set_default_account(call.data.get("account") or None)
+        except KeyError as err:
+            raise HomeAssistantError(str(err.args[0])) from None
+
+    def assign_booking_account(call):
+        """Konto nachträglich zuordnen (T-081): Auswahl von Umsätzen, alle eines Imports oder alle ohne Konto. Ändert keine Beträge und keinen Kontostand."""
+        try:
+            return {"zugeordnet": store.assign_account(call.data.get("account") or None, call.data.get("ids"), call.data.get("import_id"),
+                                                      call.data["only_unassigned"])}
+        except KeyError as err:
+            raise HomeAssistantError(str(err.args[0])) from None
+
+    def set_learn_threshold(call):
+        try:
+            store.set_learn_threshold(call.data["threshold"])
+        except ValueError as err:
+            raise HomeAssistantError(str(err)) from None
 
     def move_rule(call):
         try:
@@ -720,9 +929,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         except ValueError as err:
             raise HomeAssistantError("bookings.json ist kein gültiges JSON") from err
         dry_run = call.data["dry_run"]
+        try:
+            acc = bk.assign_accounts(payload["bookings"], payload.get("statements"), store.accounts, call.data.get("file_accounts"), call.data.get("account"))
+        except ValueError as err:
+            raise HomeAssistantError(str(err)) from err
+        if acc["missing"] and not dry_run and not call.data["without_account"]:
+            raise HomeAssistantError("Für diese Dateien ist kein Konto gewählt: " + ", ".join(acc["missing"][:5])
+                                     + ". Konto wählen (Feld account oder file_accounts) oder bewusst ohne Konto importieren (without_account).")
         resolver = (lambda name: f"name:{name}") if dry_run else store.category_by_name
         plan = bk.plan_import(store.bookings, payload["bookings"], store.items, store.accounts, store.rules, resolver, store.deleted_bookings())
-        result = {"dry_run": dry_run, **plan["stats"], "uebersprungen": plan["skipped"][:30], "moegliche": plan["possible"][:30]}
+        result = {"dry_run": dry_run, **plan["stats"], "uebersprungen": plan["skipped"][:30], "moegliche": plan["possible"][:30],
+                  "konten": acc["files"], "ohne_konto": acc["missing"]}
         names: dict[str, int] = {}
         for rec in plan["add"]:
             label = rec["category"][5:] if str(rec.get("category", "")).startswith("name:") else store.categories.get(rec.get("category"), {}).get("name", "Posten" if rec.get("item") else "?")
@@ -732,8 +949,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         result["kategorien"] = dict(sorted(names.items(), key=lambda kv: -kv[1]))
         if not dry_run:
             files = bk.import_files(payload.get("statements"))
-            store.apply_import(plan["add"], plan["remove"], plan["stats"], plan["skipped"], dt_util.now().isoformat(timespec="minutes"), files, plan["possible"])
+            store.apply_import(plan["add"], plan["remove"], plan["stats"], plan["skipped"], dt_util.now().isoformat(timespec="minutes"), files, plan["possible"],
+                               plan.get("assign"))
             result["dateien"] = [f["name"] for f in files]
+            if payload.get("skipped_files"):
+                result["dateien_uebersprungen"] = payload["skipped_files"][:20]
             result["protokoll_id"] = store.import_log()[-1]["id"]
             with_balance = [s for s in payload.get("statements", []) if s.get("endsaldo") is not None]
             if with_balance:  # CSV-Importe haben keinen Saldo und ändern die Lückenprüfung nicht
@@ -791,7 +1011,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         store.update_depot(d.pop("id"), **d)
 
     def add_position(call):
-        return {"id": store.add_position(**dict(call.data))}
+        d = dict(call.data)
+        units, price, when = d.pop("units", None), d.pop("buy_price", None), d.pop("buy_date", None)
+        if units is not None and price is None:
+            raise HomeAssistantError("Für den Bestand wird der Kaufkurs gebraucht (buy_price)")
+        if units is None and (price is not None or when is not None):
+            raise HomeAssistantError("Kaufkurs und Kaufdatum gehören zu einem Bestand (units)")
+        if d.get("depot") and d["depot"] not in store.depots:
+            raise KeyError(f"Depot {d['depot']} unbekannt")
+        pid = store.add_position(**d)
+        if units is not None:  # erste Kaufbuchung für den vorhandenen Bestand
+            store.add_transaction(position=pid, date=when or dt_util.now().date().isoformat(), side="buy", units=units, price=price,
+                                  fees=0.0, note="Anfangsbestand bei Anlage der Position")
+        return {"id": pid}
 
     def update_position(call):
         d = dict(call.data)
@@ -804,6 +1036,107 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     def add_transaction(call):
         return {"id": store.add_transaction(**dict(call.data))}
+
+    def add_distribution(call):
+        d = dict(call.data)
+        try:
+            return {"id": store.add_distribution(d["position"], d["date"], round(d["amount"], 2), d.get("tax"), d.get("note", ""))}
+        except KeyError as err:
+            raise HomeAssistantError(str(err.args[0])) from None
+
+    def delete_distribution(call):
+        try:
+            store.delete_distribution(call.data["position"], call.data["id"])
+        except KeyError as err:
+            raise HomeAssistantError(str(err.args[0])) from None
+
+    def get_position_history(call):
+        pid = call.data["position"]
+        if pid not in store.positions:
+            raise HomeAssistantError(f"Position {pid} unbekannt")
+        txs = [{**t, "id": tid} for tid, t in store.transactions.items() if t.get("position") == pid]
+        prices = store.prices.get(pid) or {}
+        last = prices[max(prices)] if prices else None
+        ret = depot.portfolio_return({pid: store.positions[pid]}, txs, {pid: prices})["positions"]
+        return {"position": pid, "name": store.positions[pid].get("name"), "last_price": last, "last_price_date": max(prices) if prices else None,
+                "rendite": ret[0] if ret else None, "verfahren": depot.cost_methods(txs, last), **depot.position_history(txs, store.positions[pid].get("distributions"), last)}
+
+    def get_depot_history(call):
+        pid = call.data.get("position")
+        if pid and pid not in store.positions:
+            raise HomeAssistantError(f"Position {pid} unbekannt")
+        return {"years": depot.yearly_history(store.positions, list(store.transactions.values()), store.prices, dt_util.now().date(), pid)}
+
+    def suggest_fixed_items(call):
+        return {"vorschlaege": recurring.detect(store.bookings, store.rules, dt_util.now().date(), posten=store.items)}
+
+    def get_item_alerts(call):
+        return {"hinweise": recurring.alerts(store.items, store.bookings, dt_util.now().date())}
+
+    def set_budget(call):
+        cid = call.data["category"]
+        cat = store.categories.get(cid)
+        if cat is None:
+            raise HomeAssistantError(f"Kategorie {cid} unbekannt")
+        amount = round(call.data["amount"], 2)
+        if amount == 0:
+            store.update_category(cid, budget=None, budget_carry=False, budget_from=None)
+            return
+        if cat.get("direction") == "income":
+            raise HomeAssistantError("Für Einnahme-Kategorien gibt es kein Budget")
+        start = call.data.get("from") or cat.get("budget_from") or dt_util.now().strftime("%Y-%m")
+        store.update_category(cid, budget=amount, budget_carry=bool(call.data.get("carry", cat.get("budget_carry", False))), budget_from=start)
+
+    def get_budgets(call):
+        ym = call.data.get("month") or dt_util.now().strftime("%Y-%m")
+        spend = bk.spending_by_category_month(store.bookings, store.categories)
+        return {"month": ym, "budgets": budget.status(store.categories, spend, ym)}
+
+    def get_outlook(call):
+        today = dt_util.now().date()
+        ym = call.data.get("month") or today.strftime("%Y-%m")
+        spend = bk.spending_by_category_month(store.bookings, store.categories)
+        return {"calendar": outlook.calendar_month(store.items, store.categories, store.bookings, ym, today),
+                "forecast": outlook.forecast(store.items, store.categories, store.bookings, ym, today),
+                "outliers": outlook.outliers(store.categories, spend, ym)}
+
+    def get_year_analysis(call):
+        today = dt_util.now().date()
+        return yearreport.analysis(store.bookings, store.categories, call.data.get("year") or today.year, today)
+
+    def set_tax_relevant(call):
+        b = store.bookings.get(call.data["id"])
+        if b is None:
+            raise HomeAssistantError(f"Umsatz {call.data['id']} unbekannt")
+        if call.data["value"]:
+            b["tax_relevant"] = True
+        else:
+            b.pop("tax_relevant", None)
+        store.save()
+
+    def export_tax_year(call):
+        text = yearreport.tax_csv(store.bookings, store.categories, store.items, call.data["year"])
+        return {"year": call.data["year"], "filename": f"finanzcheck_steuerrelevant_{call.data['year']}.csv", "csv": text, "rows": max(len(text.splitlines()) - 1, 0)}
+
+    def get_allocation(call):
+        pf = depot.portfolio(store.positions, list(store.transactions.values()), store.prices, store.depots)
+        rows = pf["positions"]
+        return {**depot.allocation(rows, store.depots), "alerts": depot.price_alerts(rows)}
+
+    def get_benchmark(call):
+        """Vergleich der Rendite des Depots mit einem Vergleichswert (T-076): irgendeine Position mit Kursen, z. B. ein Welt-ETF auf der Watchlist."""
+        pid = call.data["position"]
+        if pid not in store.positions:
+            raise HomeAssistantError(f"Position {pid} unbekannt")
+        txs = list(store.transactions.values())
+        first = call.data.get("from") or min((t["date"] for t in txs), default=None)
+        res = depot.portfolio_return(store.positions, txs, store.prices)
+        return {"position": store.positions[pid]["name"], **depot.benchmark(store.prices.get(pid, {}), first, res.get("total_irr_prozent")),
+                "complete": res.get("complete")}
+
+    def get_returns(call):
+        res = depot.portfolio_return(store.positions, list(store.transactions.values()), store.prices)
+        return {"stand": dt_util.now().date().isoformat(), **res}
 
     def update_transaction(call):
         d = dict(call.data)
@@ -856,11 +1189,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     def _run(upto: date) -> int:
         new = depot.generate(store.plans, list(store.transactions.values()), store.prices, upto)
+        store.apply_account_rates(upto)
         return store.add_generated(new)
 
     handlers = {
         "add_category": (add_category, SupportsResponse.OPTIONAL),
         "update_category": (update_category, SupportsResponse.NONE),
+        "delete_category": (delete_category, SupportsResponse.NONE),
+        "merge_categories": (merge_categories, SupportsResponse.OPTIONAL),
         "add_item": (add_item, SupportsResponse.OPTIONAL),
         "update_item": (update_item, SupportsResponse.NONE),
         "set_amount": (set_amount, SupportsResponse.NONE),
@@ -873,6 +1209,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "update_position": (update_position, SupportsResponse.NONE),
         "set_price": (set_price, SupportsResponse.NONE),
         "add_transaction": (add_transaction, SupportsResponse.OPTIONAL),
+        "add_distribution": (add_distribution, SupportsResponse.OPTIONAL),
+        "delete_distribution": (delete_distribution, SupportsResponse.NONE),
+        "get_position_history": (get_position_history, SupportsResponse.ONLY),
+        "get_benchmark": (get_benchmark, SupportsResponse.ONLY),
+        "get_returns": (get_returns, SupportsResponse.ONLY),
+        "get_allocation": (get_allocation, SupportsResponse.ONLY),
+        "get_year_analysis": (get_year_analysis, SupportsResponse.ONLY),
+        "set_tax_relevant": (set_tax_relevant, SupportsResponse.NONE),
+        "export_tax_year": (export_tax_year, SupportsResponse.ONLY),
+        "get_outlook": (get_outlook, SupportsResponse.ONLY),
+        "set_budget": (set_budget, SupportsResponse.NONE),
+        "get_budgets": (get_budgets, SupportsResponse.ONLY),
+        "suggest_fixed_items": (suggest_fixed_items, SupportsResponse.ONLY),
+        "get_item_alerts": (get_item_alerts, SupportsResponse.ONLY),
+        "get_depot_history": (get_depot_history, SupportsResponse.ONLY),
         "update_transaction": (update_transaction, SupportsResponse.NONE),
         "delete_transaction": (delete_transaction, SupportsResponse.NONE),
         "add_plan": (add_plan, SupportsResponse.OPTIONAL),
@@ -892,10 +1243,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "delete_booking": (delete_booking, SupportsResponse.NONE),
         "undo_import": (undo_import, SupportsResponse.ONLY),
         "forget_deleted_bookings": (forget_deleted_bookings, SupportsResponse.ONLY),
+        "split_booking": (split_booking, SupportsResponse.OPTIONAL),
+        "unsplit_booking": (unsplit_booking, SupportsResponse.NONE),
         "add_rule": (add_rule, SupportsResponse.OPTIONAL),
         "update_rule": (update_rule, SupportsResponse.NONE),
         "delete_rule": (delete_rule, SupportsResponse.NONE),
         "suggest_rule": (suggest_rule, SupportsResponse.ONLY),
+        "suggest_categories": (suggest_categories, SupportsResponse.ONLY),
+        "set_learn_threshold": (set_learn_threshold, SupportsResponse.NONE),
+        "set_default_account": (set_default_account, SupportsResponse.NONE),
+        "add_partial_payment": (add_partial_payment, SupportsResponse.OPTIONAL),
+        "undo_partial_payment": (undo_partial_payment, SupportsResponse.OPTIONAL),
+        "assign_booking_account": (assign_booking_account, SupportsResponse.OPTIONAL),
         "move_rule": (move_rule, SupportsResponse.OPTIONAL),
         "rename_csv_profile": (rename_csv_profile, SupportsResponse.NONE),
         "delete_csv_profile": (delete_csv_profile, SupportsResponse.NONE),

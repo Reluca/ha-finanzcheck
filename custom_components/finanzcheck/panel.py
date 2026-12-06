@@ -22,7 +22,7 @@ from homeassistant.helpers.http import KEY_HASS, HomeAssistantView
 from homeassistant.requirements import async_process_requirements
 from homeassistant.util import dt as dt_util
 
-from . import bankstatement, bookings, csvimport, dataexport, paneldata, restore
+from . import bankstatement, bookings, cryptobak, csvimport, dataexport, paneldata, restore, structured
 from .const import DOMAIN, PANEL_VERSION, currency, user_allowed
 
 PANEL_PATH = "finanzcheck"
@@ -155,6 +155,26 @@ def _process_upload(files: list[tuple[str, bytes]], path: str, last: dict | None
     return result
 
 
+def _process_structured(files: list[tuple[str, bytes]], path: str) -> dict:
+    """Läuft im Executor: CAMT.053-/MT940-Dateien lesen, streng prüfen, Importdatei schreiben (ergänzt eine vorhandene)."""
+    existing = None
+    if os.path.exists(path):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                existing = json.load(fh)
+        except ValueError:
+            existing = None
+    result = structured.build_import(files, existing)
+    payload = result.pop("payload")
+    if payload is not None:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, ensure_ascii=False, indent=1)
+    result["written"] = payload is not None
+    result["structured"] = True
+    return result
+
+
 def _process_csv(files: list[tuple[str, bytes]], path: str, mapping: dict | None, preview: bool, profiles: list) -> dict:
     """Läuft im Executor: CSV-Dateien lesen und prüfen; ohne Vorschau die Importdatei schreiben (ergänzt eine vorhandene)."""
     existing = None
@@ -211,6 +231,12 @@ class UploadView(HomeAssistantView):
             return self.json({"ok": False, "error": "Bitte entweder nur PDF-Dateien oder nur CSV-Dateien hochladen"}, HTTPStatus.BAD_REQUEST)
         runtime = _runtime(hass)
         path = hass.config.path("finanzcheck_import", "bookings.json")
+        if not any(is_pdf) and structured.is_structured(files):
+            try:
+                result = await hass.async_add_executor_job(_process_structured, files, path)
+            except Exception as err:  # noqa: BLE001
+                return self.json({"ok": False, "error": f"Datei konnte nicht gelesen werden ({type(err).__name__})"}, HTTPStatus.UNPROCESSABLE_ENTITY)
+            return self.json({"ok": result["written"], **result}, HTTPStatus.OK if result["written"] else HTTPStatus.UNPROCESSABLE_ENTITY)
         if not all(is_pdf):
             if any(len(data) > 10 * 1024 * 1024 for _, data in files):
                 return self.json({"ok": False, "error": "CSV-Datei zu groß (mehr als 10 MB)"}, HTTPStatus.BAD_REQUEST)
@@ -266,6 +292,33 @@ class ExportView(HomeAssistantView):
         )
 
 
+    async def post(self, request: Any) -> Any:
+        """Verschlüsselter Export (.fcbak, T-013): Passwort im JSON-Body (nicht in der URL), mindestens 8 Zeichen, wird nicht gespeichert."""
+        from aiohttp import web
+
+        hass: HomeAssistant = request.app[KEY_HASS]
+        if not user_allowed(hass, request.get("hass_user")):
+            return self.json({"ok": False, "error": "Nicht freigegeben"}, HTTPStatus.FORBIDDEN)
+        try:
+            password = (await request.json()).get("password")
+        except Exception:  # noqa: BLE001
+            return self.json({"ok": False, "error": "Passwort fehlt"}, HTTPStatus.BAD_REQUEST)
+        now = dt_util.now()
+        store = _runtime(hass).store
+
+        def _build() -> bytes:
+            return cryptobak.encrypt(dataexport.build_zip(store.export_dict(), now.isoformat(timespec="seconds"), PANEL_VERSION), password)
+
+        try:
+            body = await hass.async_add_executor_job(_build)
+        except cryptobak.CryptoError as err:
+            return self.json({"ok": False, "error": str(err)}, HTTPStatus.BAD_REQUEST)
+        except Exception as err:  # noqa: BLE001
+            return self.json({"ok": False, "error": f"Verschlüsselung fehlgeschlagen ({type(err).__name__})"}, HTTPStatus.INTERNAL_SERVER_ERROR)
+        return web.Response(body=body, content_type="application/octet-stream",
+                            headers={"Content-Disposition": f'attachment; filename="finanzcheck_export_{now.date().isoformat()}.fcbak"', "Cache-Control": "no-store"})
+
+
 class RestoreView(HomeAssistantView):
     """Daten aus einem FinanzCheck-Export wiederherstellen (T-042): zuerst Probelauf (Standard), mit apply=1 anwenden."""
 
@@ -280,6 +333,7 @@ class RestoreView(HomeAssistantView):
             return self.json({"ok": False, "error": "Nicht freigegeben"}, HTTPStatus.FORBIDDEN)
         raw: bytes | None = None
         apply = False
+        password = ""
         try:
             reader = await request.multipart()
             while (part := await reader.next()) is not None:
@@ -287,11 +341,20 @@ class RestoreView(HomeAssistantView):
                     raw = bytes(await part.read(decode=False))
                 elif part.name == "apply":
                     apply = (await part.text())[:5] == "1"
+                elif part.name == "password":
+                    password = (await part.text())[:500]
         except Exception:  # noqa: BLE001
             return self.json({"ok": False, "error": "Der Upload konnte nicht gelesen werden"}, HTTPStatus.BAD_REQUEST)
         if not raw:
             return self.json({"ok": False, "error": "Keine Datei erhalten"}, HTTPStatus.BAD_REQUEST)
         store = _runtime(hass).store
+        if cryptobak.is_encrypted(raw):
+            if not password:
+                return self.json({"ok": False, "password_required": True, "error": "Diese Sicherung ist verschlüsselt, bitte das Passwort eingeben"}, HTTPStatus.UNPROCESSABLE_ENTITY)
+            try:
+                raw = await hass.async_add_executor_job(cryptobak.decrypt, raw, password)
+            except cryptobak.CryptoError as err:
+                return self.json({"ok": False, "password_required": True, "error": str(err)}, HTTPStatus.UNPROCESSABLE_ENTITY)
         try:
             export = await hass.async_add_executor_job(restore.read_export, raw)
         except restore.RestoreError as err:

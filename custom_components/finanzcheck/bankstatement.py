@@ -243,6 +243,9 @@ UNKNOWN_LAYOUT = (
 )
 
 
+UNKNOWN_LAYOUT_SHORT = "kein bekanntes Kontoauszug-Layout"
+
+
 def parse_any(text: str) -> tuple[str | None, Statement]:
     """Layout erkennen und lesen. (Kennung, Auszug); Kennung None, wenn kein bekanntes Layout passt."""
     for key, _name, detect, parse in LAYOUTS:
@@ -281,19 +284,25 @@ def build_import(
     """Auszüge (Name, Text) prüfen und zu einer Importdatei zusammenführen.
 
     Streng: Jeder Auszug muss auf den Cent aufgehen, mehrere müssen lückenlos aufeinander folgen. Bei Problemen wird
-    nichts zusammengeführt (payload None). `last` ({"date", "closing"}) ist der zuletzt importierte Auszug und erzeugt
+    nichts zusammengeführt (payload None). Dateien, die gar kein bekanntes Kontoauszug-Layout haben, werden dagegen übersprungen und in `skipped`
+    gemeldet (T-087); die übrigen Dateien laufen normal durch. Sind alle Dateien unlesbar, bleibt es bei der Ablehnung. `last` ({"date", "closing"}) ist der zuletzt importierte Auszug und erzeugt
     nur Hinweise (Lücke bei einem fehlenden Monat). `existing` ist eine noch nicht importierte Importdatei und wird ergänzt.
     """
     problems: list[str] = []
     hinweise: list[str] = []
     parsed: list[tuple[str, Statement]] = []
+    skipped: list[dict[str, str]] = []
     for name, text in files:
         layout, st = parse_any(text)
         if layout is None or not st.bookings or not st.opening_date or not st.closing_date:
-            problems.append(f"{name}: {UNKNOWN_LAYOUT}")
+            skipped.append({"datei": name, "grund": UNKNOWN_LAYOUT_SHORT})
             continue
         st.layout = layout
         parsed.append((name, st))
+    if skipped and not parsed:
+        problems += [f"{s['datei']}: {UNKNOWN_LAYOUT}" for s in skipped]
+    else:
+        hinweise += [f"{s['datei']}: übersprungen ({s['grund']})" for s in skipped]
     parsed.sort(key=lambda x: x[1].opening_date)
     reports: list[dict[str, Any]] = []
     bookings: list[dict[str, Any]] = []
@@ -313,7 +322,7 @@ def build_import(
                 hinweise.append(f"{name}: Zwischen dem zuletzt importierten Auszug (bis {last['date']}) und diesem (ab {st.opening_date}) fehlt vermutlich ein Auszug")
         reports.append({"datei": name, "von": st.opening_date, "bis": st.closing_date, "anzahl": len(st.bookings),
                         "anfangssaldo": st.opening, "endsaldo": st.closing, "saldo_ok": ok, "anschluss_ok": chain, "layout": st.layout})
-        bookings.extend(st.bookings)
+        bookings.extend({**x, "datei": name} for x in st.bookings)
         prev = st
     assign_unique_keys(bookings)
     payload = None
@@ -327,4 +336,6 @@ def build_import(
             "statements": [r for r in old_statements if r.get("datei") not in known] + reports,
             "bookings": [b for b in old_bookings if b["key"] not in have] + bookings,
         }
-    return {"statements": reports, "problems": problems, "hinweise": hinweise, "new": len(bookings), "payload": payload}
+        if skipped:
+            payload["skipped_files"] = skipped
+    return {"statements": reports, "problems": problems, "hinweise": hinweise, "skipped": skipped, "new": len(bookings), "payload": payload}

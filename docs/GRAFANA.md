@@ -32,6 +32,9 @@ Fortgeschrittene; das Panel und das HA-Dashboard ([DASHBOARD.md](DASHBOARD.md)) 
 3. **Dashboard importieren:** Grafana → Dashboards → New → **Import** → die JSON-Datei hochladen. Im Feld **MariaDB** die Datenquelle aus Schritt 2 auswählen → Import.
 4. Zeitbereich oben rechts passend wählen (zum Beispiel „Letzte 12 Monate“).
 
+## Weitere Reihen
+Neben den Reihen des Dashboards gibt es weitere Statistik-IDs (Konten je Konto, Depot je Inhaber, laufende Ausgaben je Monat). Eine vollständige Liste steht in [API.md](API.md). Eigene Panels lassen sich mit denselben SQL-Abfragen anlegen (Tabellen `statistics_meta` und `statistics`, Filter `statistic_id LIKE 'finanzcheck:%'`). Die Sensoren der Budget- und Hinweiszähler (`budget_over_count` u. a.) sind **keine** Statistik-Reihen; sie stehen im normalen Zustandsverlauf von Home Assistant.
+
 ## Fehlersuche
 
 | Symptom | Ursache und Abhilfe |
