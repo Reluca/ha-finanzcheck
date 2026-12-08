@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.19.0 (Beta)
+## 0.19.0 (Beta), 2026-12-08
 Schwerpunkt: Import komfortabler (mehrere Konten, Umsatz-Exporte, Kontostand) und schnellere Zuordnung. Zum Aktualisieren genügt das Überschreiben des Ordners; das Datenformat bekommt nur neue optionale Felder (Regeln, Steuerjahr), eine Migration ist nicht nötig, das alte Steuer-Häkchen wird beim ersten Laden übernommen.
 
 - **Konto für mehrere Auszüge gemeinsam zuweisen (T-103):** Im Prüffenster Dateien markieren und mit einem Klick einem Konto zuweisen.
