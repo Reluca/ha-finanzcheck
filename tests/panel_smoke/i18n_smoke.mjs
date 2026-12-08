@@ -46,9 +46,25 @@ const el = new Cls();
 const sent = [];
 el._hass = { language: "en", locale: { language: "en" }, fetchWithAuth: async () => ({ ok: true, status: 200, blob: async () => ({}), json: async () => ({ ok: true }) }), callWS: async (m) => { sent.push(m); return m.type === "finanzcheck/data" ? data : { id: "x1", report: {}, geaendert: 0, geprueft: 0, angelegt: 0, vorhanden: 0 }; } };
 await el.load();
+// Steuerjahr (T-115): Auswertung aus make_data.py (<daten>.tax.json) als Antwort des Dienstes
+const taxFile = dataPath + ".tax.json";
+if (fs.existsSync(taxFile)) {
+  const taxRep = JSON.parse(fs.readFileSync(taxFile, "utf-8")), keepTax = el._hass.callWS;
+  el._hass.callWS = async (m) => (m.service === "get_tax_report" ? { response: taxRep } : m.service === "export_tax_year" ? { response: { rows: 0 } } : keepTax(m));
+  el._taxYear = 2026; await el.taxFetch();
+}
 
 // 1. Alle Reiter und Filter
-for (const tab of ["overview", "month", "bookings", "items", "depot", "accounts", "import", "tools"]) { el._tab = tab; el.render(); }
+for (const tab of ["overview", "month", "bookings", "tax", "items", "depot", "accounts", "import", "tools"]) { el._tab = tab; el.render(); }
+// Steuerjahr: Reiter mit Daten, Dialoge, Formulare
+{
+  el._tab = "tax"; el.render();
+  el.do_tax_types(); el.do_tax_links(); el.do_tax_type_new(); el.do_tax_type_edit("health"); el.do_tax_link_new(); el.do_tax_link_edit("item:i_barm"); el.do_tax_link_edit("category:c_sonst");
+  const bid = Object.keys(el._data.bookings)[0]; el.do_tax_booking(bid); el.do_booking_tax(bid);
+  for (const id of Object.keys(el._data.bookings)) el.do_tax_booking(id);
+  await el.do_tax_export("pdf"); await el.do_tax_export("csv");
+  el.shadowRoot.querySelectorAll(".overlay").forEach((o) => o.remove());
+}
 el._tab = "bookings";
 for (const f of ["all", "open", "variable", "fixed", "transfer", "income", "manual"]) { el._bfilter = f; el.render(); }
 el._showArchived = true; for (const tab of ["items", "depot", "accounts"]) { el._tab = tab; el.render(); } el._showArchived = false;
@@ -60,7 +76,7 @@ const steps = ["Kategorien anlegen (Starterpaket oder eigene)", "Konten mit aktu
 for (const o of [{ empty: true, demo: false, dismissed: false }, { empty: false, demo: false, dismissed: false }, { empty: false, demo: true, dismissed: false }, { empty: false, demo: false, dismissed: true }]) {
   D.onboarding = { ...o, steps, starter_count: 25 }; for (const tab of ["overview", "tools", "import", "bookings"]) { el._tab = tab; el.render(); }
 }
-if (emptyPath) { const keep = el._data; el._data = JSON.parse(fs.readFileSync(emptyPath, "utf-8")); for (const tab of ["overview", "month", "bookings", "items", "depot", "accounts", "import", "tools"]) { el._tab = tab; el.render(); } el._data = keep; }
+if (emptyPath) { const keep = el._data; el._data = JSON.parse(fs.readFileSync(emptyPath, "utf-8")); for (const tab of ["overview", "month", "bookings", "tax", "items", "depot", "accounts", "import", "tools"]) { el._tab = tab; el.render(); } el._data = keep; }
 el._data = D; el._tab = "overview"; el.render();
 // Importprotokoll, Rückgängig-Vorschau, gemerkte gelöschte Umsätze
 {
@@ -201,6 +217,20 @@ el._data = D; el._tab = "overview"; el.render();
     if (!ok.includes("3 new bookings imported") || !ok.includes("Import details")) { console.log("FEHLT: Import erfolgreich"); process.exitCode = 1; }
     el.shadowRoot.querySelectorAll(".overlay").forEach((o) => o.remove()); el.call = keepCall;
   }
+  // Wertpapierabrechnung importieren (T-136): Probelauf, Erfolgsfenster, Ablehnung
+  {
+    const keepCall = el.call;
+    const row = (status, extra = {}) => ({ status, datei: "a.pdf", depot_nr: "12345678", depot_name: "Depot A", ud: "01", isin: "DE0000000001", name: "Fonds X", position_name: "Fonds X", date: "2026-10-05", art: "Anlage", side: "buy",
+      units: 1.5, price: 100, amount: 150, surcharge: null, fee_included: 0, note: "Kauf", reason: "", ...extra });
+    const dry = { dry_run: true, neu: 2, vorhanden: 1, doppelt: 1, depot_unbekannt: 0, position_fehlt: 0, positionen_neu: 1, wiederanlagen: 1, verkaeufe: 0, hinweise: ["Depot nicht angelegt, nichts importiert für Depotnummer: 99999999. Bitte zuerst das Depot mit dieser Nummer anlegen."],
+      tabelle: [row("neu", { position_new: true }), row("neu", { art: "Wiederanlage", tax_info: { steuern: 12.5 }, fee_included: 5 }), row("vorhanden", { reason: "gleiche Buchung vorhanden (Datum weicht um 2 Tage ab)" }), row("doppelt", { reason: "Dieselbe Buchung steht schon in einer anderen Datei dieses Uploads" })],
+      abgleich: [{ depot_name: "Depot A", ud: "01", isin: "DE0000000001", name: "Fonds X", date: "2026-10-05", laut_abrechnung: 3, in_finanzcheck: 3, ok: true }, { depot_name: "Depot A", ud: "02", isin: "DE0000000002", name: "Fonds Y", date: "2026-10-05", laut_abrechnung: 3, in_finanzcheck: 2, ok: false }] };
+    el._dp = { skipped: [{ datei: "q.pdf", grund: "Das ist ein Auszug oder eine Bestandsübersicht, keine Wertpapierabrechnung (nichts importiert)" }], doppelt: [{ datei: "a (1).pdf", gleich: "a.pdf" }], create: true }; el._dpOwn = true;
+    el.call = async () => dry; await el.renderDepotDry();
+    ctx.confirm = () => true; el.call = async () => ({ ...dry, dry_run: false }); await el.do_depot_import_real(); ctx.confirm = () => false;
+    await el.depotUploadFiles([{ name: "x.txt" }]);
+    el.shadowRoot.querySelectorAll(".overlay").forEach((o) => o.remove()); el.call = keepCall;
+  }
   // Frühere Umsätze einem neuen Posten zuordnen (T-092)
   {
     const keepCall = el.call; const sentCalls = [];
@@ -250,15 +280,18 @@ el._data = D; el._tab = "overview"; el.render();
     skipped: [{ date: "2026-11-02", amount: -12.5, text: "", reason: "bereits vorhanden (gleiche Kennung)" }, { date: "2026-11-03", amount: -3, text: "", reason: "von dir gelöscht" }, { date: "2026-11-04", amount: -4, text: "", reason: "bereits vorhanden (gleicher Umsatz)" }] };
   e1.files = [{ name: "Auszug_10.pdf", format: "pdf", layout: "sparkasse", von: "2026-10-01", bis: "2026-10-31", anzahl: 12 }, { name: "umsatz.csv", format: "csv", layout: "", von: "2026-11-01", bis: "2026-11-30", anzahl: 4 },
     { name: "alt.pdf", format: "pdf", layout: "vr", von: null, bis: null, anzahl: null }, { name: "x", format: "", layout: "", von: null, bis: null, anzahl: null }];
-  D.import_log = [e1, { ...e1, id: "i2", undone: "2026-12-03T11:00", skipped: [] }, { ...e1, id: "i3", files: undefined }]; D.deleted_count = 2;
+  const e4 = { id: "i4", kind: "depot", time: "2026-12-03T12:00", added: 5, merged: 0, stats: { vorhanden: 2, doppelt: 1, positionen_neu: 1, wiederanlagen: 2, verkaeufe: 1 }, files: [{ name: "Abrechnung 1.pdf", format: "pdf", layout: "depot", anzahl: 5 }] };
+  D.import_log = [e1, { ...e1, id: "i2", undone: "2026-12-03T11:00", skipped: [] }, { ...e1, id: "i3", files: undefined }, e4]; D.deleted_count = 2;
   el._tab = "tools"; el.render();
-  el.do_import_log_view("i1"); el.do_import_log_view("i2"); el.do_import_log_view("i3");
+  el.do_import_log_view("i1"); el.do_import_log_view("i2"); el.do_import_log_view("i3"); el.do_import_log_view("i4");
   el.call = async () => ({ entfernt: 12, bearbeitet: 2, verbucht: 1, manuell_wiederhergestellt: 1, vergessen: 2, dry_run: true });
   await el.do_import_undo("i1");
   el.call = async () => ({ entfernt: 5, manuell_wiederhergestellt: 0, dry_run: true });
   await el.do_import_undo("i1");
+  el.call = async () => ({ entfernt: 5, positionen_entfernt: 1, positionen_behalten: 1, depot: 1, dry_run: true });
+  await el.do_import_undo("i4");
   globalThis.confirm = () => true; await el.do_import_undo_go("i1"); await el.do_forget_deleted(); globalThis.confirm = () => false;
-  ["dorfladen", "Lohn", "Miete", "Lebensmittel", "Freizeit", "Reisen", "Fonds X", "Strom", "Netflix", "Versicherung", "MyBank", "Shop · x", "colA · colB · colC · colD · colE · colF …"].forEach((t) => dataStrings.add(t)); // Beispiel-Daten des Tests, keine Oberflächentexte
+  ["dorfladen", "Lohn", "Miete", "Lebensmittel", "Freizeit", "Reisen", "Fonds X", "Fonds Y", "Strom", "Netflix", "Versicherung", "MyBank", "Shop · x", "colA · colB · colC · colD · colE · colF …"].forEach((t) => dataStrings.add(t)); // Beispiel-Daten des Tests, keine Oberflächentexte
   D.csv_profiles = [{ id: "ab12cd34", name: "MyBank", columns: ["colA", "colB", "colC", "colD", "colE", "colF", "colG"], used: "2026-12-04" }, { id: "ef56", name: "", columns: [], used: null }];
   el._tab = "tools"; el.render();
   el.do_csvprof_rename("ab12cd34"); el.shadowRoot.querySelectorAll(".overlay").forEach((o) => o.remove());
@@ -298,6 +331,29 @@ el._data = D; el._tab = "overview"; el.render();
     D.bookings[bid2] = keep2; el.render();
   }
 }
+// Sammelabbuchung aufteilen (T-142): Vorschau-Dialog mit Vertragsnummer und Posten je Teil
+{
+  const cid = Object.keys(D.bookings).find((k) => D.bookings[k].collective && D.bookings[k].collective.ok);
+  if (cid) {
+    const keepW = el._hass.callWS, cat0 = Object.keys(D.categories)[0], item0 = Object.keys(D.items)[0];
+    el._hass.callWS = async () => ({ response: { parts: [{ contract: "1.2345678.90", period: "11/2026", amount: -319.69, item: item0, category: cat0, note: "1.2345678.90 11/2026" }, { contract: "3.9876543.21", period: "11/2026", amount: -1438.01, item: null, category: null, note: "3.9876543.21 11/2026" }], total: -1757.7, n: 2 } });
+    await el.do_booking_collective(cid);
+    D.bookings[cid].item = item0; await el.do_booking_collective(cid); D.bookings[cid].item = null;  // mit Fixposten: Hinweis zum Ersetzen
+    el._hass.callWS = keepW;
+  }
+}
+// Abgelaufenes Vertragsende (T-140): Reiter Posten mit Hinweis, Rückfrage, Hinweis-Fenster, Formular mit unlesbarem Datum
+{
+  const keepW = el._hass.callWS, keepCall = el.call, fit = Object.keys(D.items).find((k) => D.items[k].name === "Fitness Muster");
+  if (fit) {
+    el._tab = "items"; el.render();
+    ctx.confirm = () => true; el.call = async () => ({}); await el.do_ce_end(fit); await el.do_ce_ignore(fit); ctx.confirm = () => false;
+    el._hass.callWS = async (m) => ({ response: m.service === "get_item_alerts" ? { hinweise: [{ kind: "contract_expired", item: fit, name: "Fitness Muster", contract_end: "2026-09-15", end_month: "2026-09" }] } : { vorschlaege: [] } });
+    await el.do_recurring_open();
+    el._hass.callWS = keepW; el.call = keepCall;
+    const keepEx = D.items[fit].extra; D.items[fit].extra = { contract_end: "31.02.2026", contract_end_auto: "2026-09-15" }; el.do_item_edit(fit); D.items[fit].extra = keepEx;
+  }
+}
 // Kurs-Hinweis (fehlend, veraltet, letzter Abruf ohne Kurs)
 {
   const ids2 = Object.keys(D.positions || {}), pid = ids2[0] || "p1", other = ids2[1] || pid;
@@ -310,7 +366,7 @@ el._data = D; el._tab = "overview"; el.render();
 // 2. Alle Aktionen (öffnen Formulare, Dialoge, Meldungen) mit allen plausiblen Kennungen durchprobieren
 el.call = async (service, d) => { sent.push([service, d]); return { id: "x1", report: {}, geaendert: 1, geprueft: 2, angelegt: 3, vorhanden: 1, neu: 1, count: 2, first: "2026-11-01", last: "2026-11-30", skipped: 0, headers: ["Datum", "Kurs"], date_col: 0, price_col: 1, beispiele: [["2026-11-30", 1.5]], dry_run: true, ok: true, statements: [], hinweise: [], problems: [] }; };
 const ids = ["", ...["categories", "items", "depots", "positions", "transactions", "plans", "accounts", "bookings", "rules"].map((k) => Object.keys(D[k] || {})[0]).filter(Boolean)];
-const skipActions = new Set(["do_upload_pdf", "do_price_csv"]);
+const skipActions = new Set(["do_upload_pdf", "do_price_csv", "do_depot_upload"]);
 const neverRan = [];
 for (const name of Object.getOwnPropertyNames(Cls.prototype).filter((n) => n.startsWith("do_") && !skipActions.has(n))) {
   let ran = false;

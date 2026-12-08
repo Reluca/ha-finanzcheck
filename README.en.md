@@ -58,30 +58,16 @@ All images show invented data (demo or test data, no real accounts or transactio
 
 | | |
 |---|---|
-| ![Overview](docs/images/overview.png)<br>**Overview** with totals, net worth history and portfolio | ![Month](docs/images/month.png)<br>**Month:** plan and actual per item |
-| ![Bookings](docs/images/bookings.png)<br>**Bookings** with categories and sorting | ![Items](docs/images/items.png)<br>**Items** and categories |
-| ![Portfolio](docs/images/depot.png)<br>**Portfolio** with positions, gain/loss by FIFO | ![Accounts](docs/images/accounts.png)<br>**Accounts** with history |
-| ![Welcome](docs/images/welcome.png)<br>**Welcome card** on an empty installation | ![CSV import](docs/images/csv-mapping.png)<br>**CSV import:** map the columns |
-| ![Prices via CSV](docs/images/csv-prices.png)<br>**Prices via CSV** with dry run | ![Options](docs/images/options.png)<br>**Options** of the integration |
-| ![Guided setup](docs/images/wizard.png)<br>**Guided setup** (step by step) | ![Import](docs/images/import.png)<br>**Import:** bank statement, import log, prices |
-| ![Settings](docs/images/settings.png)<br>**Settings:** rules, setup, export, maintenance | ![Split a transaction](docs/images/split.png)<br>**Split a transaction** across categories |
-| ![Suggestions](docs/images/learn.png)<br>**Suggestions from assignments** (learned locally) | ![Detect and alerts](docs/images/recurring.png)<br>**Detect & alerts** for fixed items |
-| ![Budgets](docs/images/budgets.png)<br>**Budgets** with traffic light | ![Calendar and forecast](docs/images/outlook.png)<br>**Calendar & forecast** |
-| ![Year analysis](docs/images/year.png)<br>**Year analysis** | ![Returns](docs/images/returns.png)<br>**Returns** and benchmark |
-| ![History](docs/images/position-history.png)<br>**Position history** with return and cost comparison | ![Allocation](docs/images/allocation.png)<br>**Allocation & price alerts** |
-| ![Import with account](docs/images/import-konto.png)<br>**Check a statement** with the account of the transactions | ![Skipped file](docs/images/import-skipped.png)<br>**Unreadable file** is skipped |
-| ![Import successful](docs/images/import-done.png)<br>**Import successful** | ![Choose icon](docs/images/icon-picker.png)<br>**Choose icon** with search |
-| ![Earlier transactions](docs/images/assign-items.png)<br>**Assign earlier transactions** | ![Edit category](docs/images/category-edit.png)<br>**Edit category:** merge, delete |
-| ![Encrypted export](docs/images/export-enc.png)<br>**Encrypted export** | |
+| ![Overview](docs/images/overview.png)<br>**Overview** with totals, net worth history and portfolio | ![Month](docs/images/month.png)<br>**Month:** plan and actual per item with status |
+| ![Bookings](docs/images/bookings.png)<br>**Bookings** with categories and sorting | ![Dashboard](docs/images/dashboard.png)<br>**Dashboard** from the template (see below) |
+| ![Tax year](docs/images/steuerjahr.png)<br>**Tax year:** summary per tax type with share and export | |
 
+More images and workflows (import, settings, budgets, calendar, returns, dialogs) are in the [User manual](docs/MANUAL.md); all images are in [docs/images](docs/images).
 
 ## View in Home Assistant
 - **Sidebar panel:** works right after installation.
 - **Own dashboard:** in the panel under *Settings* → *View in Home Assistant* → *Show dashboard template*, copy it and paste it into the raw editor. Only Home Assistant standard cards and the bundled month card, **nothing from HACS needed**. Requirements per card: [DASHBOARD.en.md](docs/DASHBOARD.en.md).
 - **Grafana (optional):** ready-made file [`grafana/FinanzCheck-Grafana.json`](grafana/FinanzCheck-Grafana.json); needs Grafana and MariaDB/MySQL as recorder database. Instructions: [GRAFANA.en.md](docs/GRAFANA.en.md).
-
-![Dashboard from the template](docs/images/dashboard.png)
-*Dashboard from the template with month card, entity cards and history charts (demo data).*
 
 ## Documentation
 - [**User manual**](docs/MANUAL.md) – what you can do in which tab with which button, with typical workflows

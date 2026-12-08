@@ -45,6 +45,50 @@ def effective_date(d: date) -> date:
     return d
 
 
+SKIP_NOTES = ("anfangsbestand", "ausschüttung", "ausschuettung", "mit verkauf", "mit kauf", "umschicht")
+
+
+def suggest_plans(transactions: list[dict[str, Any]], plans: dict[str, dict[str, Any]], today: date | None = None) -> list[dict[str, Any]]:
+    """Wiederkehrende Käufe/Verkäufe erkennen (T-109): je Position und Richtung mindestens zwei Buchungen in gleichmäßigem Abstand
+    (monatlich 25 bis 35 Tage, vierteljährlich 80 bis 100, jährlich 350 bis 380) mit ähnlichem Betrag (±5 %, mindestens ±0,50). Nicht gezählt werden
+    Anfangsbestände, Ausschüttungen (Wiederanlage), Umschichtungen (Kauf mit Verkauf) und Buchungen, die ein Plan erzeugt hat; Positionen mit aktivem
+    Plan derselben Richtung bekommen keinen Vorschlag. Schreibt nichts. Ergebnis je Vorschlag: position, kind, rhythm ({"every": n}), amount (Mittel),
+    day (Tag im Monat der letzten Buchung), start (nächster erwarteter Termin), count, last, fehlend (Monate seit der letzten Buchung ohne neue)."""
+    today = today or date.today()
+    planned = {(p["position"], p["kind"]) for p in plans.values() if not p.get("archived") and p.get("rhythm") is not None}
+    by: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for t in transactions:
+        note = (t.get("note") or "").lower()
+        if t.get("plan_id") or any(w in note for w in SKIP_NOTES):
+            continue
+        by.setdefault((t["position"], t["side"]), []).append(t)
+    out: list[dict[str, Any]] = []
+    for (pos, side), txs in by.items():
+        if (pos, side) in planned or len(txs) < 2:
+            continue
+        txs.sort(key=lambda t: t["date"])
+        for sub in (txs, txs[1:]):  # eine erste, deutlich größere Buchung (Übertrag, Depoteröffnung) darf den Rhythmus nicht verhindern
+            if len(sub) < 2:
+                continue
+            days = [date.fromisoformat(t["date"]) for t in sub]
+            gaps = [(b - a).days for a, b in zip(days, days[1:])]
+            amounts = [round(t["units"] * t["price"], 2) for t in sub]
+            mean = sum(amounts) / len(amounts)
+            if not all(abs(a - mean) <= max(0.5, abs(mean) * 0.05) for a in amounts):
+                continue
+            every = next((e for e, lo, hi in ((1, 25, 35), (3, 80, 100), (12, 350, 380)) if all(lo <= g <= hi for g in gaps)), None)
+            if every is None:
+                continue
+            last = days[-1]
+            m = last.month - 1 + every
+            nxt = date(last.year + m // 12, m % 12 + 1, min(last.day, 28))
+            out.append({"position": pos, "kind": side, "rhythm": {"every": every}, "amount": round(mean, 2), "day": last.day, "start": nxt.isoformat(),
+                        "count": len(sub), "last": last.isoformat(), "fehlend": max(0, (today.year - last.year) * 12 + today.month - last.month - every)})
+            break
+    out.sort(key=lambda v: (v["position"], v["kind"]))
+    return out
+
+
 def scheduled_dates(plan: dict[str, Any], upto: date) -> list[date]:
     """Solltermine des Plans bis einschließlich upto (vor Wochenend-Verschiebung)."""
     if plan.get("archived"):

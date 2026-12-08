@@ -36,15 +36,18 @@ const trText = (txt, capture = false) => {
   return m[1] + out + m[3];
 };
 const unesc = (x) => x.replace(/&(amp|lt|gt|quot|#39);/g, (_, e) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" }[e]));
+const NT_ON = "<!--nt-->", NT_OFF = "<!--/nt-->";  // Markierung für Text, der schon in der Anzeigesprache gebaut ist (Klartext der Regeln, T-125)
 const trHtml = (html) => {
-  if (LANG === "de") return html;
-  let skip = false;  // Inhalt von <style> nicht übersetzen
+  if (LANG === "de") return html.includes(NT_ON) ? html.split(NT_ON).join("").split(NT_OFF).join("") : html;
+  let skip = false, raw = false;  // Inhalt von <style> und markierte Stellen nicht übersetzen
   return html.split(/(<[^>]*>)/).map((part, i) => {
     if (i % 2) {
+      if (part === NT_ON) { raw = true; return ""; }
+      if (part === NT_OFF) { raw = false; return ""; }
       if (/^<style\b/i.test(part)) skip = true; else if (/^<\/style>/i.test(part)) skip = false;
-      return part.replace(/\b(title|placeholder|aria-label)="([^"]*)"/g, (_m, a, v) => `${a}="${esc(trText(unesc(v)))}"`);
+      return part.replace(/\b(title|placeholder|aria-label)="([^"]*)"/g, (_m, a, v) => `${a}="${esc(raw ? unesc(v) : trText(unesc(v)))}"`);
     }
-    return skip || !part ? part : esc(trText(unesc(part)));
+    return skip || raw || !part ? part : esc(trText(unesc(part)));
   }).join("");
 };
 const ask = (msg) => confirm(trText(msg));
@@ -304,6 +307,15 @@ const numF = (v, d = 3) => (v === null || v === undefined ? "–" : new Intl.Num
 const pad = (n) => String(n).padStart(2, "0");
 const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
 const ymNow = () => todayIso().slice(0, 7);
+/* Datum aus JJJJ-MM-TT oder TT.MM.JJJJ als JJJJ-MM-TT (sonst ""), für das Datumsfeld Vertragsende (T-140) */
+const isoDay = (v) => {
+  const t = String(v ?? "").trim(); let y, m, d, r;
+  if ((r = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ].*)?$/.exec(t))) [y, m, d] = [r[1], r[2], r[3]];
+  else if ((r = /^(\d{1,2})\.(\d{1,2})\.(\d{4})$/.exec(t))) [y, m, d] = [r[3], r[2], r[1]];
+  else return "";
+  const dt = new Date(Date.UTC(Number(y), Number(m) - 1, Number(d)));
+  return dt.getUTCFullYear() === Number(y) && dt.getUTCMonth() === Number(m) - 1 && dt.getUTCDate() === Number(d) ? `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}` : "";
+};
 const dateDe = (iso) => {
   if (!iso) return "–";
   const [y, m, d] = iso.split("-").map(Number);
@@ -366,13 +378,45 @@ function spark(points) {
   const d = points.map((p, i) => `${i ? "L" : "M"}${(i * 80) / (points.length - 1)},${(20 - ((p.balance - min) / span) * 18).toFixed(1)}`).join(" ");
   return `<svg viewBox="0 0 80 22" width="80" height="22"><path d="${d}" fill="none" stroke="var(--primary-color)" stroke-width="1.5"/></svg>`;
 }
-const table = (cols, rows, sort = null) =>
-  `<div class="scroll"><table><thead><tr>${cols.map((c) => c[2] && sort
+/* Gemeinsame Tabellen-Komponente (T-096/T-120/T-122/T-123): ein Scrollbereich je Tabelle für beide Richtungen mit begrenzter Höhe,
+   fixe Kopfzeile, die waagerechte Leiste liegt am unteren Rand des sichtbaren Ausschnitts. Spaltenklasse "cut" kürzt lange Texte mit
+   Tooltip (voller Text im title). opt.big = Kennung: Knopf „Tabelle groß anzeigen“ (Vollbild im Reiter). */
+/* Regeln (T-124): Suchbereich ("Suchen in") und Richtung einheitlich benennen; fehlende Felder (Regeln aus früheren Versionen) gelten als "beides" und "alle" */
+const RULE_SCOPES = [["both", "Gegenseite und Verwendungszweck"], ["counterparty", "nur Gegenseite"], ["purpose", "nur Verwendungszweck"]];
+const ruleScopeLabel = (s) => (RULE_SCOPES.find((x) => x[0] === s) || RULE_SCOPES[0])[1];
+const ruleScopeChip = (s) => (s === "counterparty" ? '<span class="chip">Gegenseite</span>' : s === "purpose" ? '<span class="chip">Verwendungszweck</span>' : "");
+const ruleDirLabel = (s) => (s === "out" ? "↓ Ausgaben" : s === "in" ? "↑ Einnahmen" : "↕ Alle");
+/* Klartext einer Regel (T-125): ein Satz, in der Anzeigesprache gebaut (Bausteine mit {a}, {b} stehen im englischen Wörterbuch) und mit NT_ON/NT_OFF
+   vor der erneuten Übersetzung geschützt. Der Satz folgt denselben Feldern wie die Prüfung im Server (Suchen in, UND, Ausschluss, Richtung, Rückfall). */
+const TL = (de, vals = {}) => {
+  const t = LANG === "de" ? de : (Object.prototype.hasOwnProperty.call(ENX, de) ? ENX[de] : Object.prototype.hasOwnProperty.call(EN, de) ? EN[de] : de);
+  return t.replace(/\{(\w+)\}/g, (_m, k) => (vals[k] === undefined ? "" : vals[k]));
+};
+const ruleTerms = (pattern) => String(pattern || "").split("|").map((x) => x.trim()).filter(Boolean).map((w) => (LANG === "de" ? `„${w}“` : `“${w}”`));
+const ruleTermsText = (pattern) => ruleTerms(pattern).reduce((a, b) => (a ? TL("{a} oder {b}", { a, b }) : b), "");
+const RULE_SUBJECT = { both: "der Text aus Gegenseite und Verwendungszweck", counterparty: "die Gegenseite", purpose: "der Verwendungszweck" };
+const ruleSubject = (s) => TL(RULE_SUBJECT[RULE_SUBJECT[s] ? s : "both"]);
+const ruleSentence = (r, catName = "", itemName = "") => {
+  const conds = [];
+  if (ruleTerms(r.pattern).length) conds.push(TL("{a} {b} enthält", { a: ruleSubject(r.pattern_in), b: ruleTermsText(r.pattern) }));
+  if (ruleTerms(r.and_pattern).length) conds.push(TL("{a} {b} enthält", { a: ruleSubject(r.and_in), b: ruleTermsText(r.and_pattern) }));
+  if (ruleTerms(r.not_pattern).length) conds.push(TL("{a} nicht {b} enthält", { a: ruleSubject(r.not_in), b: ruleTermsText(r.not_pattern) }));
+  const cond = conds.reduce((a, b) => (a ? TL("{a} und {b}", { a, b }) : b), "");
+  const dir = TL(r.sign === "out" ? "Gilt für Ausgaben" : r.sign === "in" ? "Gilt für Einnahmen" : "Gilt für Ausgaben und Einnahmen");
+  const res = [catName ? TL("Kategorie {a}", { a: catName }) : "", itemName ? TL("Fixposten {a}", { a: itemName }) : ""].filter(Boolean).reduce((a, b) => (a ? TL("{a}, {b}", { a, b }) : b), "") || TL("keine Zuordnung");
+  return TL("{a}, wenn {b}. Ergebnis: {c}.", { a: dir, b: cond || "…", c: res }) + (r.fallback ? " " + TL("Nur wenn kein Fixposten passt.") : "");
+};
+const ruleSentenceHtml = (r, catName, itemName) => `${NT_ON}${esc(ruleSentence(r, catName, itemName))}${NT_OFF}`;
+const plainText = (h) => String(h).replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim().replace(/"/g, "&quot;");
+const table = (cols, rows, sort = null, opt = null) => {
+  const inner = `<div class="scroll"><table><thead><tr>${cols.map((c) => c[2] && sort
     ? `<th class="${c[1] || ""} sortable" data-act="${sort.act}" data-id="${c[2]}" title="Nach dieser Spalte sortieren">${esc(c[0])}${sort.key === c[2] ? (sort.dir === "asc" ? " ▲" : " ▼") : ""}</th>`
     : `<th class="${c[1] || ""}">${esc(c[0])}</th>`).join("")}</tr></thead><tbody>${
     rows.length ? rows.map((r) => { const cells = Array.isArray(r) ? r : r.cells, tr = Array.isArray(r) ? "" : ` class="${r.cls || ""}" ${r.attr || ""}`;
-      return `<tr${tr}>${cells.map((cell, i) => `<td class="${cols[i][1] || ""}">${cell}</td>`).join("")}</tr>`; }).join("")
+      return `<tr${tr}>${cells.map((cell, i) => { const c1 = (cols[i] && cols[i][1]) || ""; return `<td class="${c1}"${/(^|\s)cut(\s|$)/.test(c1) ? ` title="${plainText(cell)}"` : ""}>${cell}</td>`; }).join("")}</tr>`; }).join("")
       : `<tr><td colspan="${cols.length}" class="muted">Keine Einträge</td></tr>`}</tbody></table></div>`;
+  return opt && opt.big ? `<div class="tw" data-tw="${esc(opt.big)}"><div class="twbar">${btn("Tabelle groß anzeigen", "tw-big", { id: opt.big })}</div>${inner}</div>` : inner;
+};
 const btn = (label, act, data = {}, extra = "") =>
   `<button class="b ${extra}" data-act="${act}" ${Object.entries(data).map(([k, v]) => `data-${k}="${esc(v)}"`).join(" ")}>${esc(label)}</button>`;
 
@@ -386,7 +430,16 @@ h1{font-size:22px;margin:8px 0}h2{font-size:17px;margin:22px 0 8px}h3{font-size:
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px}
 .card{background:var(--card-background-color);border-radius:10px;padding:12px 14px;box-shadow:var(--ha-card-box-shadow,0 1px 3px rgba(0,0,0,.15))}
 .card .k{font-size:12px;color:var(--secondary-text-color)}.card .v{font-size:20px;font-weight:600;margin-top:2px}
-.scroll{overflow-x:auto;background:var(--card-background-color);border-radius:10px;margin:6px 0}
+.scroll{overflow:auto;max-height:var(--tmax,70vh);background:var(--card-background-color);border-radius:10px;margin:6px 0}
+.scroll thead th{position:sticky;top:0;z-index:2;background:var(--card-background-color);box-shadow:inset 0 -1px 0 var(--divider-color)}
+td.ws{min-width:300px;max-width:520px}tr.hi td{background:color-mix(in srgb,var(--primary-color) 18%,transparent)}.chip.warnchip{background:var(--warning-color,#f9a825);color:#000}
+.modal.rules{width:min(820px,100%)}.rprev{margin-top:12px;border-top:1px solid var(--divider-color);padding-top:8px}.rsent{margin:6px 0}.rhead{font-weight:600;margin:8px 0 2px}.rwarn{margin:6px 0;padding:6px 10px;border-left:4px solid var(--warning-color,#f9a825);background:color-mix(in srgb,var(--warning-color,#f9a825) 15%,transparent)}
+.rpart+.rpart:before{content:" · "}.modal.why{width:min(640px,100%)}ul.why{padding-left:20px;margin:8px 0}ul.why li{margin:4px 0}ul.why li.rsent{list-style:none;margin-left:-4px;font-style:italic}
+td.cut{max-width:240px;overflow:hidden;text-overflow:ellipsis}td.cut.cutw{max-width:340px}td.act{white-space:normal;min-width:140px}td.actw{min-width:270px}td.act .b{margin:1px}
+.twbar{display:flex;justify-content:flex-end;margin-top:4px}.twbar .b{margin:0;font-size:11px}
+.tw.full{position:fixed;inset:2vh 2vw;z-index:15;background:var(--card-background-color);border-radius:12px;padding:10px 14px;display:flex;flex-direction:column;box-shadow:0 0 0 100vmax rgba(0,0,0,.45)}
+.tw.full .scroll{--tmax:none;flex:1;min-height:0;max-height:none;margin:6px 0 0}
+.mhead{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}.mhead h3{margin-top:0}.mhead .b{margin:0;flex:none;font-size:12px}
 table{border-collapse:collapse;width:100%;font-size:13px}th,td{padding:7px 10px;text-align:left;border-bottom:1px solid var(--divider-color);white-space:nowrap}
 th{color:var(--secondary-text-color);font-weight:500;font-size:12px}th.sortable{cursor:pointer;user-select:none}th.sortable:hover{color:var(--primary-color)}td.r,th.r{text-align:right}td.w{white-space:normal;min-width:180px}
 tr:last-child td{border-bottom:none}.pos{color:var(--success-color,#2e7d32)}.neg{color:var(--error-color,#c62828)}.muted{color:var(--secondary-text-color);font-size:13px;padding:8px}
@@ -399,10 +452,12 @@ td input{width:110px;text-align:right}.chip{display:inline-block;font-size:11px;
 .modal{background:var(--card-background-color);border-radius:12px;padding:16px 18px;width:min(560px,100%)}
 .modal label{display:block;font-size:12px;color:var(--secondary-text-color);margin-top:10px}
 .modal .bar:has(label){align-items:flex-end}.modal .bar:has(label) label{margin-top:0}.modal .bar:has(label)>.b{margin:0 2px;padding:8px 12px;font-size:13px}
-.modal.imp{width:min(980px,100%)}
+.modal.imp{width:min(980px,100%)}.modal.cmp{width:min(520px,100%)}.modal.cmp:has(details[open]){width:min(980px,100%)}.modal .scroll{--tmax:55vh}
+.overlay:has(.modal.big){padding:2vh 2vw}.modal.big{width:100%;max-width:none;box-sizing:border-box;min-height:96vh;display:flex;flex-direction:column}.modal.big .bar.foot{margin-top:auto}.modal.big .scroll{--tmax:calc(100vh - 270px)}
+@media (max-width:760px){.mhead .bigbtn,.twbar{display:none}}
 .iconrow{display:flex;gap:6px;align-items:center}.iconrow input{flex:1}.iconrow ha-icon{flex:none;--mdc-icon-size:24px}.iconrow .b{flex:none;margin:0;padding:8px 10px}.icongrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:6px;margin:10px 0;max-height:50vh;overflow:auto}.icontile{display:flex;flex-direction:column;align-items:center;gap:4px;padding:8px 4px;border:1px solid var(--divider-color);border-radius:8px;background:var(--card-background-color);color:var(--primary-text-color);cursor:pointer;font-size:11px;word-break:break-all}.icontile:hover{border-color:var(--primary-color)}.icontile::after{content:attr(data-n)}.iconq{margin-top:4px}
 .impdet{margin:10px 0}.impdet>summary{cursor:pointer;font-weight:600}.impdet .impdet{margin:6px 0 0}.impdet pre{max-height:240px;overflow:auto}
-.modal select[data-act=imp-acc]{width:auto;min-width:220px;max-width:100%}.modal td:has(>select[data-act=imp-acc]){min-width:230px}.modal input:not([type=checkbox]),.modal select,.modal textarea{width:100%;box-sizing:border-box;margin-top:3px}
+.modal select[data-act=imp-acc]{width:auto;min-width:220px;max-width:100%}.modal td:has(>select[data-act=imp-acc]){min-width:230px}.modal td:has(>select[data-act=opn-cat]),.modal td:has(>select[data-act=imp-sug-cat]){min-width:210px}.modal input:not([type=checkbox]),.modal select,.modal textarea{width:100%;box-sizing:border-box;margin-top:3px}
 .yaml{width:100%;box-sizing:border-box;font-family:monospace;font-size:12px;background:var(--card-background-color,transparent);color:var(--primary-text-color);border:1px solid var(--divider-color);border-radius:6px;padding:8px}
 .modal .hint{font-size:11px;color:var(--secondary-text-color)}.err{color:var(--error-color,#c62828);font-size:13px;margin-top:8px}
 .modal.rp{width:min(540px,100%)}.modal.rp.wide{width:min(880px,100%)}.rp-sel{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0 4px}.rp-sel .rp-badge{display:inline-flex;gap:4px;white-space:nowrap}.rp-sel .b{margin-left:auto}.rp-body{display:flex;flex-wrap:wrap;gap:16px;margin-top:10px}.rp-pre{display:flex;flex-direction:column;gap:6px;width:210px;max-width:100%}.rp-pre .b{margin:0;padding:8px 10px;text-align:left;font-size:13px}.rp-pre .b.on{background:var(--primary-color);color:var(--text-primary-color,#fff);border-color:var(--primary-color)}
@@ -417,16 +472,21 @@ td input{width:110px;text-align:right}.chip{display:inline-block;font-size:11px;
 tr.sum td{font-weight:700;border-top:2px solid var(--divider-color);background:var(--secondary-background-color,transparent)}
 .banner{margin:8px 0;border-left:4px solid var(--warning-color,#f9a825)}.steps{list-style:none;padding:0;margin:8px 0}.steps li{padding:4px 0;display:flex;align-items:center;gap:8px}.steps .ok{color:var(--success-color,#2e7d32)}.steps .done span{color:var(--secondary-text-color);text-decoration:line-through}
 tr.grp{cursor:pointer;font-weight:600}tr.grp:hover td{background:var(--secondary-background-color,rgba(127,127,127,.12))}
-tr.sub td{color:var(--secondary-text-color);background:var(--secondary-background-color,rgba(127,127,127,.06))}tr.sub td:nth-child(3){padding-left:26px}`;
+tr.sub td{color:var(--secondary-text-color);background:var(--secondary-background-color,rgba(127,127,127,.06))}tr.sub td:nth-child(3){padding-left:26px}
+.st{display:inline-block;padding:1px 9px;border-radius:10px;border:1px solid var(--stc);background:color-mix(in srgb,var(--stc) 20%,transparent);color:var(--primary-text-color);font-size:12px;font-weight:600;white-space:nowrap}
+.st-booked{--stc:#2e7d32}.st-partial{--stc:#f9a825}.st-expected{--stc:#757575}.st-overdue{--stc:#ef6c00}.st-auto{--stc:#1976d2}.st-missed{--stc:#9e9e9e;border-style:dashed}
+td i.exp{color:var(--secondary-text-color)}.stlegend{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0}.stnote{font-weight:400;color:var(--secondary-text-color);font-size:11px;margin-left:4px}
+`;
 
 class FinanzCheckPanel extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
     this._tab = "overview"; this._month = ymNow(); this._data = null; this._error = null;
-    this._showArchived = false; this._posFilter = ""; this._allTx = false;
+    this._showArchived = false; this._itemQ = ""; this._itemsLowOpen = false; this._posFilter = ""; this._allTx = false;
     this._hideZero = (() => { try { return localStorage.getItem("fc_hide_zero") === "1"; } catch (e) { return false; } })();
     this._openGroups = new Set();
+    this._esc = (e) => this._onEsc(e);
     this.shadowRoot.addEventListener("click", (e) => this._onClick(e));
     this.shadowRoot.addEventListener("change", (e) => this._onChange(e));
     this.shadowRoot.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.id && e.target.id.startsWith("q_")) this.do_booking_quick(); });
@@ -436,10 +496,11 @@ class FinanzCheckPanel extends HTMLElement {
 
   async load() {
     try {
-      this._data = await this._hass.callWS({ type: "finanzcheck/data", month: this._month }); this._error = null;
+      this._data = await this._hass.callWS({ type: "finanzcheck/data", month: this._month }); this._error = null; this._rulesInfo = null;
       setFormat(this._hass.locale?.language || this._hass.language, this._data.currency);
     }
     catch (e) { this._error = e.message || JSON.stringify(e); }
+    if (this._tab === "tax" && !this._error) await this.taxFetch();
     this.render();
   }
   async call(service, data = {}) {
@@ -482,17 +543,23 @@ class FinanzCheckPanel extends HTMLElement {
 
   /* ---------- Rendering ---------- */
   render() {
-    const keep = this.scrollTop;
+    const keep = this.scrollTop, sameTab = this._lastTab === this._tab;  // Bildlauf der Tabellen nur innerhalb desselben Reiters übernehmen
+    const snap = sameTab ? this.scrollSnap(this.shadowRoot.querySelector && this.shadowRoot.querySelector(".wrap")) : null;
+    if (!sameTab) this._twFull = null;
+    this._lastTab = this._tab;
     let body;
     if (this._error) body = `<div class="card"><b>Fehler beim Laden:</b> ${esc(this._error)}<br>${btn("Neu laden", "reload", {}, "p")}</div>`;
     else if (!this.D) body = '<div class="muted">Lade …</div>';
     else body = this["tab_" + this._tab]();
-    const tabs = [["overview", "Übersicht"], ["month", "Monat"], ["bookings", "Umsätze"], ["items", "Posten"], ["depot", "Depot"], ["accounts", "Konten"], ["import", "Import"], ["tools", "Einstellungen"]];
+    const tabs = [["overview", "Übersicht"], ["month", "Monat"], ["bookings", "Umsätze"], ["items", "Posten"], ["depot", "Depot"], ["accounts", "Konten"], ["tax", "Steuerjahr"], ["import", "Import"], ["tools", "Einstellungen"]];
     const demo = this.D?.onboarding?.demo ? `<div class="card banner"><b>Demo-Daten aktiv.</b> Alles hier ist erfunden. Die Langzeitstatistik (Grafana) wird solange nicht beschrieben. ${btn("Demo-Daten entfernen", "demo-off", {}, "d")}</div>` : "";
     this.shadowRoot.innerHTML = trHtml(`<style>${CSS}</style><div class="wrap"><h1>FinanzCheck</h1>${demo}
       <div class="tabs">${tabs.map(([k, l]) => `<button class="tab ${this._tab === k ? "on" : ""}" data-act="tab" data-tab="${k}">${l}</button>`).join("")}
       <span style="flex:1"></span>${btn("↻ Neu laden", "reload")}</div>${this.D && (this._tab === "overview" || this._tab === "depot") ? this.priceNotice() : ""}${body}</div>`);
     this.scrollTop = keep;
+    const wrapEl = this.shadowRoot.querySelector && this.shadowRoot.querySelector(".wrap");
+    if (snap && wrapEl) this.scrollRestore(wrapEl, snap, true);
+    this.twApply();
   }
 
   tab_overview() {
@@ -691,44 +758,99 @@ class FinanzCheckPanel extends HTMLElement {
     try { await this.call("undo_partial_payment", { id, month: this._month }); this.toast("Teilzahlung zurückgenommen"); } catch (e) { /* Toast kam schon */ }
   }
 
+  /* Status je Posten (T-119): Farbe UND Symbol/Text, Berechnung kommt vom Server (rhythm.month_status) */
+  stChip(st) {
+    const days = st.days === 1 ? "Überfällig seit 1 Tag" : `Überfällig seit ${st.days} Tagen`;
+    const map = {
+      booked: ["✓", "Gebucht"], expected: ["○", "Erwartet"], auto: ["⟳", "Automatisch"], missed: ["–", "Nicht gebucht"],
+      overdue: ["!", st.days > 0 ? days : "Überfällig"], partial: ["◐", `Teilweise, Rest ${eur(st.rest)}`],
+    };
+    const [sym, txt] = map[st.status] || ["", st.status];
+    return `<span class="st st-${st.status}"><span aria-hidden="true">${sym}</span> ${esc(txt)}</span>` + (st.status === "partial" && st.open_kind === "overdue" ? `<span class="stnote">${esc(st.days === 1 ? "überfällig seit 1 Tag" : `überfällig seit ${st.days} Tagen`)}</span>` : "");
+  }
   tab_month() {
-    const ms = this.D.month_summary, rows = [...ms.items].sort((a, b) => dueSort(a.due_day) - dueSort(b.due_day) || a.name.localeCompare(b.name));
-    const tot = Object.entries(ms.totals).map(([d, t]) => [esc(DIRS[d] || d), eur(t.plan), eur(t.actual)]);
+    const ms = this.D.month_summary, mst = this.D.month_status || { rows: {}, totals: {}, counts: {} };
+    const all = [...ms.items].sort((a, b) => dueSort(a.due_day) - dueSort(b.due_day) || a.name.localeCompare(b.name));
+    const stOf = (r) => mst.rows[r.id] || { status: "booked", rest: 0, days: 0, open: false };
+    const rows = this._monthOpen ? all.filter((r) => stOf(r).open) : all;
+    const missedAny = Object.values(mst.totals).some((t) => t.missed > 0);
+    const cols = [["Richtung"], ["Plan", "r"], ["Ist (erfasst)", "r"], ["Davon gebucht", "r"], ["Davon automatisch", "r"], ["Noch erwartet", "r"], ["Überfällig", "r"], ...(missedAny ? [["Nicht gebucht", "r"]] : [])];
+    const tot = Object.entries(ms.totals).map(([d, t]) => { const x = mst.totals[d] || {};
+      return [esc(DIRS[d] || d), eur(t.plan), eur(t.actual), eur(x.booked || 0), eur(x.auto || 0), eur(x.expected || 0), x.overdue > 0 ? `<b>${eur(x.overdue)}</b>` : eur(x.overdue || 0), ...(missedAny ? [eur(x.missed || 0)] : [])]; });
+    const SYM = { booked: ["✓", "Gebucht"], partial: ["◐", "Teilweise"], expected: ["○", "Erwartet"], overdue: ["!", "Überfällig"], auto: ["⟳", "Automatisch"], missed: ["–", "Nicht gebucht"] };
+    const legend = Object.keys(SYM).filter((k) => (mst.counts || {})[k])
+      .map((k) => `<span class="st st-${k}"><span aria-hidden="true">${SYM[k][0]}</span> ${esc(SYM[k][1])} <b>${mst.counts[k]}</b></span>`).join("");
     return `<div class="bar">${this.pager()}<label>Monat <input type="month" data-act="month" value="${esc(this._month)}"></label>
+      <label><input type="checkbox" data-act="month-open" ${this._monthOpen ? "checked" : ""}> Nur offene anzeigen</label>
       <span class="muted">Ist-Beträge eintragen und mit Enter/Tab speichern. „Bank“ = aus zugeordneten Kontoumsätzen, „automatisch“ = gilt ab Fälligkeit als Ist. Ein eigener Wert hat immer Vorrang. Leer speichern löscht den eigenen Wert.</span></div>
-      ${table([["Richtung"], ["Plan", "r"], ["Ist (erfasst)", "r"]], tot)}
-      ${table([["Fällig"], ["Posten"], ["Kategorie"], ["Plan", "r"], ["Ist", "r"], ["Teilzahlung"]],
-        rows.map((r) => [dueText(r.due_day), esc(r.name), esc(this.catName(r.category)), eur(r.plan),
-          `<input type="number" step="0.01" data-act="actual" data-id="${r.id}" value="${r.actual_source === "manual" ? r.actual : ""}" placeholder="${r.actual_source ? r.actual : r.plan}">${r.actual_source === "auto" ? '<span class="chip">automatisch</span>' : r.actual_source === "bank" ? '<span class="chip">Bank</span>' : ""}`,
-          this.partCell(r)]))}`;
+      ${table(cols, tot, null, { big: "month_sum" })}
+      <div class="stlegend">${legend}</div>
+      ${table([["Fällig"], ["Posten"], ["Status"], ["Kategorie"], ["Plan", "r"], ["Ist", "r"], ["Teilzahlung"]],
+        rows.map((r) => { const st = stOf(r);
+          return [dueText(r.due_day), esc(r.name), this.stChip(st), esc(this.catName(r.category)), st.status === "expected" || st.status === "missed" ? `<i class="exp">${eur(r.plan)}</i>` : eur(r.plan),
+            `<input type="number" step="0.01" data-act="actual" data-id="${r.id}" value="${r.actual_source === "manual" ? r.actual : ""}" placeholder="${r.actual_source ? r.actual : r.plan}">${r.actual_source === "auto" ? '<span class="chip">automatisch</span>' : r.actual_source === "bank" ? '<span class="chip">Bank</span>' : ""}`,
+            this.partCell(r)]; }), null, { big: "month_items" }) }
+      ${this._monthOpen && rows.length < all.length ? `<div class="muted">${all.length - rows.length} gebuchte oder automatische Posten ausgeblendet. Die Summen oben zählen alle Posten.</div>` : ""}
+      <div class="muted">Status: Gebucht = Ist deckt den Plan (Bank, Eingabe oder Teilzahlungen). Teilweise = Ist kleiner als Plan. Erwartet = Fälligkeitstag noch nicht vorbei. Überfällig = Fälligkeitstag vorbei, aber keine Buchung. Automatisch = gilt ab Fälligkeit als Ist ohne Bankbuchung. Posten ohne Fälligkeitstag und Rhythmen länger als ein Monat sind nie überfällig; in vergangenen Monaten heißen sie Nicht gebucht. Der Status ist nur eine Anzeige, das Ist ändert er nicht.</div>`;
+  }
+
+  /* Posten (T-129): oben "Mit Zuordnung" (Umsatz in den letzten 12 Monaten, geplant im laufenden/nächsten Monat, Ist automatisch; vom Server abgeleitet,
+     D.items_active), darunter eingeklappt "Noch ohne Umsätze (n)". Suche und Archivierte-Haken gelten für beide Abschnitte. */
+  itemsSplit() {
+    const q = foldIcon(this._itemQ || "").trim(), active = new Set(this.D.items_active || []), cats = this.D.categories;
+    const catOk = ([, c]) => this._showArchived || !c.archived;
+    const hit = (it, c) => !q || [it.name, c && c.name, it.extra && it.extra.Wer, it.extra && it.extra.Vertragsnummer].some((x) => foldIcon(x).includes(q));
+    const top = {}, low = {}, seen = new Set();
+    for (const [id, it] of Object.entries(this.D.items)) {
+      if (!this._showArchived && it.archived) continue;
+      seen.add(it.category);
+      if (!hit(it, cats[it.category])) continue;
+      ((active.has(id) ? top : low)[it.category] ||= []).push([id, it]);
+    }
+    const byName = (a, b) => a[1].name.localeCompare(b[1].name);
+    const topCats = Object.entries(cats).filter(([id]) => top[id]).filter(catOk).sort(byName);
+    // Kategorien ohne sichtbare Posten (leer, oder nur archivierte) erscheinen unten, damit sie weiter bearbeitbar sind
+    const lowCats = Object.entries(cats).filter(([id, c]) => catOk([id, c]) && (low[id] || (!seen.has(id) && !c.archived && (!q || foldIcon(c.name).includes(q))))).sort(byName);
+    const lowN = lowCats.reduce((n, [id]) => n + (low[id] || []).length, 0), topN = topCats.reduce((n, [id]) => n + top[id].length, 0);
+    return { top, low, topCats, lowCats, topN, lowN, q };
   }
 
   tab_items() {
-    const ym = ymNow(), byCat = {};
-    for (const [id, it] of Object.entries(this.D.items)) if (this._showArchived || !it.archived) (byCat[it.category] ||= []).push([id, it]);
-    const cats = Object.entries(this.D.categories).filter(([id, c]) => (this._showArchived || !c.archived) && (byCat[id] || !c.archived)).sort((a, b) => a[1].name.localeCompare(b[1].name));
+    const ym = ymNow(), sp = this.itemsSplit(), forced = !!sp.q && sp.lowN > 0, open = forced || this._itemsLowOpen;
     let out = `<div class="bar">${btn("+ Neuer Posten", "item-new", {}, "p")}${btn("+ Neue Kategorie", "cat-new")}${btn("Aus Vorlage …", "item-tpl")}${btn("Erkennen & Hinweise", "recurring-open")}${btn("Budgets", "budgets-open")}${btn("Kalender & Prognose", "outlook-open")}
-      <label><input type="checkbox" data-act="archived" ${this._showArchived ? "checked" : ""}> Archivierte zeigen</label></div>`;
-    for (const [cid, c] of cats) {
-      const list = (byCat[cid] || []).sort((a, b) => a[1].name.localeCompare(b[1].name));
-      out += `<h2>${esc(c.name)}<span class="chip">${esc(DIRS[c.direction] || c.direction)}</span>${c.archived ? '<span class="chip">archiviert</span>' : ""}${c.auto_actual ? '<span class="chip">Ist automatisch</span>' : ""} ${btn("Kategorie bearbeiten", "cat-edit", { id: cid })}</h2>`;
-      out += table([["Posten"], ["Betrag", "r"], ["Rhythmus"], ["Fällig"], ["Wer / Vertrag", "w"], [""]],
-        list.map(([id, it]) => [esc(it.name) + (it.archived ? '<span class="chip">archiviert</span>' : "") + (this.isAuto(it) ? '<span class="chip">automatisch</span>' : ""), eur(curAmount(it, ym)), esc(rhythmText(it.rhythm)), dueText(it.due_day),
-          esc([it.extra?.Wer, it.extra?.Vertragsnummer].filter(Boolean).join(" · ")),
-          btn("Bearbeiten", "item-edit", { id }) + btn("Betrag ändern", "item-amount", { id }) + btn(it.archived ? "Aktivieren" : "Archivieren", "item-arch", { id }, it.archived ? "" : "d")]));
+      <label><input type="checkbox" data-act="archived" ${this._showArchived ? "checked" : ""}> Archivierte zeigen</label>
+      <label title="Setzt das Ende eines Postens selbst, sobald sein Vertragsende vorbei ist (Standard aus). Rückgängig: das Ende im Posten leeren."><input type="checkbox" data-act="ce-auto" ${this.D.contract_end_auto ? "checked" : ""}> Posten zum Vertragsende automatisch beenden</label>
+      <label>Suche <input type="search" data-act="items-q" value="${esc(this._itemQ || "")}" placeholder="Posten, Kategorie, Wer, Vertrag"></label></div>`;
+    const ce = this.D.contract_expired || [];
+    if (ce.length) out += `<div class="card" style="padding:10px;margin:8px 0"><b>Vertrag abgelaufen: Posten beenden?</b>${table([["Posten"], ["Vertragsende"], ["Plan endet nach"], ["", "act"]],
+      ce.map((a) => [esc(a.name || ""), dateDe(a.contract_end), esc(`${a.end_month.slice(5)}/${a.end_month.slice(0, 4)}`), this.ceButtons(a.item)]))}</div>`;
+    const block = (cid, c, list, key) => {
+      list = (list || []).sort((a, b) => a[1].name.localeCompare(b[1].name));
+      return `<h2>${esc(c.name)}<span class="chip">${esc(DIRS[c.direction] || c.direction)}</span>${c.archived ? '<span class="chip">archiviert</span>' : ""}${c.auto_actual ? '<span class="chip">Ist automatisch</span>' : ""} ${btn("Kategorie bearbeiten", "cat-edit", { id: cid })}</h2>` +
+        table([["Posten"], ["Betrag", "r"], ["Rhythmus"], ["Fällig"], ["Wer / Vertrag", "w"], ["", "act"]],
+          list.map(([id, it]) => [esc(it.name) + (it.archived ? '<span class="chip">archiviert</span>' : "") + (this.isAuto(it) ? '<span class="chip">automatisch</span>' : ""), eur(curAmount(it, ym)), esc(rhythmText(it.rhythm)), dueText(it.due_day),
+            esc([it.extra?.Wer, it.extra?.Vertragsnummer].filter(Boolean).join(" · ")),
+            btn("Bearbeiten", "item-edit", { id }) + btn("Betrag ändern", "item-amount", { id }) + btn(it.archived ? "Aktivieren" : "Archivieren", "item-arch", { id }, it.archived ? "" : "d")]), null, list.length > 8 ? { big: `${key}:${cid}` } : null);
+    };
+    out += `<h2 class="itop">Mit Zuordnung (${sp.topN})</h2><div class="muted">Posten mit einem Umsatz in den letzten 12 Monaten, geplante Posten (Start in diesem oder dem nächsten Monat) und Posten mit „Ist automatisch“.</div>`;
+    out += sp.topCats.length ? sp.topCats.map(([cid, c]) => block(cid, c, sp.top[cid], "items")).join("") : `<div class="muted">${sp.q ? "Kein Treffer in diesem Abschnitt." : "Noch kein Posten mit Zuordnung."}</div>`;
+    if (sp.lowN || sp.lowCats.length) {
+      out += `<h2 class="ilow">${btn(`${open ? "▾" : "▸"} Noch ohne Umsätze (${sp.lowN})`, "items-low", {})}</h2>`;
+      if (open) out += `<div class="muted">Posten ohne Umsatz in den letzten 12 Monaten (Vorlagen, spätere oder frühere Posten). Sobald ein Umsatz zugeordnet wird, steht der Posten oben.</div>` + sp.lowCats.map(([cid, c]) => block(cid, c, sp.low[cid], "itemslow")).join("");
     }
     return out;
   }
+  do_items_low() { this._itemsLowOpen = !this._itemsLowOpen; this.render(); }
 
   /* Watchlist (T-076): beobachtete Werte ohne Bestand; zählen nicht zum Depotwert, Kursziele und Vergleichswert funktionieren */
   watchHtml(rows) {
     if (!rows.length) return "";
     const st = (x) => { const lo = x.alert_low, hi = x.alert_high, px = x.last_price; return px == null ? "" : lo != null && px <= lo ? '<span class="chip">unter Untergrenze</span>' : hi != null && px >= hi ? '<span class="chip">Obergrenze erreicht</span>' : ""; };
     return `<h2>Watchlist</h2><div class="muted">Beobachtete Werte ohne Bestand: sie zählen nicht zum Depotwert. Mit „In Bestand übernehmen“ wird daraus eine normale Position; eine Kaufbuchung legst du danach wie gewohnt an.</div>` +
-      table([["Name"], ["Währung"], ["Kurs", "r"], ["Vom"], ["Kursziele"], [""]], rows.sort((a, b) => a.name.localeCompare(b.name)).map((x) => [esc(x.name) + st(x), esc(x.currency || CUR),
+      table([["Name"], ["Währung"], ["Kurs", "r"], ["Vom"], ["Kursziele"], ["", "act"]], rows.sort((a, b) => a.name.localeCompare(b.name)).map((x) => [esc(x.name) + st(x), esc(x.currency || CUR),
         x.last_price == null ? "–" : numF(x.last_price, 4), x.last_price_date ? dateDe(x.last_price_date) : "–",
         esc([x.alert_low != null ? `≤ ${numF(x.alert_low, 2)}` : "", x.alert_high != null ? `≥ ${numF(x.alert_high, 2)}` : ""].filter(Boolean).join(" / ") || "–"),
-        btn("Bearbeiten", "pos-edit", { id: x.id }) + btn("Kurs setzen", "price-set", { id: x.id }) + btn("In Bestand übernehmen", "watch-take", { id: x.id }) + btn("Entfernen", "watch-del", { id: x.id }, "d")]));
+        btn("Bearbeiten", "pos-edit", { id: x.id }) + btn("Kurs setzen", "price-set", { id: x.id }) + btn("In Bestand übernehmen", "watch-take", { id: x.id }) + btn("Entfernen", "watch-del", { id: x.id }, "d")]), null, { big: "watchlist" });
   }
   do_watch_new() { this.posForm(null, true); }
   async do_watch_take(id) { try { await this.call("update_position", { id, watch: false }); this.toast("Position übernommen"); } catch (e) { /* Toast kam schon */ } }
@@ -743,10 +865,12 @@ class FinanzCheckPanel extends HTMLElement {
     const watchRows = p.positions.filter((x) => x.watch);
     const sortedPos = [...p.positions].filter((x) => !x.watch && !(this._hideZero && Math.abs(x.units || 0) < 1e-9))
       .sort((a, b) => this.depotName(a.depot).localeCompare(this.depotName(b.depot)) || String(a.ud).localeCompare(String(b.ud)) || a.name.localeCompare(b.name));
-    const posCells = (x) => [esc(this.depotName(x.depot)), esc(x.ud && x.ud !== "-" ? x.ud : ""), `<span title="${esc(x.name)}">${esc(x.name.slice(0, 44))}</span>${x.group ? `<span class="chip">${esc(x.group)}</span>` : ""}`,
+    // T-122: Reihenfolge der Positionen-Tabelle: Name, Stück, Kurs, Wert, G/V und Aktionen links; ISIN und Teil-Gewinne rechts (siehe ordPos)
+    const ordPos = (a) => [a[0], a[1], a[2], a[4], a[5], a[6], a[7], a[11], a[12], a[3], a[8], a[9], a[10]];
+    const posCells = (x) => ordPos([esc(this.depotName(x.depot)), esc(x.ud && x.ud !== "-" ? x.ud : ""), `${esc(x.name)}${x.group ? `<span class="chip">${esc(x.group)}</span>` : ""}`,
         esc(x.isin || ""), numF(x.units), x.last_price === null ? "–" : `${numF(x.last_price, 4)} <span class="muted">${x.price_live ? `live ${esc(x.price_live)}` : esc(dateDe(x.last_price_date))}</span>`,
         eur(x.value), gv(x.unrealized), x.hist_pnl ? gv(x.hist_pnl) : "", gv(x.realized), x.distributions ? eur(x.distributions) : "", gv(x.gain_total),
-        btn("Kurs", "price-set", { id: x.id }) + btn("Kurse (CSV)", "price-csv", { id: x.id }) + btn("Buchung", "tx-new", { id: x.id }) + btn("Buchungen", "tx-filter", { id: x.id }) + btn("Verlauf", "pos-history", { id: x.id }) + btn("Bearbeiten", "pos-edit", { id: x.id })];
+        btn("Kurs", "price-set", { id: x.id }) + btn("Kurse (CSV)", "price-csv", { id: x.id }) + btn("Buchung", "tx-new", { id: x.id }) + btn("Buchungen", "tx-filter", { id: x.id }) + btn("Verlauf", "pos-history", { id: x.id }) + btn("Bearbeiten", "pos-edit", { id: x.id })]);
     const grpKey = (x) => `${x.depot}|${x.ud}|${x.group}`;
     const posRows = [], seenGrp = new Set();
     for (const x of sortedPos) {
@@ -754,36 +878,36 @@ class FinanzCheckPanel extends HTMLElement {
       const k = grpKey(x); if (seenGrp.has(k)) continue; seenGrp.add(k);
       const members = sortedPos.filter((m) => m.group && grpKey(m) === k), open = this._openGroups.has(k);
       posRows.push({ cls: "grp", attr: `data-act="grp-toggle" data-id="${esc(k)}" title="Klicken für Details"`,
-        cells: [esc(this.depotName(x.depot)), esc(x.ud && x.ud !== "-" ? x.ud : ""), `${open ? "▾" : "▸"} ${esc(x.group)}<span class="chip">Gruppe · ${members.length} Positionen</span>`,
+        cells: ordPos([esc(this.depotName(x.depot)), esc(x.ud && x.ud !== "-" ? x.ud : ""), `${open ? "▾" : "▸"} ${esc(x.group)}<span class="chip">Gruppe · ${members.length} Positionen</span>`,
           "", "", "", eur(sumOf(members.map((m) => m.value))), gv(sumOf(members.map((m) => m.unrealized))),
-          gv(sumOf(members.map((m) => m.hist_pnl || 0))), gv(sumOf(members.map((m) => m.realized || 0))), eur(sumOf(members.map((m) => m.distributions || 0))), gv(sumOf(members.map((m) => m.gain_total))), ""] });
+          gv(sumOf(members.map((m) => m.hist_pnl || 0))), gv(sumOf(members.map((m) => m.realized || 0))), eur(sumOf(members.map((m) => m.distributions || 0))), gv(sumOf(members.map((m) => m.gain_total))), ""]) });
       if (open) for (const m of members) posRows.push({ cls: "sub", cells: posCells(m) });
     }
     const visGes = sumOf(sortedPos.map((m) => m.gain_total)) || 0, allGes = p.totals.gain_total || 0;
-    if (sortedPos.length) posRows.push({ cls: "sum", cells: ["Summe", "", "", "", "", "", eur(sumOf(sortedPos.map((m) => m.value))), gv(sumOf(sortedPos.map((m) => m.unrealized))),
-      gv(p.totals.hist_pnl || 0), gv(sumOf(sortedPos.map((m) => m.realized || 0))), eur(sumOf(sortedPos.map((m) => m.distributions || 0))), gv(allGes), ""] });
+    if (sortedPos.length) posRows.push({ cls: "sum", cells: ordPos(["Summe", "", "", "", "", "", eur(sumOf(sortedPos.map((m) => m.value))), gv(sumOf(sortedPos.map((m) => m.unrealized))),
+      gv(p.totals.hist_pnl || 0), gv(sumOf(sortedPos.map((m) => m.realized || 0))), eur(sumOf(sortedPos.map((m) => m.distributions || 0))), gv(allGes), ""]) });
     const hiddenNote = Math.abs(allGes - visGes) > 0.005 ? `<div class="muted">G/V historisch und G/V gesamt in der Summenzeile enthalten auch ausgeblendete oder archivierte Positionen (${eur(allGes - visGes)}).</div>` : "";
     let txs = Object.entries(this.D.transactions).filter(([, t]) => !this._posFilter || t.position === this._posFilter).sort((a, b) => b[1].date.localeCompare(a[1].date));
     const more = txs.length > 60 && !this._allTx; if (more) txs = txs.slice(0, 60);
-    const txRows = txs.map(([id, t]) => [dateDe(t.date), esc(this.posLabel(t.position)), SIDES[t.side] || t.side, numF(t.units), numF(t.price, 4), eur(t.fees || 0), t.tax != null ? eur(t.tax) : "", esc(t.status), esc(t.note || ""),
-      btn("Korrigieren", "tx-edit", { id }) + btn("Löschen", "tx-del", { id }, "d")]);
+    const txRows = txs.map(([id, t]) => [dateDe(t.date), esc(this.posLabel(t.position)), SIDES[t.side] || t.side, numF(t.units), numF(t.price, 4), eur(t.fees || 0), t.tax != null ? eur(t.tax) : "", esc(t.status),
+      btn("Korrigieren", "tx-edit", { id }) + btn("Löschen", "tx-del", { id }, "d"), esc(t.note || "")]);
     const planRows = Object.entries(this.D.plans).filter(([, pl]) => this._showArchived || !pl.archived).map(([id, pl]) => [KINDS[pl.kind] || pl.kind, esc(this.posLabel(pl.position)) + (pl.to_position ? " → " + esc(this.posLabel(pl.to_position)) : ""),
       esc(Object.entries(pl.size).map(([k, v]) => `${v}${k === "percent" ? " %" : k === "amount" ? ` ${SYM}` : " Stk"}`).join("")),
       esc(pl.date ? "einmalig " + dateDe(pl.date) : `${rhythmText(pl.rhythm)}, Tag ${pl.day || 1}, ab ${dateDe(pl.start)}${pl.end ? " bis " + dateDe(pl.end) : ""}`), esc(MODES[pl.price_mode || "close_same_day"]) + (pl.archived ? '<span class="chip">archiviert</span>' : ""),
       btn("Bearbeiten", "plan-edit", { id }) + btn(pl.archived ? "Aktivieren" : "Archivieren", "plan-arch", { id }, pl.archived ? "" : "d")]);
-    return `<div class="bar">${btn("+ Neue Position", "pos-new", {}, "p")}${btn("+ Zur Watchlist", "watch-new")}${btn("+ Neue Buchung", "tx-new")}${btn("+ Neues Depot", "depot-new")}${btn("Renditen", "returns")}${btn("Jahresentwicklung", "depot-years")}${btn("Aufteilung & Kursalarme", "alloc-open")}${btn("+ Neuer Plan", "plan-new")}
+    return `<div class="bar">${btn("+ Neue Position", "pos-new", {}, "p")}${btn("+ Zur Watchlist", "watch-new")}${btn("+ Neue Buchung", "tx-new")}${btn("+ Neues Depot", "depot-new")}${btn("Sparpläne erkennen", "plans-find")}${btn("Wertpapierabrechnung importieren …", "depot-upload")}${btn("Renditen", "returns")}${btn("Jahresentwicklung", "depot-years")}${btn("Aufteilung & Kursalarme", "alloc-open")}${btn("+ Neuer Plan", "plan-new")}
       <label><input type="checkbox" data-act="archived" ${this._showArchived ? "checked" : ""}> Archivierte zeigen</label>
       <label><input type="checkbox" data-act="hide-zero" ${this._hideZero ? "checked" : ""}> Positionen mit 0 Stück ausblenden</label>
       <label>Gewinnrechnung ab <input type="date" data-act="pnl-start" value="${esc(this.D.pnl_start || "")}"></label>
       <span class="muted">Bestand zu diesem Tag = Einstand (neutral); davor zählt nichts. Änderung rechnet alles neu.</span></div>
-      <h2>Depots</h2>${table([["Depot"], ["Inhaber"], ["Nummer"], ["Wert", "r"], ["G/V offen", "r"], ["G/V gesamt", "r"], [""]], depRows.length ? [...depRows, depSum] : depRows)}
-      <h2>Positionen</h2>${table([["Depot"], ["UD"], ["Name"], ["ISIN"], ["Stück", "r"], ["Kurs", "r"], ["Wert", "r"], ["G/V offen", "r"], ["G/V historisch", "r"], ["G/V realisiert", "r"], ["Erträge", "r"], ["G/V gesamt", "r"], [""]], posRows)}${hiddenNote}
+      <h2>Depots</h2>${table([["Depot"], ["Inhaber"], ["Nummer"], ["Wert", "r"], ["G/V offen", "r"], ["G/V gesamt", "r"], ["", "act"]], depRows.length ? [...depRows, depSum] : depRows, null, { big: "depots" })}
+      <h2>Positionen</h2>${table([["Depot", "cut"], ["UD"], ["Name", "cut cutw"], ["Stück", "r"], ["Kurs", "r"], ["Wert", "r"], ["G/V offen", "r"], ["G/V gesamt", "r"], ["", "act actw"], ["ISIN"], ["G/V historisch", "r"], ["G/V realisiert", "r"], ["Erträge", "r"]], posRows, null, { big: "positions" })}${hiddenNote}
       <div class="muted">G/V gesamt = G/V historisch + G/V realisiert (verkauft) + G/V offen (nicht verkauft, zum letzten Kurs). „Erträge“ sind erfasste Ausschüttungen (netto) und stehen zusätzlich, sie sind in G/V gesamt nicht enthalten; Details und Gesamtertrag im Verlauf der Position.</div>
       ${this.watchHtml(watchRows)}
       <h2>Buchungen ${this._posFilter ? `<span class="chip">${esc(this.posLabel(this._posFilter))}</span> ${btn("Filter aufheben", "tx-filter", { id: "" })}` : ""}</h2>
-      ${table([["Datum"], ["Position"], ["Art"], ["Stück", "r"], ["Kurs", "r"], ["Gebühr", "r"], ["Steuer", "r"], ["Status"], ["Notiz"], [""]], txRows)}
+      ${table([["Datum"], ["Position", "cut cutw"], ["Art"], ["Stück", "r"], ["Kurs", "r"], ["Gebühr", "r"], ["Steuer", "r"], ["Status"], ["", "act"], ["Notiz", "cut"]], txRows, null, { big: "transactions" })}
       ${more ? btn("Alle Buchungen zeigen", "tx-all") : ""}
-      <h2>Pläne (Sparpläne, Umschichtungen)</h2>${table([["Art"], ["Position"], ["Menge"], ["Termin"], ["Kurs"], [""]], planRows)}`;
+      <h2>Pläne (Sparpläne, Umschichtungen)</h2>${table([["Art"], ["Position"], ["Menge"], ["Termin"], ["Kurs"], ["", "act"]], planRows, null, { big: "plans" })}`;
   }
 
   tab_bookings() {
@@ -806,26 +930,36 @@ class FinanzCheckPanel extends HTMLElement {
     };
     const bs = this._bsort || { key: "date", dir: "desc" };
     const catOf = (b) => (b.item ? this.D.items[b.item]?.name : b.splits?.length ? "aufgeteilt" : this.D.categories[b.category]?.name) || "";
-    const splitTip = (b) => (b.splits || []).map((p) => `${this.D.categories[p.category]?.name || "?"} ${eur(p.amount)}${p.note ? ` (${p.note})` : ""}`).join("; ");
+    const splitTip = (b) => (b.splits || []).map((p) => `${this.D.categories[p.category]?.name || "?"} ${eur(p.amount)}${p.note ? ` (${p.note})` : ""}${p.contract ? ` [${p.contract}]` : ""}`).join("; ");
+    // T-142: erkannte Vertragsnummern und Sammelabbuchung (Hinweis und Knopf, nur bei nicht aufgeteilten Umsätzen)
+    const contractChip = (b) => (b.contracts?.length ? `<span class="chip" title="Vertragsnummer">Vertrag: ${esc(b.contracts.slice(0, 2).join(", "))}${b.contracts.length > 2 ? ` +${b.contracts.length - 2}` : ""}</span>` : "");
+    const collChip = (b, id) => (!b.collective || b.splits?.length || b.kind === "transfer" ? ""
+      : b.collective.ok ? `<span class="chip" title="Im Verwendungszweck stehen mehrere Verträge mit Beträgen, deren Summe genau dem Umsatz entspricht">Sammelabbuchung: ${b.collective.n} Verträge</span>` + btn("Sammelabbuchung aufteilen", "booking-collective", { id })
+      : '<span class="chip" title="Im Verwendungszweck stehen mehrere Verträge, aber die Summe der Beträge passt nicht zum Umsatz. Der Umsatz bleibt unverändert.">Nicht aufgeteilt: Summe passt nicht</span>');
     const sortVal = {
       date: (b) => b.date, acc: (b) => this.D.accounts[b.own_account]?.name || "", who: (b) => b.counterparty || "", purpose: (b) => b.purpose || "", amount: (b) => b.amount,
       cat: catOf, src: (b) => (b.source === "manual" ? "manuell" : "Bank") + (open(b) ? " offen" : ""),
     }[bs.key];
     const cmp = (x, y) => (typeof x === "number" ? x - y : String(x).localeCompare(String(y), "de", { sensitivity: "base", numeric: true }));
-    const rows = Object.entries(this.D.bookings).filter(([, b]) => b.date.slice(0, 7) === month && filters[f][1](b) && (!bacc || (bacc === "-" ? !b.own_account : b.own_account === bacc)))
+    // T-142: Suche nach Gegenseite, Zweck, Notiz und Vertragsnummer (bei Nummern zählen nur Buchstaben und Ziffern, ab 4 Zeichen)
+    const qn = (this._bq || "").trim().toLowerCase(), qc = qn.replace(/[^a-z0-9]/g, "");
+    const matchQ = (b) => !qn || [b.counterparty, b.purpose, b.note, ...(b.contracts || [])].some((x) => String(x || "").toLowerCase().includes(qn))
+      || (qc.length >= 4 && (b.contracts || []).some((x) => String(x).toLowerCase().replace(/[^a-z0-9]/g, "").includes(qc)));
+    const rows = Object.entries(this.D.bookings).filter(([, b]) => b.date.slice(0, 7) === month && filters[f][1](b) && matchQ(b) && (!bacc || (bacc === "-" ? !b.own_account : b.own_account === bacc)))
       .sort((a, b) => (bs.dir === "asc" ? 1 : -1) * cmp(sortVal(a[1]), sortVal(b[1])) || b[1].date.localeCompare(a[1].date));
     const accName = (id) => this.D.accounts[id]?.name || "Konto";
     const accCell = (b) => (b.own_account ? esc(this.D.accounts[b.own_account]?.name || "Konto") + (this.D.accounts[b.own_account]?.archived ? ' <span class="chip">archiviert</span>' : "") : '<span class="muted" style="padding:0">ohne Konto</span>');
+    // T-122: Reihenfolge nach Wichtigkeit: Datum, Konto, Gegenseite, Betrag, Kategorie, Aktionen; Herkunft und Verwendungszweck (gekürzt, Tooltip) rechts
     const table_rows = rows.map(([id, b]) => [dateDe(b.date), ...(showAcc ? [accCell(b)] : []),
-      `<span title="${esc(b.purpose)}">${esc((b.counterparty || "").slice(0, 38))}</span>${b.note ? `<div class="muted" style="padding:0">${esc(b.note)}</div>` : ""}`,
-      `<span class="muted" style="padding:0" title="${esc(b.purpose)}">${esc((b.purpose || "").slice(0, 60))}</span>`,
+      `${esc(b.counterparty || "")}${b.note ? `<div class="muted" style="padding:0">${esc(b.note)}</div>` : ""}`,
       `<span class="${cls(b.amount)}">${eur(b.amount)}</span>`,
       b.item ? `${esc(this.D.items[b.item]?.name || "Posten")}<span class="chip">Fixposten</span>`
         : b.splits?.length ? `<span title="${esc(splitTip(b))}">aufgeteilt (${b.splits.length})</span>`
         : `<select data-act="bcat" data-id="${id}" data-prev="${esc(b.category || "")}">${opts(b.category)}</select>`,
+      (b.counterparty && !b.splits?.length ? btn("Regel", "booking-rule", { id }) : "") + (!b.item && b.kind !== "transfer" ? btn(b.splits?.length ? "Aufteilung" : "Aufteilen", "booking-split", { id }) : "") + (b.kind !== "transfer" && (b.amount < 0 || b.splits?.length) ? btn(b.tax_eff ? "Steuer ✓" : "Steuer", "booking-tax", { id }) : "") + btn("Bearbeiten", "booking-edit", { id }) + btn("Löschen", "booking-del", { id }, "d"),
       (b.source === "manual" ? '<span class="chip">manuell</span>' : '<span class="chip">Bank</span>')
-        + (b.kind === "transfer" ? `<span class="chip">Umbuchung → ${esc(accName(b.account))}${b.posted ? " ✓" : ""}</span>` : "") + (open(b) ? '<span class="chip">offen</span>' : "") + (b.splits?.length ? '<span class="chip" title="Auf mehrere Kategorien aufgeteilt">aufgeteilt</span>' : this.ruleChip(b)) + (b.tax_relevant ? '<span class="chip" title="Als steuerrelevant markiert">steuerrelevant</span>' : ""),
-      (b.counterparty && !b.splits?.length ? btn("Regel", "booking-rule", { id }) : "") + (!b.item && b.kind !== "transfer" ? btn(b.splits?.length ? "Aufteilung" : "Aufteilen", "booking-split", { id }) : "") + btn(b.tax_relevant ? "Steuer ✓" : "Steuer", "booking-tax", { id }) + btn("Bearbeiten", "booking-edit", { id }) + btn("Löschen", "booking-del", { id }, "d")]);
+        + (b.kind === "transfer" ? `<span class="chip">Umbuchung → ${esc(accName(b.account))}${b.posted ? " ✓" : ""}</span>` : "") + (open(b) ? '<span class="chip">offen</span>' : "") + (b.splits?.length ? '<span class="chip" title="Auf mehrere Kategorien aufgeteilt">aufgeteilt</span>' : this.ruleChip(b) + btn("Warum?", "booking-why", { id })) + (b.tax_eff ? `<span class="chip" title="Steuerart im Steuerjahr">Steuer: ${esc(this.taxTypeName(b.tax_eff.type))}${b.tax_eff.share < 100 ? ` ${numF(b.tax_eff.share, 2)} %` : ""}</span>` : "") + contractChip(b) + collChip(b, id),
+      `<span class="muted" style="padding:0">${esc(b.purpose || "")}</span>`]);
     const card = (k, v) => `<div class="card"><div class="k">${esc(k)}</div><div class="v">${v}</div></div>`;
     const catRows = Object.entries(ov.by_category).sort((a, b) => b[1].sum - a[1].sum).map(([id, c]) => [esc(id === "-" ? "ohne Kategorie" : catName(id)), String(c.count), eur(c.sum)]);
     const incRows = Object.entries(ov.income_by_source || {}).sort((a, b) => b[1].sum - a[1].sum).map(([k, c]) => {
@@ -833,8 +967,9 @@ class FinanzCheckPanel extends HTMLElement {
       return [esc(kind === "item" ? (this.D.items[id]?.name || "Posten") : (id === "-" ? "ohne Kategorie" : catName(id))), kind === "item" ? '<span class="chip">Fixposten</span>' : "", String(c.count), eur(c.sum)];
     });
     const dflt = month === ymNow() ? todayIso() : month + "-01";
-    return `<div class="bar">${this.pager()}<label>Monat <input type="month" data-act="month" value="${esc(month)}"></label>${btn("Jahresanalyse", "year-open")}
+    return `<div class="bar">${this.pager()}<label>Monat <input type="month" data-act="month" value="${esc(month)}"></label>${btn("Jahresanalyse", "year-open")}${btn("Offene Umsätze", "open-list")}
       ${accs.length ? `<label>Konto <select data-act="bacc"><option value="" ${bacc === "" ? "selected" : ""}>Alle Konten</option>${accs.map(([aid, a]) => `<option value="${esc(aid)}" ${bacc === aid ? "selected" : ""}>${esc(a.name)}</option>`).join("")}<option value="-" ${bacc === "-" ? "selected" : ""}>ohne Konto</option></select></label>${btn("Konto zuordnen …", "bacc-assign")}` : ""}
+      <label>Suche <input type="search" data-act="bq" value="${esc(this._bq || "")}" placeholder="Gegenseite, Zweck, Vertragsnummer"></label>
       <label>Anzeige <select data-act="bfilter">${Object.entries(filters).map(([k, v]) => `<option value="${k}" ${k === f ? "selected" : ""}>${esc(v[0])}</option>`).join("")}</select></label>
       <span class="muted">${ov.count} Umsätze im Monat${bacc ? " (Auswahl Konto)" : ""}</span></div>
       <h2>Einnahmen</h2>
@@ -850,28 +985,31 @@ class FinanzCheckPanel extends HTMLElement {
         <select id="q_cat" data-prev="">${opts("")}</select><select id="q_item" title="${esc("Fixposten, z. B. Gehalt oder Rente: der Umsatz zählt dann als feste Einnahme bzw. Fixposten")}">${this.itemOptionsAll().map(([id, n], _i, all) => `<option value="${esc(id)}">${esc(id ? n : all.length > 1 ? "– kein Fixposten –" : "– kein Fixposten (zuerst im Reiter Posten anlegen) –")}</option>`).join("")}</select>
         <select id="q_dir"><option value="expense">Ausgabe</option><option value="income">Einnahme</option></select>
         ${btn("Hinzufügen", "booking-quick", {}, "p")}</div>
-      <h2>Einnahmen nach Quelle</h2>${table([["Quelle"], [""], ["Anzahl", "r"], ["Summe", "r"]], incRows)}
-      <h2>Laufende Ausgaben und Einnahmen nach Kategorie</h2>${table([["Kategorie"], ["Anzahl", "r"], ["Summe", "r"]], catRows)}
-      <h2>Umsätze${bacc ? ` – ${esc(bacc === "-" ? "ohne Konto" : this.D.accounts[bacc]?.name || "")}` : ""}</h2>${table([["Datum", "", "date"], ...(showAcc ? [["Konto", "", "acc"]] : []), ["Gegenseite / Beschreibung", "", "who"], ["Verwendungszweck", "", "purpose"], ["Betrag", "r", "amount"], ["Kategorie / Posten", "", "cat"], ["Herkunft", "", "src"], [""]], table_rows, { act: "bsort", key: bs.key, dir: bs.dir })}`;
+      <h2>Einnahmen nach Quelle</h2>${table([["Quelle"], [""], ["Anzahl", "r"], ["Summe", "r"]], incRows, null, { big: "income_src" })}
+      <h2>Laufende Ausgaben und Einnahmen nach Kategorie</h2>${table([["Kategorie"], ["Anzahl", "r"], ["Summe", "r"]], catRows, null, { big: "by_cat" })}
+      <h2>Umsätze${bacc ? ` – ${esc(bacc === "-" ? "ohne Konto" : this.D.accounts[bacc]?.name || "")}` : ""}</h2>${table([["Datum", "", "date"], ...(showAcc ? [["Konto", "cut", "acc"]] : []), ["Gegenseite / Beschreibung", "cut", "who"], ["Betrag", "r", "amount"], ["Kategorie / Posten", "", "cat"], ["", "act actw"], ["Herkunft", "", "src"], ["Verwendungszweck", "cut cutw", "purpose"]], table_rows, { act: "bsort", key: bs.key, dir: bs.dir }, { big: "bookings" })}`;
   }
 
   tab_accounts() {
     const sm = this.D.account_summary, rows = sm.accounts.filter((a) => this._showArchived || !this.D.accounts[a.id]?.archived).map((a) => {
       const raw = this.D.accounts[a.id] || {};
-      return [esc(a.name), esc(a.bank || ""), esc(raw.owner || ""), esc(a.kind || "") + (a.liability ? '<span class="chip">Verbindlichkeit</span>' : "") + (a.interest ? `<span class="chip">Zins ${numF(a.interest, 2)} %</span>` : "") + (a.rate ? `<span class="chip" title="Automatische Sparrate zum Monatswechsel${a.cap ? ", bis zum Höchstsaldo" : ""}">Rate ${eur(a.rate)}${a.cap ? ` bis ${eur(a.cap)}` : ""}</span>` : ""), esc(raw.number || ""), a.liability ? `<span class="bad">−${eur(a.balance)}</span>` : eur(a.balance), esc(dateDe(a.balance_date)),
+      const ordAcc = (c) => [c[0], c[5], c[6], c[7], c[9], c[3], c[1], c[2], c[4], c[8]];  // T-122: Stand und Aktionen links, Bank/Inhaber/Nummer/Verlauf rechts
+      return ordAcc([esc(a.name), esc(a.bank || ""), esc(raw.owner || ""), esc(a.kind || "") + (a.liability ? '<span class="chip">Verbindlichkeit</span>' : "") + (a.interest ? `<span class="chip">Zins ${numF(a.interest, 2)} %</span>` : "") + (a.rate ? `<span class="chip" title="Automatische Sparrate zum Monatswechsel${a.cap ? ", bis zum Höchstsaldo" : ""}">Rate ${eur(a.rate)}${a.cap ? ` bis ${eur(a.cap)}` : ""}</span>` : ""), esc(raw.number || ""), a.liability ? `<span class="bad">−${eur(a.balance)}</span>` : eur(a.balance), esc(dateDe(a.balance_date)),
         a.change === null ? "" : `<span class="${cls(a.change)}">${eur(a.change)}</span>`, spark(a.history),
-        btn("Neuer Stand", "bal-new", { id: a.id }, "p") + btn("Verlauf", "bal-hist", { id: a.id }) + btn("Bearbeiten", "acc-edit", { id: a.id }) + btn("Archivieren", "acc-arch", { id: a.id }, "d")];
+        btn("Neuer Stand", "bal-new", { id: a.id }, "p") + btn("Verlauf", "bal-hist", { id: a.id }) + btn("Bearbeiten", "acc-edit", { id: a.id }) + btn("Archivieren", "acc-arch", { id: a.id }, "d")]);
     });
     return `<div class="bar">${btn("+ Neues Konto", "acc-new", {}, "p")}<label><input type="checkbox" data-act="archived" ${this._showArchived ? "checked" : ""}> Archivierte zeigen</label>
       <b style="margin-left:auto">Summe: ${eur(sm.total)}</b></div>
       <div class="muted">Vermögen ${eur(sm.assets || 0)} − Verbindlichkeiten ${eur(sm.liabilities || 0)} = ${eur(sm.total)}. Nach Art: ${(sm.by_kind || []).map((k) => `${esc(k.kind)} ${eur(k.sum)}`).join(" · ") || "–"}</div>
-      ${table([["Konto"], ["Bank"], ["Inhaber"], ["Art"], ["Nummer"], ["Stand", "r"], ["Stand vom"], ["Änderung", "r"], ["Verlauf"], [""]], rows)}`;
+      ${table([["Konto", "cut"], ["Stand", "r"], ["Stand vom"], ["Änderung", "r"], ["", "act actw"], ["Art", "w"], ["Bank", "cut"], ["Inhaber", "cut"], ["Nummer"], ["Verlauf"]], rows, null, { big: "accounts" })}`;
   }
 
   tab_import() {
     const noPrice = this.D.portfolio.positions.filter((x) => x.units > 0 && x.last_price === null).map((x) => esc(x.name));
-    return `<h2>Kontoauszug importieren</h2><div class="bar">${btn("Kontoauszug hochladen (PDF, CSV, CAMT.053 oder MT940)", "upload-pdf", {}, "p")}${btn("Import der hochgeladenen Datei: Probelauf", "bimport-dry")}
+    return `<h2>Kontoauszug importieren</h2><div class="bar">${btn("Kontoauszug oder Umsatz-Export hochladen (PDF, CSV, CAMT oder MT940)", "upload-pdf", {}, "p")}${btn("Import der hochgeladenen Datei: Probelauf", "bimport-dry")}${btn("Mögliche Umbuchungen finden", "trf-find")}
       <span class="muted">CSV (jede Bank, empfohlen): Spalten werden erkannt und lassen sich zuordnen. PDF nur für bekannte Layouts (VR-Banken, Sparkasse mit Spalten Soll/Haben), streng geprüft: die Salden müssen aufgehen. PDF-Auszüge sind von Bank zu Bank und von Filiale zu Filiale verschieden aufgebaut; wird deines nicht erkannt, nutze CSV oder wandle das PDF mit einem Konverter in CSV um. Danach folgt gleich der Probelauf.</span></div>
+      <h2>Wertpapierabrechnung importieren</h2><div class="bar">${btn("Wertpapierabrechnung (PDF) hochladen", "depot-upload", {}, "p")}
+      <span class="muted">Liest Wertpapierabrechnungen (PDF, mehrere Dateien möglich) im Layout eines Fondsanbieters: Käufe, Wiederanlagen, Verkäufe und Umschichtungen je Unterdepot. Ist das Layout unbekannt (anderer Anbieter, Quartalsauszug) oder geht der Bestand der Abrechnung nicht auf, wird die Datei gemeldet und nichts importiert. Danach folgt der Probelauf mit dem Abgleich „Bestand am …“; importiert wird erst nach deiner Bestätigung. Das Depot mit der Depotnummer der Abrechnung muss im Reiter Depot angelegt sein. Mit „Rückgängig“ im Importprotokoll wird alles wieder entfernt. Dieselbe Funktion erreichst du im Reiter Depot über „Wertpapierabrechnung importieren …“.</span></div>
       ${this.importLogHtml()}
       <h2>Kurse importieren</h2><div class="bar">${btn("Kurse jetzt abrufen", "refresh", {}, "p")}${btn("Kurse aus CSV-Datei …", "price-csv-pick")}<span class="muted">Automatisch alle 3 Stunden (Aktien und ETFs tagsüber live, Fonds einmal täglich als Schlusskurs). Zweite Quelle: Alpha-Vantage-Schlüssel in den Optionen der Integration. Fonds ohne Online-Kurs: „Kurse aus CSV-Datei …“ oder im Reiter Depot „Kurse (CSV)“ an der Position. Letzter Kurs: ${esc(dateDe(this.D.snapshot.price_date))}${this.D.snapshot.price_live_count ? `, ${this.D.snapshot.price_live_count} live` : ""}</span></div>
       ${noPrice.length ? `<div class="muted">Ohne Kurs: ${noPrice.join(", ")}</div>` : ""}
@@ -887,14 +1025,24 @@ class FinanzCheckPanel extends HTMLElement {
 
   tab_tools() {
     const activeRules = Object.entries(this.D.rules).filter(([, r]) => !r.archived);
-    const ruleRows = activeRules.map(([id, r], i) => [String(i + 1), esc(r.pattern) + (r.fallback ? '<span class="chip">erst nach Fixposten</span>' : ""), esc(r.category ? this.catName(r.category) : ""), esc(r.item ? (this.D.items[r.item]?.name || "") : ""),
-      esc(r.sign === "out" ? "Ausgaben" : r.sign === "in" ? "Einnahmen" : "alle"),
-      (i > 0 ? btn("▲ Hoch", "rule-up", { id }) : "") + (i < activeRules.length - 1 ? btn("▼ Runter", "rule-down", { id }) : "") + btn("Bearbeiten", "rule-edit", { id }) + btn("Löschen", "rule-del", { id }, "d")]);
+    if (!this._rulesInfo && !this._rulesInfoBusy) this.rulesInfoLoad();
+    const info = this._rulesInfo || {};
+    const flag = (id) => {  // T-125: Regeln, die nie greifen können, und Regeln ohne Treffer kennzeichnen
+      const o = info[id]; if (!o) return "";
+      const by = this.ruleWho(o.by);
+      if (o.status === "never") return `<div><span class="chip warnchip" title="Alles, was zu dieser Regel passt, wird schon von einer früheren Regel oder einem Fixposten zugeordnet. Schiebe die Regel mit „Hoch“ nach oben oder ändere den Suchtext.">greift nie</span>${NT_ON}<span class="muted" style="padding:0"> ${esc(TL("verdeckt von {a}", { a: by }))}</span>${NT_OFF}</div>`;
+      if (o.status === "nohit") return '<div><span class="chip" title="Zurzeit passt kein vorhandener Umsatz zu dieser Regel; für künftige Importe gilt sie weiter.">kein Treffer</span></div>';
+      return "";
+    };
+    const ruleRows = activeRules.map(([id, r], i) => ({ attr: `data-rule="${esc(id)}"`, cls: this._hiRule === id ? "hi" : "", cells: [String(i + 1), ruleSentenceHtml(r, r.category ? this.catName(r.category) : "", r.item ? (this.D.items[r.item]?.name || "") : "") + flag(id), `<b>${esc(ruleDirLabel(r.sign))}</b>`, esc(r.pattern) + (r.fallback ? '<span class="chip">erst nach Fixposten</span>' : ""), esc(ruleScopeLabel(r.pattern_in)),
+      r.and_pattern ? esc(r.and_pattern) + ruleScopeChip(r.and_in) : "", r.not_pattern ? esc(r.not_pattern) + ruleScopeChip(r.not_in) : "",
+      esc(r.category ? this.catName(r.category) : ""), esc(r.item ? (this.D.items[r.item]?.name || "") : ""),
+      (i > 0 ? btn("▲ Hoch", "rule-up", { id }) : "") + (i < activeRules.length - 1 ? btn("▼ Runter", "rule-down", { id }) : "") + btn("Bearbeiten", "rule-edit", { id }) + btn("Löschen", "rule-del", { id }, "d")] }));
     return `<h2>Regeln</h2><div class="bar">${btn("Neue Regel", "rule-new", {}, "p")}${btn("Regeln neu anwenden", "rules-apply")}${btn("Vorschläge aus Zuordnungen", "learn-open")}
       <label style="margin-left:12px"><input type="checkbox" data-act="default-rules" ${this.D.default_rules !== false ? "checked" : ""}> Standardregeln für deutsche Händler verwenden</label>
       <label style="margin-left:12px">Standardkonto für Umsätze <select data-act="default-account"><option value="">Alle Konten</option>${Object.entries(this.D.accounts).filter(([, a]) => !a.archived).map(([aid, a]) => `<option value="${esc(aid)}" ${this.D.default_account === aid ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select></label></div>
-      ${table([["Nr.", "r"], ["Wenn der Text enthält"], ["Kategorie"], ["Posten"], ["gilt für"], [""]], ruleRows)}
-      <div class="muted">Mehrere Begriffe trennst du mit | (oder). Die erste passende Regel in dieser Reihenfolge gilt; mit „Hoch“ und „Runter“ änderst du sie. Danach folgen deine Fixposten, dann die Standardregeln. Von Hand gesetzte Kategorien werden nie überschrieben. Welche Regel einen Umsatz zugeordnet hat, steht im Reiter Umsätze in der Spalte „Herkunft“.</div>
+      ${table([["Nr.", "r"], ["In Worten", "w ws"], ["Richtung"], ["Wenn der Text enthält", "cut cutw"], ["Suchen in", "cut"], ["UND enthält", "cut"], ["Enthält nicht", "cut"], ["Kategorie", "cut"], ["Posten", "cut"], ["", "act actw"]], ruleRows, null, { big: "rules" })}
+      <div class="muted">Mehrere Begriffe trennst du mit | (oder). „UND enthält“ muss zusätzlich vorkommen, „Enthält nicht“ darf nicht vorkommen; „Suchen in“ legt fest, wo gesucht wird. So wird ein Umsatz zugeordnet: Erst gilt die erste passende Regel in dieser Liste (mit „Hoch“ und „Runter“ änderst du die Reihenfolge; neue Regeln stehen ganz unten), passt keine, folgen deine Fixposten, dann Regeln mit „erst nach Fixposten“, zuletzt die Standardregeln. Von Hand gesetzte Kategorien werden nie überschrieben. Regeln mit „greift nie“ werden von einer früheren Regel oder einem Fixposten verdeckt. Warum ein Umsatz so zugeordnet ist, zeigt „Warum?“ in der Spalte „Herkunft“ im Reiter Umsätze.</div>
       ${this.csvProfilesHtml()}
       <h2>Online-Kursabfrage</h2><div class="bar"><label><input type="checkbox" data-act="online-prices" ${this.D.online_prices ? "checked" : ""}> Online-Kursabfrage verwenden (Yahoo, OpenFIGI, optional Alpha Vantage)</label>
       <span class="muted">Ausgeschaltet geht nichts ins Internet; Kurse dann von Hand oder per CSV eintragen. Was gesendet wird: „docs/DATENSCHUTZ.md“ im Repository.</span></div>
@@ -913,19 +1061,23 @@ class FinanzCheckPanel extends HTMLElement {
   importLogHtml() {
     const log = this.D.import_log || [], gone = this.D.deleted_count || 0;
     const when = (t) => `${dateDe(String(t || "").slice(0, 10))} ${String(t || "").slice(11, 16)}`;
-    const rows = log.slice(0, 10).map((e) => {
+    const LOG_SHOWN = 3, hidden = Math.max(0, log.length - LOG_SHOWN);
+    const rows = (this._logAll ? log : log.slice(0, LOG_SHOWN)).map((e) => {
       const s = e.stats || {};
-      return [when(e.time), this.importFilesShort(e), String(e.added), String(s.duplikate || 0), String(s.geloescht_uebersprungen || 0), String(s.manuell_zugeordnet || 0),
-        e.undone ? `<span class="muted">rückgängig ${esc(when(e.undone))}</span>` : `${btn("Details", "import-log-view", { id: e.id })} ${btn("Rückgängig …", "import-undo", { id: e.id }, "d")}`];
+      return [when(e.time), (e.kind === "depot" ? '<span class="chip">Depot</span> ' : "") + this.importFilesShort(e), String(e.added), String(s.duplikate || 0), String(e.balances || 0),
+        e.undone ? `<span class="muted">rückgängig ${esc(when(e.undone))}</span>` : `${btn("Details", "import-log-view", { id: e.id })} ${btn("Rückgängig …", "import-undo", { id: e.id }, "d")}`, String(s.geloescht_uebersprungen || 0), String(s.manuell_zugeordnet || 0)];
     });
-    return `<h2>Importprotokoll</h2>${log.length ? table([["Zeit"], ["Datei(en)"], ["Neu", "r"], ["Dubletten", "r"], ["Gelöscht übersprungen", "r"], ["Manuell zugeordnet", "r"], [""]], rows) : '<div class="muted">Noch kein Import protokolliert.</div>'}
+    return `<h2>Importprotokoll</h2>${log.length ? table([["Zeit"], ["Datei(en)", "cut cutw"], ["Neu", "r"], ["Dubletten", "r"], ["Stände", "r"], ["", "act"], ["Gelöscht übersprungen", "r"], ["Manuell zugeordnet", "r"]], rows, null, { big: "import_log" }) : '<div class="muted">Noch kein Import protokolliert.</div>'}
+      ${hidden ? `<div class="bar">${this._logAll ? btn("Weniger anzeigen", "log-less") : btn(`Ältere anzeigen (${hidden})`, "log-more")}</div>` : ""}
       <div class="bar"><span class="muted">Gelöschte Bank-Umsätze, die beim Import nicht wieder angelegt werden: ${gone}.</span>${gone ? btn("Gelöschte Umsätze vergessen", "forget-deleted") : ""}</div>`;
   }
+  do_log_more() { this._logAll = true; this.render(); }
+  do_log_less() { this._logAll = false; this.render(); }
   csvProfilesHtml() {
     const list = this.D.csv_profiles || [];
     const rows = list.map((p) => [esc(p.name || "(ohne Name)"), esc((p.columns || []).slice(0, 6).join(" · ") + ((p.columns || []).length > 6 ? " …" : "")),
       p.used ? esc(dateDe(p.used)) : "", btn("Umbenennen", "csvprof-rename", { id: p.id }) + btn("Löschen", "csvprof-del", { id: p.id }, "d")]);
-    return `<h2>CSV-Profile</h2>${list.length ? table([["Name"], ["Spalten"], ["Zuletzt genutzt"], [""]], rows) : '<div class="muted">Noch keine CSV-Zuordnung gemerkt.</div>'}
+    return `<h2>CSV-Profile</h2>${list.length ? table([["Name"], ["Spalten", "cut cutw"], ["Zuletzt genutzt"], ["", "act"]], rows) : '<div class="muted">Noch keine CSV-Zuordnung gemerkt.</div>'}
       <div class="muted">Beim ersten Import einer CSV-Datei merkt sich FinanzCheck die Zuordnung der Spalten. Eine Datei mit denselben Spaltenköpfen wird danach automatisch so gelesen. Hier kannst du einem Profil einen Namen geben oder es löschen, wenn die Zuordnung nicht mehr stimmt (die nächste Datei wird dann wieder neu erkannt). Es bleiben höchstens 10 Profile.</div>`;
   }
   do_csvprof_rename(id) {
@@ -942,17 +1094,27 @@ class FinanzCheckPanel extends HTMLElement {
     return f.length > 2 ? `${names} <span class="muted">+${f.length - 2}</span>` : names;
   }
   importFormatLabel(x) {
-    const l = { vr: "VR-Bank", sparkasse: "Sparkasse" }[x.layout];
+    if (x.layout === "depot") return "PDF (Wertpapierabrechnung)";
+    const l = { vr: "VR-Bank", sparkasse: "Sparkasse", umsatzliste: "Umsatzliste" }[x.layout];
+    if (x.format === "camt053") return "CAMT";
+    if (x.format === "mt940") return "MT940";
     return x.format === "csv" ? "CSV" : x.format === "pdf" ? (l ? `PDF (${l})` : "PDF") : "—";
   }
   do_import_log_view(id) {
     const e = (this.D.import_log || []).find((x) => x.id === id);
     if (!e) return;
     const s = e.stats || {};
+    if (e.kind === "depot") {
+      this.showInfo("Importprotokoll", `<div class="muted">${esc(dateDe(String(e.time).slice(0, 10)))} ${esc(String(e.time).slice(11, 16))} · Wertpapierabrechnung</div>
+        ${table([["Ergebnis"], ["Anzahl", "r"]], [["Neu importiert (Buchungen)", String(e.added)], ["davon Wiederanlagen", String(s.wiederanlagen || 0)], ["davon Verkäufe", String(s.verkaeufe || 0)], ["Neue Positionen", String(s.positionen_neu || 0)],
+          ["Schon vorhanden (übersprungen)", String(s.vorhanden || 0)], ["Doppelt in den Dateien", String(s.doppelt || 0)]])}
+        ${(e.files || []).length ? `<h3>Dateien</h3>${table([["Datei"], ["Format"], ["Buchungen", "r"]], e.files.map((x) => [esc(x.name), esc(this.importFormatLabel(x)), x.anzahl == null ? "" : String(x.anzahl)]))}` : ""}`);
+      return;
+    }
     const sk = (e.skipped || []).map((x) => [dateDe(x.date), eur(x.amount), esc(x.text || ""), esc(x.reason)]);
     this.showInfo("Importprotokoll", `<div class="muted">${esc(dateDe(String(e.time).slice(0, 10)))} ${esc(String(e.time).slice(11, 16))}</div>
       ${table([["Ergebnis"], ["Anzahl", "r"]], [["Neu importiert", String(e.added)], ["Dubletten (schon vorhanden)", String(s.duplikate || 0)], ["Mögliche Dubletten (importiert)", String(s.moegliche_dubletten || 0)], ["Von dir gelöscht, übersprungen", String(s.geloescht_uebersprungen || 0)],
-        ["Manuelle Einträge zugeordnet", String(s.manuell_zugeordnet || 0)], ["Umbuchungen", String(s.umbuchungen || 0)], ["Fixposten zugeordnet", String(s.posten || 0)]])}
+        ["Manuelle Einträge zugeordnet", String(s.manuell_zugeordnet || 0)], ["Umbuchungen", String(s.umbuchungen || 0)], ["Fixposten zugeordnet", String(s.posten || 0)], ["Kontostände gesetzt", String(e.balances || 0)]])}
       ${(e.files || []).length ? `<h3>Dateien</h3>${table([["Datei"], ["Format"], ["Zeitraum"], ["Umsätze", "r"]], e.files.map((x) => [esc(x.name), esc(this.importFormatLabel(x)),
         x.von && x.bis ? `${esc(dateDe(x.von))} – ${esc(dateDe(x.bis))}` : "", x.anzahl == null ? "" : String(x.anzahl)]))}` : '<div class="muted">Dateiname nicht gespeichert (Import vor dieser Version).</div>'}
       ${this.possibleHtml(e.possible, s.moegliche_dubletten)}
@@ -962,6 +1124,12 @@ class FinanzCheckPanel extends HTMLElement {
     let r;
     try { r = await this.call("undo_import", { id, dry_run: true }); } catch (e) { return; }
     const n = r.entfernt ?? 0, m = r.manuell_wiederhergestellt ?? 0;
+    if (r.depot) {
+      this.showInfo("Import rückgängig machen (Vorschau)", `<div>${esc(`Es werden ${n} Buchungen dieses Imports entfernt${r.positionen_entfernt ? ` und ${r.positionen_entfernt} dabei angelegte Positionen` : ""}.`)}</div>
+        ${r.positionen_behalten ? `<div class="muted">${esc(`${r.positionen_behalten} dabei angelegte Positionen bleiben bestehen, weil sie schon anders verwendet werden (Buchungen, Kurse oder Pläne).`)}</div>` : ""}
+        <div class="muted">Die Buchungen lassen sich danach durch erneutes Hochladen der Abrechnungen wieder importieren.</div>`, btn("Jetzt rückgängig machen", "import-undo-go", { id }, "d"));
+      return;
+    }
     const head = m ? `Es werden ${n} Umsätze dieses Imports entfernt und ${m} manuelle Einträge wiederhergestellt.` : `Es werden ${n} Umsätze dieses Imports entfernt.`;
     this.showInfo("Import rückgängig machen (Vorschau)", `<div>${esc(head)}</div>
       ${r.bearbeitet ? `<div class="err">${esc(`${r.bearbeitet} davon hast du von Hand zugeordnet; diese Zuordnung geht verloren.`)}</div>` : ""}
@@ -973,7 +1141,7 @@ class FinanzCheckPanel extends HTMLElement {
     try {
       const r = await this.call("undo_import", { id, dry_run: false });
       this.shadowRoot.querySelectorAll(".overlay").forEach((o) => o.remove());
-      this.toast(`${r.entfernt ?? 0} Umsätze entfernt`);
+      this.toast(r.depot ? `${r.entfernt ?? 0} Buchungen entfernt` : `${r.entfernt ?? 0} Umsätze entfernt`);
     } catch (e) { /* Toast kam schon */ }
   }
   async do_forget_deleted() {
@@ -982,7 +1150,7 @@ class FinanzCheckPanel extends HTMLElement {
   }
 
   /* ---------- Formulare ---------- */
-  openForm({ title, fields, submit = "Speichern", onSubmit, note = "", onCancel = null, cancelLabel = "Abbrechen", extra = [], modal = false }) {
+  openForm({ title, fields, submit = "Speichern", onSubmit, note = "", onCancel = null, cancelLabel = "Abbrechen", extra = [], modal = false, preview = null, wide = false }) {
     const wrap = document.createElement("div"); wrap.className = "overlay";
     const input = (f) => {
       const id = `f_${f.n}`;
@@ -992,8 +1160,8 @@ class FinanzCheckPanel extends HTMLElement {
       if (f.t === "area") return `<textarea id="${id}" rows="4">${esc(f.v ?? "")}</textarea>`;
       return `<input id="${id}" type="${f.t === "number" ? "number" : f.t || "text"}" ${f.t === "number" ? 'step="any"' : ""} value="${esc(f.v ?? "")}">`;
     };
-    wrap.innerHTML = trHtml(`<form class="modal"><h3>${esc(title)}</h3>${note ? `<div class="hint">${esc(note)}</div>` : ""}${fields.map((f) => `<label${f.w ? ` data-when="${esc(f.w[0])}:${esc(f.w[1])}"` : ""}>${esc(f.l)}${f.r ? " *" : ""}${input(f)}${f.h ? `<span class="hint">${esc(f.h)}</span>` : ""}</label>`).join("")}
-      <div class="err" hidden></div><div class="bar foot">${extra.map((x, i) => `<button class="b" type="button" data-extra="${i}">${esc(x.label)}</button>`).join("")}<button class="b p" type="submit">${esc(submit)}</button><button class="b" type="button" data-close>${esc(cancelLabel)}</button></div></form>`);
+    wrap.innerHTML = trHtml(`<form class="modal${wide ? " rules" : ""}"><h3>${esc(title)}</h3>${note ? `<div class="hint">${esc(note)}</div>` : ""}${fields.map((f) => `<label${f.w ? ` data-when="${esc(f.w[0])}:${esc(f.w[1])}"` : ""}>${esc(f.l)}${f.r ? " *" : ""}${input(f)}${f.h ? `<span class="hint">${esc(f.h)}</span>` : ""}</label>`).join("")}
+      ${preview ? '<div class="rprev" aria-live="polite"></div>' : ""}<div class="err" hidden></div><div class="bar foot">${extra.map((x, i) => `<button class="b" type="button" data-extra="${i}">${esc(x.label)}</button>`).join("")}<button class="b p" type="submit">${esc(submit)}</button><button class="b" type="button" data-close>${esc(cancelLabel)}</button></div></form>`);
     const form = wrap.querySelector("form"), err = wrap.querySelector(".err");
     // Felder, die nur zu einer bestimmten Auswahl gehören (w: [Feldname, Wert]), ein-/ausblenden
     const refresh = () => form.querySelectorAll("label[data-when]").forEach((lb) => {
@@ -1015,21 +1183,65 @@ class FinanzCheckPanel extends HTMLElement {
       if (sel.value === NEW_CAT) this.newCategoryInline(sel, {});
       else sel.dataset.prev = sel.value;
     });
+    const values = () => { const v = {}; for (const f of fields) { const el = form.querySelector(`#f_${f.n}`); v[f.n] = f.t === "check" ? el.checked : el.value.trim(); } return v; };
+    if (preview) {  // Vorschau (Trefferliste) neu berechnen, kurz nach der letzten Eingabe; veraltete Antworten werden verworfen
+      let seq = 0, timer = null;
+      const box = wrap.querySelector(".rprev");
+      const run = async () => { const my = ++seq; let html = ""; try { html = await preview(values()); } catch (e) { html = ""; } if (my === seq && box) box.innerHTML = trHtml(html); };
+      const later = () => { if (timer) clearTimeout(timer); timer = setTimeout(run, 350); };
+      form.addEventListener("input", later); form.addEventListener("change", later);
+      run();
+    }
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
-      const v = {};
-      for (const f of fields) { const el = form.querySelector(`#f_${f.n}`); v[f.n] = f.t === "check" ? el.checked : el.value.trim(); }
+      const v = values();
       try { await onSubmit(v); wrap.remove(); } catch (ex) { err.hidden = false; err.textContent = trText(ex.message || String(ex)); }
     });
     this.shadowRoot.appendChild(wrap);
     wrap.querySelector("input,select,textarea")?.focus();
   }
-  showInfo(title, html, right = "", cls = "") {  // right: Aktionsknöpfe, stehen rechts direkt vor „Schließen“
-    const wrap = document.createElement("div"); wrap.className = "overlay";
-    wrap.innerHTML = trHtml(`<div class="modal${cls || html.includes("<table") ? " " + (cls || "imp") : ""}"><h3>${esc(title)}</h3>${html}<div class="bar foot">${right}<button class="b${right ? "" : " p"}" data-close>Schließen</button></div></div>`);
-    wrap.addEventListener("click", (e) => { if (e.target === wrap || e.target.hasAttribute("data-close")) wrap.remove(); });
+  /* „Groß“-Wahl je Fenster (T-123), im Browser gemerkt; ohne lokale Ablage gilt die Normalgröße */
+  bigKey(title) { return "fc_big:" + String(title).replace(/[:(].*$/, "").trim(); }
+  bigGet(title) { try { return localStorage.getItem(this.bigKey(title)) === "1"; } catch (e) { return false; } }
+  bigSet(title, on) { try { if (on) localStorage.setItem(this.bigKey(title), "1"); else localStorage.removeItem(this.bigKey(title)); } catch (e) { /* ohne Ablage nur für diese Sitzung */ } }
+  showInfo(title, html, right = "", cls = "", onClose = null) {  // right: Aktionsknöpfe, stehen rechts direkt vor „Schließen“; onClose: nur wenn der Nutzer schließt (nicht beim programmatischen Ersetzen)
+    const wrap = document.createElement("div"); wrap.className = "overlay"; wrap.setAttribute?.("data-esc", "1");
+    const hasTable = html.includes("<table") && !String(cls).includes("cmp"), big = hasTable && this.bigGet(title);
+    wrap.innerHTML = trHtml(`<div class="modal${cls || hasTable ? " " + (cls || "imp") : ""}${big ? " big" : ""}" role="dialog" aria-modal="true"><div class="mhead"><h3>${esc(title)}</h3>${hasTable ? `<button class="b bigbtn" data-bigtoggle title="Fenster vergrößern oder verkleinern (Esc schließt)">${big ? "Normal" : "Groß"}</button>` : ""}</div>${html}<div class="bar foot">${right}<button class="b${right ? "" : " p"}" data-close>Schließen</button></div></div>`);
+    wrap.addEventListener("click", (e) => {
+      if (e.target && e.target.hasAttribute && e.target.hasAttribute("data-bigtoggle")) {  // nur Klassen umschalten: Eingaben und Auswahl bleiben erhalten
+        const m = wrap.querySelector(".modal"), on = !m.classList.contains("big");
+        m.classList.toggle("big", on); e.target.textContent = trText(on ? "Normal" : "Groß"); this.bigSet(title, on); return;
+      }
+      if (e.target === wrap || e.target.hasAttribute("data-close")) { wrap.remove(); if (onClose) onClose(); }
+    });
     this.shadowRoot.appendChild(wrap);
     return wrap;
+  }
+  /* Bildlauf eines Fensters oder Reiters merken und nach dem Neuzeichnen wiederherstellen (jede Tabelle hat ihren eigenen Bereich) */
+  scrollSnap(root) {
+    if (!root || !root.querySelectorAll) return null;
+    return { top: root.scrollTop || 0, inner: [...root.querySelectorAll(".scroll")].map((e) => [e.scrollLeft, e.scrollTop]) };
+  }
+  scrollRestore(root, snap, innerOnly = false) {
+    if (!snap || !root || !root.querySelectorAll) return;
+    if (!innerOnly) root.scrollTop = snap.top;
+    root.querySelectorAll(".scroll").forEach((e, i) => { const p = snap.inner[i]; if (p) { e.scrollLeft = p[0]; e.scrollTop = p[1]; } });
+  }
+  /* Tabelle im Reiter groß anzeigen (T-123): dieselbe Tabelle füllt den Bildschirm, Bearbeiten wirkt wie im Reiter; Esc oder erneuter Klick stellt zurück */
+  twLabel(on) { return trText(on ? "Verkleinern" : "Tabelle groß anzeigen"); }
+  twApply() {
+    if (!this.shadowRoot.querySelectorAll) return;
+    this.shadowRoot.querySelectorAll(".tw").forEach((el) => { const on = el.dataset.tw === this._twFull; el.classList.toggle("full", on); const b = el.querySelector("button"); if (b) b.textContent = this.twLabel(on); });
+  }
+  do_tw_big(id) { this._twFull = this._twFull === id ? null : id; this.twApply(); }
+  connectedCallback() { document.addEventListener("keydown", this._esc); }
+  disconnectedCallback() { document.removeEventListener("keydown", this._esc); }
+  _onEsc(e) {  // Esc schließt das oberste Fenster (nur Anzeigefenster, nie ein Formular mit Eingaben) oder die große Tabelle
+    if (e.key !== "Escape") return;
+    const all = this.shadowRoot.querySelectorAll(".overlay"), top = all.length ? all[all.length - 1] : null;
+    if (top) { if (top.hasAttribute("data-esc")) { const c = top.querySelector("[data-close]"); if (c) { e.preventDefault(); c.click(); } } return; }
+    if (this._twFull) { e.preventDefault(); this._twFull = null; this.twApply(); }
   }
 
   /* ---------- Ansicht in Home Assistant: Dashboard-Vorlage und Grafana ---------- */
@@ -1046,16 +1258,32 @@ class FinanzCheckPanel extends HTMLElement {
       return `          - entity: ${id}\n            name: ${t(de)}`;
     };
     const entities = (kind, list) => ["        entities:", ...list.map(([k, n]) => row(kind, k, n))];
+    const sid = (key) => { const id = this._entityId(key); if (!id) missing.push(key); return id || `sensor.finanzcheck_${key}`; };
+    // Ampel der Budgets (T-099): genau eine der drei Kacheln ist sichtbar (rot: mindestens ein Budget überschritten, gelb: mindestens eines ab 80 %, sonst grün)
+    const light = (cond, key, name, icon, color) => [
+      "          - type: conditional", "            conditions:",
+      ...cond.flatMap(([k, op, n]) => ["              - condition: numeric_state", `                entity: ${sid(k)}`, `                ${op}: ${n}`]),
+      "            card:", "              type: tile", `              entity: ${sid(key)}`, `              name: ${t(name)}`, `              icon: ${icon}`, `              color: ${color}`];
     const yaml = [
       `# ${trText("FinanzCheck-Dashboard (Vorlage)")}`,
       "title: FinanzCheck", "views:", "  - title: FinanzCheck", "    path: finanzcheck", "    icon: mdi:wallet", "    cards:",
+      "      - type: vertical-stack", "        cards:",
+      ...light([["budget_over_count", "above", 0]], "budget_over_count", "Budgets überschritten", "mdi:alert-circle", "red"),
+      ...light([["budget_over_count", "below", 1], ["budget_warn_count", "above", 0]], "budget_warn_count", "Budgets ab 80 % verbraucht", "mdi:alert", "orange"),
+      ...light([["budget_over_count", "below", 1], ["budget_warn_count", "below", 1]], "budget_over_count", "Budgets im Rahmen (keine überschritten)", "mdi:check-circle", "green"),
+      "      - type: entities", `        title: ${t("Hinweise")}`,
+      ...entities("sensor", [["budget_over_count", "Budgets überschritten"], ["budget_warn_count", "Budgets ab 80 % verbraucht"], ["item_alert_count", "Hinweise zu Fixposten"], ["price_alert_count", "Kursalarme"]]),
       "      - type: custom:finanzcheck-month-card", `        title: ${t("Laufende Ausgaben pro Monat nach Kategorie")}`,
       "      - type: entities", `        title: ${t("Aktueller Monat")}`,
       ...entities("sensor", [["plan_income", "Einnahmen Plan"], ["actual_income", "Einnahmen Ist"], ["plan_expense", "Ausgaben Plan"], ["actual_expense", "Ausgaben Ist"], ["variable_expense", "Laufende Ausgaben"], ["plan_balance", "Saldo Plan"]]),
-      "      - type: entities", `        title: ${t("Vermögen")}`,
-      ...entities("sensor", [["net_worth", "Vermögen gesamt"], ["accounts_total", "Kontostände gesamt"], ["portfolio_value", "Depotwert"], ["portfolio_cost", "Depot Einstandswert"], ["portfolio_unrealized", "Depot Gewinn/Verlust (offen)"], ["portfolio_gain_all", "Depot Gewinn/Verlust seit Kauf"]]),
+      "      - type: entities", `        title: ${t("Vermögen und Schulden")}`,
+      ...entities("sensor", [["net_worth", "Vermögen gesamt"], ["accounts_assets", "Guthaben auf Konten"], ["accounts_liabilities", "Schulden"], ["accounts_total", "Kontostände nach Abzug der Schulden"], ["portfolio_value", "Depotwert"], ["portfolio_cost", "Depot Einstandswert"], ["portfolio_unrealized", "Depot Gewinn/Verlust (offen)"], ["portfolio_gain_all", "Depot Gewinn/Verlust seit Kauf"]]),
       "      - type: statistics-graph", `        title: ${t("Vermögen im Verlauf")}`, "        chart_type: line", "        period: day", "        days_to_show: 365", "        stat_types: [mean]",
-      ...entities("stat", [["net_worth", "Vermögen gesamt"], ["accounts_total", "Kontostände gesamt"], ["portfolio_value", "Depotwert"]]),
+      ...entities("stat", [["net_worth", "Vermögen gesamt"], ["accounts_total", "Kontostände nach Abzug der Schulden"], ["portfolio_value", "Depotwert"]]),
+      "      - type: statistics-graph", `        title: ${t("Guthaben und Schulden im Verlauf")}`, "        chart_type: line", "        period: day", "        days_to_show: 365", "        stat_types: [mean]",
+      ...entities("stat", [["accounts_assets", "Guthaben auf Konten"], ["accounts_liabilities", "Schulden"]]),
+      "      - type: statistics-graph", `        title: ${t("Einnahmen und Ausgaben pro Monat (Plan)")}`, "        chart_type: bar", "        period: month", "        days_to_show: 365", "        stat_types: [mean]",
+      ...entities("stat", [["plan_income_month", "Einnahmen Plan"], ["plan_expense_month", "Ausgaben Plan"]]),
       "      - type: statistics-graph", `        title: ${t("Ausgaben pro Monat: Plan und Ist")}`, "        chart_type: bar", "        period: month", "        days_to_show: 365", "        stat_types: [mean]",
       ...entities("stat", [["plan_expense_month", "Ausgaben Plan"], ["actual_expense_month", "Ausgaben Ist"]]),
     ];
@@ -1097,6 +1325,10 @@ class FinanzCheckPanel extends HTMLElement {
     if (t.tagName === "SELECT" && t.value !== NEW_CAT) t.dataset.prev = t.value;
     if (act === "month" && t.value) { this._month = t.value; this.load(); }
     else if (act === "archived") { this._showArchived = t.checked; this.render(); }
+    else if (act === "items-q") { this._itemQ = t.value; this.render(); }
+    else if (act === "ce-auto") { this.call("set_contract_end_auto", { enabled: t.checked }).then(() => this.toast(t.checked ? "Eingeschaltet: Posten mit abgelaufenem Vertragsende werden automatisch beendet." : "Ausgeschaltet")).catch(() => {}); }
+    else if (act === "tax-year") { const y = Number(t.value); if (y >= 2000 && y <= 2100) { this._taxYear = y; this._tax = null; this.render(); this.taxFetch().then(() => this.render()); } }
+    else if (act === "month-open") { this._monthOpen = t.checked; this.render(); }
     else if (act === "hide-zero") { this._hideZero = t.checked; try { localStorage.setItem("fc_hide_zero", t.checked ? "1" : "0"); } catch (e) { /* ohne Speicher weiter */ } this.render(); }
     else if (act === "bcat" && t.value === NEW_CAT) {
       const b = this.D.bookings[t.dataset.id];
@@ -1111,8 +1343,21 @@ class FinanzCheckPanel extends HTMLElement {
       if (it && cat && it.category) cat.value = it.category;
     } else if (t.id === "q_cat" && t.value === NEW_CAT) {
       this.newCategoryInline(t, { direction: this.shadowRoot.querySelector("#q_dir")?.value === "income" ? "income" : "expense" });
+    } else if (act === "bq") { this._bq = t.value; this.render();
     } else if (act === "bfilter") { this._bfilter = t.value; this.render(); }
     else if (act === "bacc") { this._bacc = t.value; this.render(); }
+    else if (act === "imp-sel") { const set = this._impSel = this._impSel || new Set(); if (t.checked) set.add(t.dataset.file); else set.delete(t.dataset.file); this.renderImportDry(); }
+    else if (act === "opn-f") { const st = this._op; st[t.dataset.k] = t.type === "checkbox" ? t.checked : t.value; st.page = 0; this.renderOpenList(); }
+    else if (act === "opn-sel") { const st = this._op; if (t.checked) st.sel.add(t.dataset.id); else st.sel.delete(t.dataset.id); }
+    else if (act === "opn-bulk") { this._op.cat = t.value; }
+    else if (act === "opn-cat") { if (t.value) this.call("update_booking", { id: t.dataset.id, category: t.value }).then(() => { this.toast("Kategorie gespeichert"); this.renderOpenList(); }).catch(() => {}); }
+    else if (act === "imp-sug-cat") { this._sugCat = { ...(this._sugCat || {}), [t.dataset.i]: t.value }; }
+    else if (act === "imp-dp-create") { this._dp = { ...(this._dp || {}), create: t.value === "1" }; this.renderDepotDry(); }
+    else if (act === "imp-setbal") { this._impSetBal = t.value === "1"; this.renderImportDry(); }
+    else if (act === "imp-bulk") {
+      if (t.value === "__new") { this.accForm(null, (aid) => { this._impBulk = aid || ""; this.renderImportDry(); }); return; }
+      this._impBulk = t.value;
+    }
     else if (act === "imp-acc") {
       if (t.value === "__new") { this.accForm(null, (aid) => { if (aid) this._impAcc[t.dataset.file] = aid; this.renderImportDry(); }); return; }
       this._impAcc = { ...(this._impAcc || {}), [t.dataset.file]: t.value }; this.renderImportDry();
@@ -1135,7 +1380,10 @@ class FinanzCheckPanel extends HTMLElement {
   _onClick(e) {
     const el = e.target.closest("[data-act]"); if (!el || el.tagName === "INPUT" || el.tagName === "SELECT") return;
     const act = el.dataset.act, id = el.dataset.id;
-    if (act === "tab") { this._tab = el.dataset.tab; this.render(); }
+    if (act === "tab") {
+      this._tab = el.dataset.tab;
+      if (this._tab === "tax") { this._tax = null; this.render(); this.taxFetch().then(() => this.render()); } else this.render();
+    }
     else if (act === "reload") this.load();
     else if (act === "tx-filter") { this._posFilter = id || ""; this._tab = "depot"; this.render(); }
     else if (act === "tx-all") { this._allTx = true; this.render(); }
@@ -1234,13 +1482,13 @@ class FinanzCheckPanel extends HTMLElement {
     return [{ n: "name", l: "Name", v: it?.name, r: true }, { n: "category", l: "Kategorie", t: "select", v: it?.category, o: this.catOptionsNew() },
       ...(adding ? [{ n: "amount", l: `Betrag pro Fälligkeit (${CUR})`, t: "number", r: true, v: it?.amountPre }, { n: "amount_from", l: "gilt ab Monat", t: "month", v: ymNow() }] : []),
       ...(adding ? [] : [{ n: "start", l: "Gültig ab Monat", t: "month", v: it?.start || "", h: "Vor diesem Monat wird nichts geplant" },
-        { n: "end", l: "Gültig bis Monat (leer = unbefristet)", t: "month", v: it?.end || "" }]),
+        { n: "end", l: "Gültig bis Monat (leer = unbefristet)", t: "month", v: it?.end || "", ...(x.contract_end_auto ? { h: "Automatisch zum Vertragsende gesetzt. Leeren macht es rückgängig; der Posten bleibt dann aktiv." } : {}) }]),
       ...rhythmFields(it?.rhythm || { every: 1 }),
       { n: "due_day", l: "Fälligkeitstag im Monat", v: it?.due_day ?? 1, h: "1–31 oder „end“ für Monatsende" },
       { n: "auto", l: "Ist automatisch (Gehalt, Dauerauftrag …)", t: "select", v: it?.auto_actual == null ? "" : it.auto_actual ? "yes" : "no",
         o: [["", "wie Kategorie"], ["yes", "ja – gilt ab Fälligkeit als Ist"], ["no", "nein – Ist selbst eintragen"]] },
       { n: "wer", l: "Wer (Name)", v: x.Wer || "" }, { n: "nr", l: "Vertragsnummer", v: x.Vertragsnummer || "" },
-      { n: "cend", l: "Vertragsende (optional)", t: "date", v: x.contract_end || "" }, { n: "cnotice", l: "Kündigungsfrist in Tagen (optional, Hinweis 30 Tage vor Fristende)", t: "number", v: x.notice_days ?? "" }, { n: "note", l: "Notiz", v: it?.note || "" }];
+      { n: "cend", l: "Vertragsende (optional)", t: "date", v: isoDay(x.contract_end), ...(x.contract_end && !isoDay(x.contract_end) ? { h: `Bisheriger Text nicht lesbar: ${x.contract_end}. Formate: JJJJ-MM-TT oder TT.MM.JJJJ.` } : { h: "Nach diesem Datum kann der Posten zum Vertragsende beendet werden (Hinweis im Reiter Posten)." }) }, { n: "cnotice", l: "Kündigungsfrist in Tagen (optional, Hinweis 30 Tage vor Fristende)", t: "number", v: x.notice_days ?? "" }, { n: "note", l: "Notiz", v: it?.note || "" }];
   }
   autoValue(v) { return v === "yes" ? true : v === "no" ? false : null; }
   itemExtra(v, old = {}) { const e = { ...old }; for (const [k, val] of [["Wer", v.wer], ["Vertragsnummer", v.nr], ["contract_end", v.cend], ["notice_days", v.cnotice !== "" && v.cnotice != null ? Number(v.cnotice) : ""]]) { if (val) e[k] = val; else delete e[k]; } return e; }
@@ -1412,7 +1660,7 @@ class FinanzCheckPanel extends HTMLElement {
       ${r.verfahren ? `<h3>Kostenbasis-Verfahren im Vergleich (nur Information)</h3>${table([["Verfahren"], ["Kostenbasis", "r"], ["Realisiert", "r"], ["Nicht realisiert", "r"], ["Gesamt", "r"]],
         [["fifo", "FIFO (gilt für die deutsche Steuer und in FinanzCheck)"], ["lifo", "LIFO (zuletzt gekauft, zuerst verkauft)"], ["hifo", "HIFO (teuerste zuerst)"], ["avg", "Gewichteter Durchschnitt"]].map(([k, l]) => [esc(l), eur(r.verfahren[k].basis), eur(r.verfahren[k].realized), cell(r.verfahren[k].unrealized, eur), cell(r.verfahren[k].total, eur)]))}
         <div class="muted">Die Verfahren ordnen die verkauften Stücke anderen Käufen zu. Der Gesamtgewinn ist gleich, nur die Aufteilung in realisiert und nicht realisiert ändert sich. Alle Auswertungen in FinanzCheck rechnen mit FIFO.</div>` : ""}
-      ${rows.length ? table([["Datum"], ["Art"], ["Stück", "r"], ["Kurs", "r"], ["Gebühr", "r"], ["Steuer", "r"], ["Geldfluss", "r"], ["Bestand danach", "r"], ["Netto eingesetzt", "r"], ["Notiz"], [""]], body) : '<div class="muted">Noch keine Buchungen.</div>'}`,
+      ${rows.length ? table([["Datum"], ["Art"], ["Stück", "r"], ["Kurs", "r"], ["Gebühr", "r"], ["Steuer", "r"], ["Geldfluss", "r"], ["Bestand danach", "r"], ["Netto eingesetzt", "r"], ["Notiz"], ["", "act"]], body) : '<div class="muted">Noch keine Buchungen.</div>'}`,
       btn("Ausschüttung erfassen", "dist-new", { id }, "p"));
   }
   /* Renditen (T-010): je Position geldgewichtet (IZF) und zeitgewichtet (TWR), Gesamtdepot geldgewichtet; nicht Berechenbares bleibt leer */
@@ -1464,19 +1712,32 @@ class FinanzCheckPanel extends HTMLElement {
     const alerts = ((a && a.response) || a || {}).hinweise || [], sugg = ((v && v.response) || v || {}).vorschlaege || [];
     this._recurring = sugg;
     const RH = { monthly: "monatlich", quarterly: "vierteljährlich", yearly: "jährlich" };
-    const aKind = { amount_changed: "Betrag geändert", missing: "Zahlung ausgeblieben", notice: "Kündigungsfrist", unexpected: "Unerwartete Zahlung" };
+    const aKind = { amount_changed: "Betrag geändert", missing: "Zahlung ausgeblieben", notice: "Kündigungsfrist", unexpected: "Unerwartete Zahlung", contract_expired: "Vertrag abgelaufen" };
     const aText = (x) => (x.kind === "amount_changed" ? `${dateDe(x.date)}: geplant ${eur(x.planned)}, gebucht ${eur(x.paid)} (${x.diff_percent > 0 ? "+" : ""}${numF(x.diff_percent, 1)} %)`
       : x.kind === "notice" ? `Vertragsende ${dateDe(x.contract_end)}, Kündigung bis ${dateDe(x.deadline)} (${x.days_left >= 0 ? `noch ${x.days_left} Tage` : `seit ${-x.days_left} Tagen verstrichen`})`
+      : x.kind === "contract_expired" ? `Vertragsende ${dateDe(x.contract_end)}: Posten beenden?`
       : x.kind === "unexpected" ? `${dateDe(x.date)}: ${eur(x.paid)} gebucht, aber in diesem Monat nicht fällig`
       : `Fällig im ${esc(x.month)} (${dateDe(x.due)}), geplant ${eur(x.planned)}, nichts gebucht`);
-    const aRows = alerts.map((x) => [esc(x.name || ""), aKind[x.kind] || x.kind, aText(x)]);
+    const aRows = alerts.map((x) => [esc(x.name || ""), aKind[x.kind] || x.kind, aText(x), x.kind === "contract_expired" ? this.ceButtons(x.item) : ""]);
     const sRows = sugg.map((x, i) => [esc(x.name), esc(RH[x.rhythm] || x.rhythm), eur(x.amount_median), `${x.count}×, zuletzt ${dateDe(x.last)}`, x.category ? esc(this.catName(x.category)) : "–", btn("Als Posten anlegen", "recurring-item", { id: String(i) }, "p")]);
     this.shadowRoot.querySelectorAll(".overlay").forEach((o) => o.remove());
     this.showInfo("Wiederkehrende Zahlungen und Hinweise", `<h3>Hinweise zu deinen Fixposten</h3>
-      ${alerts.length ? table([["Posten"], ["Hinweis"], ["Einzelheiten"]], aRows) : '<div class="muted">Keine Auffälligkeiten: keine geänderten Beträge (mehr als 5 %) und keine ausgebliebenen Zahlungen.</div>'}
+      ${alerts.length ? table([["Posten"], ["Hinweis"], ["Einzelheiten"], ["", "act"]], aRows) : '<div class="muted">Keine Auffälligkeiten: keine geänderten Beträge (mehr als 5 %) und keine ausgebliebenen Zahlungen.</div>'}
       <h3>Erkannte wiederkehrende Zahlungen (noch kein Fixposten)</h3>
       <div class="muted">Gefunden in deinen Umsätzen ohne Fixposten: gleiche Gegenseite, ähnlicher Betrag (±7,5 %), regelmäßiger Abstand (monatlich und vierteljährlich ab 3, jährlich ab 2 Zahlungen) und noch nicht beendet. Es sind nur Vorschläge: „Als Posten anlegen“ öffnet das Formular zum Prüfen, bestehende Umsätze und Kategorien werden nicht verändert.</div>
-      ${sugg.length ? table([["Gegenseite"], ["Rhythmus"], ["Betrag", "r"], ["Gefunden"], ["Kategorie"], [""]], sRows) : '<div class="muted">Keine Vorschläge.</div>'}`);
+      ${sugg.length ? table([["Gegenseite"], ["Rhythmus"], ["Betrag", "r"], ["Gefunden"], ["Kategorie"], ["", "act"]], sRows) : '<div class="muted">Keine Vorschläge.</div>'}`);
+  }
+  /* Abgelaufenes Vertragsende (T-140): beenden oder ignorieren */
+  ceButtons(id) { return btn("Zum Vertragsende beenden", "ce-end", { id }, "p") + btn("Ignorieren", "ce-ignore", { id }); }
+  async do_ce_end(id) {
+    const it = this.D.items[id], a = (this.D.contract_expired || []).find((x) => x.item === id), ym = a?.end_month || "";
+    if (!it || !ask(`Posten „${it.name}“ zum Vertragsende (${ym ? ym.slice(5) + "/" + ym.slice(0, 4) : "?"}) beenden? Der Plan endet damit nach diesem Monat (Monat, Prognose, Kalender). Gebuchte Umsätze, auch eine Einmalzahlung zum Vertragsende, bleiben dem Posten zugeordnet. Im Posten lässt sich das Ende wieder entfernen.`)) return;
+    try { await this.call("end_item_at_contract_end", { id }); this.toast("Posten beendet"); } catch (e) { return; }
+    if (this.shadowRoot.querySelector(".overlay")) this.do_recurring_open();
+  }
+  async do_ce_ignore(id) {
+    try { await this.call("ignore_contract_end", { id }); this.toast("Hinweis ausgeblendet"); } catch (e) { return; }
+    if (this.shadowRoot.querySelector(".overlay")) this.do_recurring_open();
   }
   do_recurring_item(i) {
     const x = (this._recurring || [])[Number(i)]; if (!x) return;
@@ -1503,7 +1764,7 @@ class FinanzCheckPanel extends HTMLElement {
     this._budgetFree = free.map(([id]) => id);
     this.shadowRoot.querySelectorAll(".overlay").forEach((o) => o.remove());
     this.showInfo(`Budgets ${month}`, `<div class="muted">Monatsbudget je Ausgaben-Kategorie. „Ausgegeben“ ist die Summe der Ausgaben der Kategorie im Monat (Erstattungen mindern, Umbuchungen zählen nicht). Mit Übertrag wird nicht Verbrauchtes in den Folgemonat übernommen; eine Überschreitung wird nicht vom Folgemonat abgezogen. Ab 80 % steht „ab 80 % verbraucht“, über 100 % „überschritten“. Das Diagramm zeigt die Ausgaben der letzten 12 Monate (rot = über dem verfügbaren Budget). Der Monat folgt der Auswahl oben.</div>
-      ${list.length ? table([["Kategorie"], ["Budget", "r"], ["Übertrag", "r"], ["Verfügbar", "r"], ["Ausgegeben", "r"], ["Verbleibend", "r"], ["%", "r"], ["Ampel"], ["12 Monate"], [""]], rows) : '<div class="muted">Noch keine Budgets.</div>'}
+      ${list.length ? table([["Kategorie"], ["Budget", "r"], ["Übertrag", "r"], ["Verfügbar", "r"], ["Ausgegeben", "r"], ["Verbleibend", "r"], ["%", "r"], ["Ampel"], ["12 Monate"], ["", "act"]], rows) : '<div class="muted">Noch keine Budgets.</div>'}
       <h3>Budget für eine weitere Kategorie</h3><div>${free.slice(0, 40).map(([id, c]) => btn(c.name, "budget-set", { id })).join(" ") || '<span class="muted">Alle Kategorien haben ein Budget.</span>'}</div>`);
   }
   do_budget_set(id) {
@@ -1543,10 +1804,7 @@ class FinanzCheckPanel extends HTMLElement {
       <div class="muted">Auffällig heißt: Ausgaben der Kategorie liegen über Durchschnitt + 2 Standardabweichungen der bis zu 6 Vormonate, mindestens 30 % und 10 € darüber. Die Prognose ist eine Hochrechnung, keine Zusage.</div>`);
   }
   do_outlook_go(id) { this.do_outlook_open(null, null, id); }
-  do_booking_tax(id) {
-    const b = this.D.bookings[id]; if (!b) return;
-    this.call("set_tax_relevant", { id, value: !b.tax_relevant }).catch(() => {});
-  }
+  do_booking_tax(id) { this.do_tax_booking(id); }
   /* Jahresanalyse (T-039): Monate, Fixkostenanteil, Hochrechnung, Kategorien; Export der steuerrelevanten Umsätze als CSV */
   async do_year_open(id, el, yearArg) {
     const year = Number(yearArg || this._yearSel || new Date().getFullYear());
@@ -1557,24 +1815,132 @@ class FinanzCheckPanel extends HTMLElement {
     const pj = r.projection;
     const mrows = (r.months || []).map((m) => [esc(m.month), eur(m.income), eur(m.expense), `<span class="${cls(m.balance)}">${eur(m.balance)}</span>`]);
     this.shadowRoot.querySelectorAll(".overlay").forEach((o) => o.remove());
-    this.showInfo(`Jahresanalyse ${year}`, `<div class="bar">${btn("◀ Vorjahr", "year-go", { id: String(year - 1) })}${btn("Folgejahr ▶", "year-go", { id: String(year + 1) })}${btn("Steuerrelevante Umsätze als CSV", "year-tax", { id: String(year) })}</div>
+    this.showInfo(`Jahresanalyse ${year}`, `<div class="bar">${btn("◀ Vorjahr", "year-go", { id: String(year - 1) })}${btn("Folgejahr ▶", "year-go", { id: String(year + 1) })}${btn("Steuerjahr öffnen", "year-tax", { id: String(year) })}</div>
       ${table([["Kennzahl"], ["Betrag", "r"]], [["Einnahmen", eur(r.income || 0)], ["Ausgaben", eur(r.expense || 0)], ["Saldo", `<span class="${cls(r.balance || 0)}">${eur(r.balance || 0)}</span>`],
         ["Davon Fixposten", eur(r.fixed || 0)], ["Davon laufende Ausgaben", eur(r.variable || 0)], ["Fixkostenanteil an den Ausgaben", r.fixed_share == null ? "–" : `${numF(r.fixed_share, 1)} %`],
         ...(pj ? [[r.complete ? "Jahr abgeschlossen" : "Hochrechnung Ausgaben auf das ganze Jahr", eur(pj.expense)], [r.complete ? "Saldo" : "Hochrechnung Saldo auf das ganze Jahr", eur(pj.balance)]] : []),
-        ["Steuerrelevant markiert (Anzahl)", String((r.tax || {}).count || 0)], ["Steuerrelevant: Ausgaben", eur((r.tax || {}).expense || 0)], ["Steuerrelevant: Einnahmen", eur((r.tax || {}).income || 0)]])}
+        ["Steuerjahr: markierte Ausgaben (Anzahl)", String((r.tax || {}).count || 0)], ["Steuerjahr: Brutto", eur((r.tax || {}).gross || 0)], ["Steuerjahr: absetzbar", eur((r.tax || {}).deductible || 0)]])}
       <h3>Je Monat</h3>${table([["Monat"], ["Einnahmen", "r"], ["Ausgaben", "r"], ["Saldo", "r"]], mrows)}
       <h3>Ausgaben je Kategorie</h3>${table([["Kategorie"], ["Betrag", "r"]], (r.categories || []).slice(0, 15).map((c) => [esc(c.name), eur(c.amount)]))}
-      <div class="muted">Umbuchungen zählen nicht. Die Hochrechnung rechnet die bisherigen Werte nach der vergangenen Zeit des Jahres auf zwölf Monate hoch und ist bei starken Schwankungen (Einmalzahlungen) nur eine grobe Schätzung. Steuerrelevant markierst du Umsätze in der Umsatzliste mit „Steuer“; die Beurteilung, was steuerlich zählt, liegt bei dir.</div>`);
+      <div class="muted">Umbuchungen zählen nicht. Die Hochrechnung rechnet die bisherigen Werte nach der vergangenen Zeit des Jahres auf zwölf Monate hoch und ist bei starken Schwankungen (Einmalzahlungen) nur eine grobe Schätzung. Das Steuerjahr (eigener Reiter) wertet die markierten Ausgaben aus; die Beurteilung, was steuerlich zählt, liegt bei dir.</div>`);
   }
   do_year_go(id) { this.do_year_open(null, null, id); }
-  async do_year_tax(id) {
+  do_year_tax(id) {  // Steuerjahr dieses Jahres im eigenen Reiter öffnen
+    this.shadowRoot.querySelectorAll(".overlay").forEach((o) => o.remove());
+    this._taxYear = Number(id); this._tax = null; this._tab = "tax"; this.render(); this.taxFetch().then(() => this.render());
+  }
+
+  /* ---------- Steuerjahr (T-115, T-116): Steuerarten, Zuordnung, Einzelmarkierung, Auswertung, Export ---------- */
+  taxTypeName(id) { return ((this.D.tax?.types || []).find((x) => x.id === id) || {}).name || id; }
+  taxYearSel() { return this._taxYear || (this._taxYear = new Date().getFullYear() - 1); }
+  async taxFetch() {
+    const year = this.taxYearSel();
+    try {
+      const r = await this._hass.callWS({ type: "finanzcheck/call", service: "get_tax_report", data: { year } });
+      this._tax = { ...((r && r.response) || r || {}), year };
+    } catch (e) { this._tax = null; this.toast(e.message || "Fehlgeschlagen", true); }
+  }
+  taxShare(v) { return `${numF(v, 2)} %`; }
+  tab_tax() {
+    const year = this.taxYearSel(), r = this._tax && this._tax.year === year ? this._tax : null;
+    const bar = `<div class="bar">${btn("◀ Vorjahr", "tax-go", { id: String(year - 1) })}<label>Jahr <input type="number" min="2000" max="2100" data-act="tax-year" value="${year}" style="width:90px"></label>${btn("Folgejahr ▶", "tax-go", { id: String(year + 1) })}
+      ${btn("Als PDF exportieren", "tax-export", { id: "pdf" }, "p")}${btn("Als CSV exportieren", "tax-export", { id: "csv" })}${btn("Steuerarten …", "tax-types")}${btn("Zuordnungen …", "tax-links")}</div>`;
+    if (!r) return `<h2>Steuerjahr</h2>${bar}<div class="muted">Lade …</div>`;
+    const types = r.types || [];
+    const sum = types.map((g) => [esc(g.name), String(g.count), eur(g.gross), g.share == null ? "–" : this.taxShare(g.share), eur(g.deductible)]);
+    sum.push({ cells: ["Gesamt", String(r.count || 0), eur(r.gross || 0), r.gross ? this.taxShare((r.deductible / r.gross) * 100) : "–", eur(r.deductible || 0)], cls: "sum" });
+    const SRC = { manual: "Einzelmarkierung", item: "Posten", category: "Kategorie" };
+    const detail = types.map((g) => `<h3>${esc(g.name)}</h3><div class="muted">Anzahl ${g.count}, Brutto ${eur(g.gross)}, absetzbar ${eur(g.deductible)}</div>
+      ${table([["Datum"], ["Gegenseite", "cut"], ["Verwendungszweck", "cut cutw"], ["Brutto", "r"], ["Anteil", "r"], ["Absetzbar", "r"], ["Beleghinweis", "cut"], ["Vertragsnummer", "cut"], ["Herkunft"], ["", "act"]],
+        g.entries.map((e) => [dateDe(e.date), esc(e.counterparty), esc(e.purpose), eur(e.gross), this.taxShare(e.share) + (e.share_own ? '<span class="chip" title="Eigener Anteil an diesem Umsatz">einzeln</span>' : ""), eur(e.deductible),
+          esc(e.note), esc(e.contract || ""), `<span class="chip">${esc(SRC[e.source] || e.source)}</span>`, btn("Bearbeiten", "tax-booking", { id: e.booking })]), null, { big: `tax_${g.id}` })}`).join("");
+    const cand = (r.candidates || []).map((c) => [dateDe(c.date), esc(c.counterparty), esc(c.purpose), eur(c.gross), esc(this.taxTypeName(c.suggest)), btn("Markieren", "tax-mark", { id: c.booking, type: c.suggest }) + btn("Bearbeiten", "tax-booking", { id: c.booking })]);
+    const miss = (r.missing || []).map((m) => [esc(m.type_name), esc(m.name), dateDe(m.last_date), eur(m.gross)]);
+    return `<h2>Steuerjahr</h2>${bar}
+      <div class="muted">Ausgaben, die einer Steuerart zugeordnet sind (Posten oder Kategorie unter „Zuordnungen“) oder von Hand markiert wurden (Reiter Umsätze, Knopf „Steuer“). Maßgeblich ist das Buchungsdatum (Zahlungstag). Nur Ausgaben, nur die Gesamtsumme des Haushalts; Umbuchungen zählen nicht. Der absetzbare Betrag ist Brutto mal Anteil, je Buchung auf Cent gerundet. Keine Steuerberechnung und keine Prüfung, ob etwas absetzbar ist: das beurteilst du.</div>
+      <h3>Übersicht ${year}</h3>${table([["Steuerart"], ["Anzahl", "r"], ["Brutto", "r"], ["Anteil", "r"], ["Absetzbar", "r"]], sum)}
+      ${detail}
+      <h3>Hinweis: Ausgaben, die nach einer Steuerart aussehen, aber nicht markiert sind</h3>
+      ${cand.length ? table([["Datum"], ["Gegenseite", "cut"], ["Verwendungszweck", "cut cutw"], ["Betrag", "r"], ["Vorschlag"], ["", "act"]], cand, null, { big: "tax_cand" }) + ((r.candidates_total || 0) > cand.length ? `<div class="muted">Angezeigt werden die ersten ${cand.length} von ${r.candidates_total}.</div>` : "") : '<div class="muted">Keine Kandidaten gefunden.</div>'}
+      <h3>Hinweis: im Vorjahr gezahlt, in diesem Jahr keine Buchung</h3>
+      ${miss.length ? table([["Steuerart"], ["Posten oder Gegenseite", "cut"], ["Letzte Zahlung im Vorjahr"], ["Betrag im Vorjahr", "r"]], miss, null, { big: "tax_miss" }) : '<div class="muted">Keine Auffälligkeiten.</div>'}`;
+  }
+  do_tax_go(id) { this._taxYear = Number(id); this._tax = null; this.render(); this.taxFetch().then(() => this.render()); }
+  async do_tax_export(id) {
+    const year = this.taxYearSel();
     let r;
-    try { r = await this._hass.callWS({ type: "finanzcheck/call", service: "export_tax_year", data: { year: Number(id) } }); } catch (e) { this.toast(e.message || "Fehlgeschlagen", true); return; }
+    try { r = await this._hass.callWS({ type: "finanzcheck/call", service: "export_tax_year", data: { year, format: id } }); } catch (e) { this.toast(e.message || "Fehlgeschlagen", true); return; }
     r = (r && r.response) || r || {};
-    if (!r.csv) { this.toast("Nichts zu exportieren", true); return; }
-    const url = URL.createObjectURL(new Blob(["﻿" + r.csv], { type: "text/csv" }));
-    const a = document.createElement("a"); a.href = url; a.download = r.filename || `steuerrelevant_${id}.csv`; a.click(); URL.revokeObjectURL(url);
-    this.toast(r.rows ? `${r.rows} Umsätze exportiert` : "Keine steuerrelevant markierten Umsätze in diesem Jahr");
+    if (!r.rows) { this.toast("Keine Buchungen mit Steuerart in diesem Jahr", true); return; }
+    let blob;
+    if (id === "pdf") { const bin = atob(r.pdf || ""), arr = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i); blob = new Blob([arr], { type: "application/pdf" }); }
+    else blob = new Blob(["﻿" + (r.csv || "")], { type: "text/csv" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a"); a.href = url; a.download = r.filename || `steuerjahr_${year}.${id}`; a.click(); URL.revokeObjectURL(url);
+    this.toast(`${r.rows} Buchungen exportiert`);
+  }
+  do_tax_mark(id, el) { this.call("set_booking_tax", { id, mode: "type", type: el.dataset.type }).then(() => this.toast("Markiert")).catch(() => {}); }
+  do_tax_booking(id) {
+    const b = this.D.bookings[id]; if (!b) return;
+    const cur = b.tax_off ? "off" : b.tax_type ? "t:" + b.tax_type : "auto";
+    const eff = b.tax_eff ? `Wirksam: ${this.taxTypeName(b.tax_eff.type)}, Anteil ${this.taxShare(b.tax_eff.share)}.` : "Zurzeit keine Steuerart.";
+    this.openForm({ title: `Steuerjahr: ${b.counterparty || b.purpose || "Umsatz"}`,
+      note: `${eff} „Automatisch“ gilt die Zuordnung von Posten oder Kategorie. Eine Einzelmarkierung bleibt bei „Regeln neu anwenden“ erhalten. Nur Ausgaben zählen.`, fields: [
+        { n: "sel", l: "Steuerart", t: "select", o: [["auto", "Automatisch (nach Zuordnung)"], ["off", "Keine Steuerart (auch bei Zuordnung)"], ...(this.D.tax?.types || []).map((x) => ["t:" + x.id, x.name])], v: cur },
+        { n: "share", l: "Anteil absetzbar in % (nur dieser Umsatz)", t: "number", v: b.tax_share ?? "", h: "Leer = Anteil der Zuordnung, sonst 100. Der Wert hier hat Vorrang." },
+        { n: "note", l: "Beleghinweis", v: b.tax_note || "", h: "Freitext, z. B. Beleg vorhanden und Ablageort. Es wird keine Datei gespeichert." }],
+      onSubmit: async (v) => {
+        const mode = v.sel.startsWith("t:") ? "type" : v.sel;
+        await this.call("set_booking_tax", { id, mode, ...(mode === "type" ? { type: v.sel.slice(2) } : {}), share: v.share === "" ? null : Number(v.share), note: v.note });
+        this.toast("Gespeichert");
+      } });
+  }
+  taxTypesDialog() {
+    const T = this.D.tax || { types: [], links: [] };
+    const use = (id) => { const l = T.links.filter((x) => x.type === id).length, n = Object.values(this.D.bookings).filter((b) => b.tax_type === id).length; return [l, n]; };
+    const rows = T.types.map((x) => { const [l, n] = use(x.id); return [esc(x.name), `${l} Zuordnungen, ${n} Umsätze`, btn("Umbenennen", "tax-type-edit", { id: x.id }) + btn("Löschen", "tax-type-del", { id: x.id }, "d")]; });
+    this.shadowRoot.querySelectorAll(".overlay").forEach((o) => o.remove());
+    this.showInfo("Steuerarten", `<div class="bar">${btn("Neue Steuerart", "tax-type-new", {}, "p")}</div>${table([["Steuerart"], ["Verwendung"], ["", "act"]], rows)}
+      <div class="muted">Die Liste ist vorbelegt und frei änderbar; sie hängt nicht an den Ausgaben-Kategorien. Eine Steuerart lässt sich erst löschen, wenn keine Zuordnung und kein markierter Umsatz mehr daran hängt.</div>`);
+  }
+  do_tax_types() { this.taxTypesDialog(); }
+  do_tax_type_new() { this.openForm({ title: "Neue Steuerart", fields: [{ n: "name", l: "Name", r: true }], onSubmit: async (v) => { await this.call("save_tax_type", { name: v.name }); this.taxTypesDialog(); } }); }
+  do_tax_type_edit(id) { this.openForm({ title: "Steuerart umbenennen", fields: [{ n: "name", l: "Name", r: true, v: this.taxTypeName(id) }], onSubmit: async (v) => { await this.call("save_tax_type", { id, name: v.name }); this.taxTypesDialog(); } }); }
+  async do_tax_type_del(id) {
+    if (!ask("Diese Steuerart löschen?")) return;
+    try { await this.call("delete_tax_type", { id }); this.taxTypesDialog(); } catch (e) { /* Toast kam schon */ }
+  }
+  taxLinksDialog() {
+    const T = this.D.tax || { types: [], links: [] };
+    const rows = T.links.map((x) => [x.kind === "item" ? "Posten" : "Kategorie", esc(x.name), esc(this.taxTypeName(x.type)), this.taxShare(x.share),
+      btn("Ändern", "tax-link-edit", { id: x.kind + ":" + x.target }) + btn("Entfernen", "tax-link-del", { id: x.kind + ":" + x.target }, "d")]);
+    this.shadowRoot.querySelectorAll(".overlay").forEach((o) => o.remove());
+    this.showInfo("Zuordnungen zu Steuerarten", `<div class="bar">${btn("Neue Zuordnung", "tax-link-new", {}, "p")}</div>${table([["Art"], ["Name", "cut"], ["Steuerart"], ["Anteil", "r"], ["", "act"]], rows)}
+      <div class="muted">Alle Ausgaben eines Postens oder einer Kategorie (auch künftige) gehören dann zur Steuerart. Gilt für alle Jahre. Ein Posten hat Vorrang vor seiner Kategorie, eine Einzelmarkierung am Umsatz vor beidem. Der Anteil absetzbar gilt für alle diese Umsätze, außer ein Umsatz hat einen eigenen Anteil.</div>`);
+  }
+  do_tax_links() { this.taxLinksDialog(); }
+  taxLinkForm(pre) {
+    const T = this.D.tax || { types: [] }, edit = !!pre;
+    const typeOpts = T.types.map((x) => [x.id, x.name]);
+    const itemOpts = Object.entries(this.D.items).filter(([, i]) => !i.archived).sort((a, b) => a[1].name.localeCompare(b[1].name)).map(([id, i]) => [id, i.name]);
+    const catOpts = Object.entries(this.D.categories).filter(([, c]) => !c.archived && c.direction !== "income").sort((a, b) => a[1].name.localeCompare(b[1].name)).map(([id, c]) => [id, c.name]);
+    const fields = edit ? [] : [{ n: "kind", l: "Zuordnen", t: "select", o: [["item", "Ein Posten"], ["category", "Eine Kategorie"]], v: "item" },
+      { n: "item", l: "Posten", t: "select", o: itemOpts, w: ["kind", "item"] }, { n: "category", l: "Kategorie", t: "select", o: catOpts, w: ["kind", "category"] }];
+    this.openForm({ title: edit ? `Zuordnung ändern: ${pre.name}` : "Neue Zuordnung", fields: [...fields, { n: "type", l: "Steuerart", t: "select", o: typeOpts, v: pre ? pre.type : "" },
+      { n: "share", l: "Anteil absetzbar in %", t: "number", v: pre ? pre.share : 100, h: "0 bis 100, Standard 100 (z. B. 50 bei Telefon zur Hälfte beruflich)" }],
+    onSubmit: async (v) => {
+      const kind = edit ? pre.kind : v.kind, target = edit ? pre.target : v[v.kind];
+      if (!target) throw new Error(kind === "item" ? "Bitte einen Posten wählen" : "Bitte eine Kategorie wählen");
+      await this.call("set_tax_link", { kind, target, type: v.type, share: v.share === "" ? 100 : Number(v.share) });
+      this.toast("Zuordnung gespeichert"); this.taxLinksDialog();
+    } });
+  }
+  do_tax_link_new() { this.taxLinkForm(null); }
+  do_tax_link_edit(id) { const [kind, target] = id.split(":"); const l = (this.D.tax?.links || []).find((x) => x.kind === kind && x.target === target); if (l) this.taxLinkForm(l); }
+  async do_tax_link_del(id) {
+    const [kind, target] = id.split(":");
+    if (!ask("Diese Zuordnung entfernen? Die Umsätze verlieren die Steuerart (Einzelmarkierungen bleiben).")) return;
+    try { await this.call("set_tax_link", { kind, target, type: "" }); this.taxLinksDialog(); } catch (e) { /* Toast kam schon */ }
   }
   /* Aufteilung nach Anlageklasse, Depot und Anbieter und Kursalarme (T-038) */
   async do_alloc_open() {
@@ -1660,7 +2026,7 @@ class FinanzCheckPanel extends HTMLElement {
   }
   do_bal_hist(id) {
     const a = this.D.account_summary.accounts.find((x) => x.id === id);
-    this.showInfo(`Verlauf: ${a.name}`, table([["Datum"], ["Stand", "r"], [""]], [...a.history].reverse().map((h) => [dateDe(h.date), eur(h.balance), `<button class="b d" data-act="bal-del" data-id="${id}" data-date="${h.date}">Löschen</button>`])));
+    this.showInfo(`Verlauf: ${a.name}`, table([["Datum"], ["Stand", "r"], ["", "act"]], [...a.history].reverse().map((h) => [dateDe(h.date), eur(h.balance), `<button class="b d" data-act="bal-del" data-id="${id}" data-date="${h.date}">Löschen</button>`])));
   }
   do_bal_del(id, el) { /* wird in _onClick über dataset.date erreicht */ }
 
@@ -1674,11 +2040,21 @@ class FinanzCheckPanel extends HTMLElement {
   async postUpload(files, extra = {}) {
     const fd = new FormData();
     for (const f of files) fd.append("file", f, f.name);
+    fd.append("replace", "1");  // ein neuer Upload ersetzt die wartende Importdatei, er ergänzt sie nicht (T-114)
     for (const [k, v] of Object.entries(extra)) fd.append(k, v);
-    const resp = this._hass.fetchWithAuth
-      ? await this._hass.fetchWithAuth("/api/finanzcheck/upload", { method: "POST", body: fd })
-      : await fetch("/api/finanzcheck/upload", { method: "POST", body: fd, headers: { Authorization: `Bearer ${this._hass.auth.data.access_token}` } });
+    const resp = await this.uploadRequest({ method: "POST", body: fd });
     return resp.json();
+  }
+  async uploadRequest(opts) {
+    return this._hass.fetchWithAuth
+      ? this._hass.fetchWithAuth("/api/finanzcheck/upload", opts)
+      : fetch("/api/finanzcheck/upload", { ...opts, headers: { Authorization: `Bearer ${this._hass.auth.data.access_token}` } });
+  }
+  /* Importfenster ohne Import geschlossen: die wartende Importdatei des Uploads wird verworfen (T-114) */
+  async discardUpload() {
+    if (!this._upOwn) return;
+    this._upOwn = false; this._up = null; this._dry = null;
+    try { await this.uploadRequest({ method: "DELETE" }); } catch (e) { /* der nächste Upload ersetzt die Datei ohnehin */ }
   }
   async uploadFiles(files) {
     if (!files.length) return;
@@ -1701,13 +2077,13 @@ class FinanzCheckPanel extends HTMLElement {
   async finishUpload(r) {
     const list = (items) => (items && items.length ? `<ul>${items.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : "");
     const flag = (v, bad) => (v === null || v === undefined ? "nicht geprüft" : v ? "ok" : bad);
-    const st = table([["Datei"], ["Zeitraum"], ["Umsätze", "r"], ["Saldo"], ["Anschluss"]],
+    const st = table([["Datei", "cut cutw"], ["Zeitraum"], ["Umsätze", "r"], ["Saldo"], ["Anschluss"]],
       (r.statements || []).map((s) => [esc(String(s.datei).slice(0, 36)), `${dateDe(s.von)} – ${dateDe(s.bis)}`, String(s.anzahl), flag(s.saldo_ok, "ABWEICHUNG"), flag(s.anschluss_ok, "LÜCKE")]));
     if (!r.ok) {
       this.showInfo("Kontoauszug abgelehnt (nichts gespeichert)", `${r.error ? `<div class="err">${esc(r.error)}</div>` : ""}${list(r.problems)}${r.statements ? st : ""}${this.skippedFilesHtml(r.skipped)}`);
       return;
     }
-    this._up = r; this._impAcc = {};
+    this._up = r; this._upOwn = true; this._impAcc = {}; this._impSel = new Set(); this._impBulk = ""; this._impSetBal = null; this._sugCat = {};
     return this.renderImportDry();
   }
   /* Import prüfen: je Datei das Konto wählen oder erkennen lassen (T-081); ohne Konto kein stilles Übernehmen */
@@ -1719,10 +2095,15 @@ class FinanzCheckPanel extends HTMLElement {
     if (!list || !list.length) return "";
     return `<div class="err">${list.length} Datei(en) wurden nicht gelesen und übersprungen:</div>${table([["Datei"], ["Status"]], list.map((x) => [esc(String(x.datei).slice(0, 60)), `<span class="chip">übersprungen</span> ${esc(x.grund || "")}`]))}`;
   }
+  /* Lücken in der Kontoauszug-Kette (T-113): nur ein Hinweis, die vorhandenen Auszüge sind importiert */
+  gapsHtml(list) {
+    if (!list || !list.length) return "";
+    return `<div class="err">Hinweis: Es fehlt vermutlich ein Auszug (Lücke in der Kette). Die vorhandenen Auszüge wurden importiert. Den fehlenden kannst du später nachimportieren; die Kette schließt sich dann.</div><ul>${list.map((x) => `<li>${esc(String(x.datei || "").slice(0, 60))}: Lücke zwischen ${dateDe(x.von)} und ${dateDe(x.bis)}</li>`).join("")}</ul>`;
+  }
   /* Import-Details (T-090): zugeklappter Bereich mit verständlichen Kennzahlen; das rohe JSON nur ganz unten */
   importDetails(r) {
     const L = [["neu", "Neue Umsätze"], ["duplikate", "Bereits vorhanden (übersprungen)"], ["duplikate_kennung", "davon gleiche Kennung"], ["duplikate_umsatz", "davon gleicher Umsatz"],
-      ["duplikate_text", "davon gleicher Umsatz, Text anders geschrieben"], ["moegliche_dubletten", "Mögliche Dubletten (bitte prüfen)"], ["umbuchungen", "Umbuchungen"],
+      ["duplikate_text", "davon gleicher Umsatz, Text anders geschrieben"], ["duplikate_aehnlich", "davon gleicher Tag und Betrag, ähnlicher Text (z. B. anderes Exportformat)"], ["moegliche_dubletten", "Mögliche Dubletten (bitte prüfen)"], ["umbuchungen", "Umbuchungen"],
       ["posten", "Fixposten zugeordnet"], ["manuell_zugeordnet", "Manuelle Einträge zugeordnet"], ["konto_ergaenzt", "Konto bei vorhandenen Umsätzen ergänzt"],
       ["gleich_anderes_konto", "Gleiche Umsätze auf anderem Konto"], ["geloescht_uebersprungen", "Früher gelöschte Umsätze übersprungen"]];
     const rows = L.filter(([k]) => r[k]).map(([k, l]) => [esc(l), String(r[k])]);
@@ -1740,28 +2121,179 @@ class FinanzCheckPanel extends HTMLElement {
     const r = this._up || {};
     const list = (items) => (items && items.length ? `<ul>${items.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : "");
     const flag = (v, bad) => (v === null || v === undefined ? "nicht geprüft" : v ? "ok" : bad);
-    const st = table([["Datei"], ["Zeitraum"], ["Umsätze", "r"], ["Saldo"], ["Anschluss"]],
+    const st = table([["Datei", "cut cutw"], ["Zeitraum"], ["Umsätze", "r"], ["Saldo"], ["Anschluss"]],
       (r.statements || []).map((s) => [esc(String(s.datei).slice(0, 36)), `${dateDe(s.von)} – ${dateDe(s.bis)}`, String(s.anzahl), flag(s.saldo_ok, "ABWEICHUNG"), flag(s.anschluss_ok, "LÜCKE")]));
     let dry = null;
     const fa = {}; for (const [k, v] of Object.entries(this._impAcc || {})) if (v) fa[k] = v;
-    try { dry = await this.call("import_bookings", { dry_run: true, ...(Object.keys(fa).length ? { file_accounts: fa } : {}) }); } catch (e) { return; }
+    try { dry = await this.call("import_bookings", { dry_run: true, set_balances: !!this._impSetBal, ...(Object.keys(fa).length ? { file_accounts: fa } : {}) }); } catch (e) { return; }
     this._dry = dry;
+    // T-138: Standard „Kontostand setzen = Ja“, sobald Endsalden mit Konto vorliegen; null = noch nicht entschieden (eine Wahl des Nutzers bleibt erhalten)
+    if (this._impSetBal == null && (dry.staende || []).length) this._impSetBal = true;
     const accOpts = this.accountOptions("– bitte Konto wählen –");
-    const rows = (dry.konten || []).map((f) => [esc(f.datei || "(Datei)"), String(f.anzahl),
+    const sel = this._impSel = this._impSel || new Set();
+    const bulkOpts = this.accountOptions("– Konto wählen –");
+    const bulk = (dry.konten || []).length > 1 ? `<div class="bar"><span class="muted">${sel.size} von ${(dry.konten || []).length} Dateien markiert</span>
+      ${btn("Alle", "imp-selall")}${btn("Keine", "imp-selnone")}${btn("Alle ohne Konto", "imp-selmissing")}
+      <select data-act="imp-bulk" id="imp_bulk">${bulkOpts.map(([v, l]) => `<option value="${esc(v)}" ${v === (this._impBulk || "") ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>${btn("Konto zuweisen", "imp-assign", {}, "p")}</div>` : "";
+    const rows = (dry.konten || []).map((f) => [`<input type="checkbox" data-act="imp-sel" data-file="${esc(f.datei)}" ${sel.has(f.datei) ? "checked" : ""}>`, esc(f.datei || "(Datei)"), String(f.anzahl),
       `<select data-act="imp-acc" data-file="${esc(f.datei)}">${accOpts.map(([v, l]) => `<option value="${esc(v)}" ${v === (f.account || "") ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>${f.how === "erkannt" ? '<span class="chip">erkannt</span>' : ""}`]);
     const missing = (dry.ohne_konto || []).length;
-    const sum = `<div class="muted">${dry.neu || 0} neue Umsätze.</div>${dry.konto_ergaenzt ? `<div class="muted">Bei ${dry.konto_ergaenzt} vorhandenen Umsätzen wird das Konto ergänzt.</div>` : ""}${dry.gleich_anderes_konto ? `<div class="muted">${dry.gleich_anderes_konto} gleiche Umsätze liegen auf einem anderen Konto und werden als eigene Umsätze dieses Kontos angelegt.</div>` : ""}`;
+    const stands = dry.staende || [];
+    // T-127: Stände auch ohne neue Umsätze importierbar, wenn „Kontostand setzen“ aktiv ist und ein Stand neu ist oder abweicht
+    const changedBal = this._impSetBal ? (dry.staende_zu_setzen ?? stands.filter((x) => x.prev == null || Math.abs(x.prev - x.value) > 0.004).length) : 0;
+    const onlyBal = !(dry.neu || dry.konto_ergaenzt) && changedBal > 0;
+    const sum = `<div class="muted">${dry.neu || 0} neue Umsätze.</div>${onlyBal ? `<div class="muted">Keine neuen Umsätze, aber ${changedBal} Kontostände zu setzen.</div>` : ""}${this._impSetBal && stands.length && !changedBal && !dry.neu && !dry.konto_ergaenzt ? '<div class="muted">Die Stände sind schon vorhanden.</div>' : ""}${dry.konto_ergaenzt ? `<div class="muted">Bei ${dry.konto_ergaenzt} vorhandenen Umsätzen wird das Konto ergänzt.</div>` : ""}${dry.gleich_anderes_konto ? `<div class="muted">${dry.gleich_anderes_konto} gleiche Umsätze liegen auf einem anderen Konto und werden als eigene Umsätze dieses Kontos angelegt.</div>` : ""}`;
+    const balHtml = `<h3>Kontostand</h3><div class="bar"><label>Kontostand setzen <select data-act="imp-setbal"><option value="0" ${this._impSetBal ? "" : "selected"}>Nein</option><option value="1" ${this._impSetBal ? "selected" : ""}>Ja</option></select></label>
+      <span class="muted">Trägt den Endsaldo jedes Auszugs (mit Konto) als Kontostand zum Datum des Auszugs ein. Steht standardmäßig auf Ja, sobald Endsalden und ein Konto vorliegen; du kannst auf Nein umschalten. Gilt für alle Dateien dieses Imports; mit „Rückgängig“ im Importprotokoll wird er wieder zurückgenommen.</span></div>
+      ${this._impSetBal ? (stands.length ? table([["Konto", "cut"], ["Datum"], ["Neuer Stand", "r"], ["Bisher am selben Tag", "r"]], stands.map((x) => [esc(x.konto || ""), dateDe(x.date), eur(x.value), x.prev == null ? "–" : eur(x.prev)])) : '<div class="muted">Keine Stände: Es ist noch kein Konto gewählt oder die Auszüge haben keinen Endsaldo (CSV).</div>') : ""}`;
+    const sg = this._impSug = dry.vorschlaege || [];
+    const sgCat = this._sugCat = this._sugCat || {};
+    const allCats = Object.entries(this.D.categories).filter(([, c]) => !c.archived).sort((a, b) => a[1].name.localeCompare(b[1].name));
+    const sgHint = (g) => (g.quelle === "gelernt" ? `${g.treffer} von ${g.gesamt} bisher gleich zugeordnet` : g.quelle === "erstattung" ? "Erstattung: mindert die Ausgabe dieser Kategorie" : g.quelle === "posten" ? "Betrag passt zu diesem Fixposten" : "Noch keine Erfahrung: bitte Kategorie wählen");
+    const sgRows = sg.map((g, i) => [esc(g.pattern), g.sign === "in" ? "Einnahme" : "Ausgabe", String(g.anzahl), eur(g.summe),
+      g.item && !sgCat[i] ? `${esc(this.D.items[g.item]?.name || "Posten")}<span class="chip">Fixposten</span>`
+        : `<select data-act="imp-sug-cat" data-i="${i}"><option value="">– wählen –</option>${allCats.map(([id, c]) => `<option value="${id}" ${id === (sgCat[i] !== undefined ? sgCat[i] : g.category) ? "selected" : ""}>${esc(c.name)} (${esc(DIRS[c.direction] || c.direction)})</option>`).join("")}</select>`,
+      btn("Regel anlegen", "imp-sug-rule", { id: String(i) }, "p"), `<span class="muted" style="padding:0">${esc(sgHint(g))}</span>`]);
+    const sugHtml = sg.length ? `<h3>Vorschläge für neue Umsätze</h3><div class="muted">${sg.reduce((n, g) => n + g.anzahl, 0)} neue Umsätze sind noch keiner Kategorie zugeordnet. Mit „Regel anlegen“ entsteht eine Regel für die Gegenseite; sie gilt für diesen und künftige Importe. Bereits vorhandene Umsätze werden dadurch nicht geändert.</div>${table([["Gegenseite enthält", "cut"], ["Art"], ["Anzahl", "r"], ["Summe", "r"], ["Zuordnung"], ["", "act"], ["Vorschlag", "cut cutw"]], sgRows)}` : "";
     const warn = missing ? `<div class="err">Für ${missing} Datei(en) ist noch kein Konto gewählt. Ohne Konto erscheinen die Umsätze nur unter „Alle Konten“; du kannst sie später zuordnen.</div>` : "";
     const oldOv = this.shadowRoot.querySelector(".overlay");  // Bildlauf merken: nach einer Kontowahl bleibt das Fenster an derselben Stelle
-    const pos = oldOv ? { top: oldOv.scrollTop, inner: [...oldOv.querySelectorAll(".scroll")].map((e) => e.scrollLeft) } : null;
+    const pos = this.scrollSnap(oldOv);
     this.shadowRoot.querySelectorAll(".overlay").forEach((o) => o.remove());
     const ov = this.showInfo("Kontoauszug geprüft", `${st}${this.skippedFilesHtml(r.skipped)}${r.hinweise && r.hinweise.length ? `<div class="err">Hinweis:</div>${list(r.hinweise)}` : ""}
-      <h3>Konto der Umsätze</h3>${table([["Datei"], ["Umsätze", "r"], ["Konto"]], rows)}${warn}${sum}
+      <h3>Konto der Umsätze</h3>${bulk}${table([[""], ["Datei", "cut cutw"], ["Umsätze", "r"], ["Konto"]], rows)}${warn}${sum}${sugHtml}${balHtml}
       ${this.importDetails(dry)}
       ${this.possibleHtml(dry.moegliche, dry.moegliche_dubletten)}${dry.neu || dry.konto_ergaenzt ? "" : this.noNewHtml(dry)}`,
-      (dry.neu || dry.konto_ergaenzt) ? (missing ? btn("Ohne Konto importieren", "bimport-real", { id: "none" }) : btn("Jetzt importieren", "bimport-real", {}, "p")) : "", "imp");
-    if (pos && ov.querySelectorAll) { ov.scrollTop = pos.top; ov.querySelectorAll(".scroll").forEach((e, i) => { e.scrollLeft = pos.inner[i] || 0; }); }
+      (dry.neu || dry.konto_ergaenzt || onlyBal) ? (missing ? btn(onlyBal ? "Kontostände übernehmen (Dateien ohne Konto bleiben ohne)" : "Ohne Konto importieren", "bimport-real", { id: "none" }) : btn(onlyBal ? "Kontostände übernehmen" : "Jetzt importieren", "bimport-real", {}, "p")) : "", "imp", () => this.discardUpload());
+    this.scrollRestore(ov, pos);
   }
+
+  /* Tabelle aller offenen Umsätze mit schneller Zuordnung (T-108): monatsübergreifend, Mehrfachauswahl, Gruppen nach Gegenseite */
+  openBookingList() {
+    const st = this._op = this._op || { acc: "", dir: "", q: "", group: false, page: 0, sel: new Set(), year: "", month: "" };
+    const foldT = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+    const q = foldT(st.q).trim();
+    let list = Object.entries(this.D.bookings).filter(([, b]) => !(b.splits && b.splits.length) && b.kind !== "transfer" && (!b.category || (!b.locked && b.rule === "keine Regel")));
+    const total = list.length;
+    const years = [...new Set(list.map(([, b]) => b.date.slice(0, 4)))].sort().reverse();  // T-121: nur Jahre mit offenen Umsätzen, jüngstes zuerst
+    if (st.year && !years.includes(st.year)) { st.year = ""; st.month = ""; }
+    if (!st.year) st.month = "";
+    list = list.filter(([, b]) => (!st.year || b.date.startsWith(st.year)) && (!st.month || b.date.slice(5, 7) === st.month)).filter(([, b]) => (!st.acc || (st.acc === "-" ? !b.own_account : b.own_account === st.acc)) && (!st.dir || (st.dir === "in" ? b.amount > 0 : b.amount < 0))
+      && (!q || foldT(`${b.counterparty} ${b.purpose}`).includes(q)));
+    list.sort((a, b) => (st.group ? String(a[1].counterparty || "").localeCompare(String(b[1].counterparty || ""), "de", { sensitivity: "base" }) : 0) || b[1].date.localeCompare(a[1].date));
+    return { st, list, total, years };
+  }
+  renderOpenList() {
+    const { st, list, total, years } = this.openBookingList();
+    const PAGE = 50, pages = Math.max(1, Math.ceil(list.length / PAGE));
+    st.page = Math.min(Math.max(0, st.page), pages - 1);
+    const known = new Set(list.map(([id]) => id));
+    for (const id of [...st.sel]) if (!known.has(id)) st.sel.delete(id);
+    const catOpts = (sel, dirSign) => `<option value="">– wählen –</option>` + Object.entries(this.D.categories).filter(([, c]) => !c.archived && (dirSign === 0 || c.direction === (dirSign > 0 ? "income" : "expense")))
+      .sort((a, b) => a[1].name.localeCompare(b[1].name)).map(([id, c]) => `<option value="${id}" ${id === sel ? "selected" : ""}>${esc(c.name)}</option>`).join("");
+    const allCats = `<option value="">– Kategorie wählen –</option>` + Object.entries(this.D.categories).filter(([, c]) => !c.archived).sort((a, b) => a[1].name.localeCompare(b[1].name))
+      .map(([id, c]) => `<option value="${id}" ${id === st.cat ? "selected" : ""}>${esc(c.name)} (${esc(DIRS[c.direction] || c.direction)})</option>`).join("");
+    const accOpts = `<option value="">Alle Konten</option>` + Object.entries(this.D.accounts).filter(([, a]) => !a.archived).map(([aid, a]) => `<option value="${esc(aid)}" ${st.acc === aid ? "selected" : ""}>${esc(a.name)}</option>`).join("") + `<option value="-" ${st.acc === "-" ? "selected" : ""}>ohne Konto</option>`;
+    const monthLabel = (m) => new Date(`2026-${m}-01T00:00:00Z`).toLocaleDateString(LANG === "en" ? "en-GB" : "de-DE", { month: "long", timeZone: "UTC" });
+    const yearOpts = `<option value="">Alle Jahre</option>` + years.map((y) => `<option value="${y}" ${st.year === y ? "selected" : ""}>${y}</option>`).join("");
+    const monthOpts = `<option value="">Alle Monate</option>` + Array.from({ length: 12 }, (_, i) => pad(i + 1)).map((m) => `<option value="${m}" ${st.month === m ? "selected" : ""}>${monthLabel(m)}</option>`).join("");
+    const bar = `<div class="bar"><label>Jahr <select data-act="opn-f" data-k="year">${yearOpts}</select></label>${st.year ? `<label>Monat <select data-act="opn-f" data-k="month">${monthOpts}</select></label>` : ""}
+      <label>Konto <select data-act="opn-f" data-k="acc">${accOpts}</select></label>
+      <label>Richtung <select data-act="opn-f" data-k="dir"><option value="">Alle</option><option value="out" ${st.dir === "out" ? "selected" : ""}>Ausgaben</option><option value="in" ${st.dir === "in" ? "selected" : ""}>Einnahmen</option></select></label>
+      <label>Text <input type="search" data-act="opn-f" data-k="q" value="${esc(st.q)}" placeholder="Gegenseite oder Zweck"></label>
+      <label><input type="checkbox" data-act="opn-f" data-k="group" ${st.group ? "checked" : ""}> nach Gegenseite sortieren</label></div>`;
+    let groups = "";
+    if (st.group) {
+      const g = new Map();
+      for (const [id, b] of list) { const k = String(b.counterparty || "(ohne Name)"); const e = g.get(k) || { n: 0, sum: 0, ids: [] }; e.n++; e.sum += b.amount; e.ids.push(id); g.set(k, e); }
+      this._opGroups = [...g.entries()].sort((a, b) => b[1].n - a[1].n).slice(0, 12);
+      groups = `<h3>Häufigste Gegenseiten</h3>${table([["Gegenseite"], ["Anzahl", "r"], ["Summe", "r"], ["", "act"]], this._opGroups.map(([name, e], i) =>
+        [esc(name.slice(0, 40)), String(e.n), eur(Math.round(e.sum * 100) / 100), btn("Alle markieren", "opn-grp", { id: String(i) }) + btn("Regel …", "opn-rule", { id: String(i) })]))}`;
+    }
+    const slice = list.slice(st.page * PAGE, st.page * PAGE + PAGE);
+    // T-122: Entscheidungsfeld (Kategorie) gleich hinter Datum, Gegenseite und Betrag; Konto und Verwendungszweck rechts, gekürzt mit Tooltip
+    const rows = slice.map(([id, b]) => [`<input type="checkbox" data-act="opn-sel" data-id="${id}" ${st.sel.has(id) ? "checked" : ""}>`, dateDe(b.date),
+      esc(b.counterparty || ""), `<span class="${cls(b.amount)}">${eur(b.amount)}</span>`,
+      `<select data-act="opn-cat" data-id="${id}">${catOpts("", b.amount > 0 ? 1 : -1)}</select>`,
+      esc(this.D.accounts[b.own_account]?.name || "–"), `<span class="muted" style="padding:0">${esc(b.purpose || "")}</span>`]);
+    const pager = pages > 1 ? `<div class="bar">${btn("‹ Zurück", "opn-prev")}<span class="muted">Seite ${st.page + 1} von ${pages}</span>${btn("Weiter ›", "opn-next")}</div>` : "";
+    const sel = `<div class="bar"><span class="muted">${st.sel.size} markiert</span>${btn("Alle auf der Seite", "opn-selpage")}${btn("Alle gefilterten", "opn-selall")}${btn("Keine", "opn-selnone")}
+      <select data-act="opn-bulk" id="opn_bulk">${allCats}</select>${btn("Kategorie zuweisen", "opn-assign", {}, "p")}</div>`;
+    const old = this.shadowRoot.querySelector(".overlay.opn");
+    const top = this.scrollSnap(old);
+    this.shadowRoot.querySelectorAll(".overlay.opn").forEach((o) => o.remove());
+    const ov = this.showInfo("Offene Umsätze", `<div class="muted">${list.length !== total ? `${list.length} von ${total} offenen Umsätzen (gefiltert).` : `${list.length} von ${total} offenen Umsätzen, alle Monate.`}</div><div class="muted">Eine Zuordnung sperrt den Umsatz wie eine Handzuordnung.</div>${bar}${groups}
+      ${list.length ? `${sel}${table([[""], ["Datum"], ["Gegenseite", "cut"], ["Betrag", "r"], ["Kategorie"], ["Konto", "cut"], ["Verwendungszweck", "cut cutw"]], rows)}${pager}` : '<div class="muted">Keine offenen Umsätze.</div>'}`, "", "imp");
+    ov.classList.add("opn");
+    this.scrollRestore(ov, top);
+  }
+  do_open_list() { this._op = this._op || { acc: "", dir: "", q: "", group: false, page: 0, sel: new Set(), year: "", month: "" }; this.renderOpenList(); }
+  do_opn_prev() { this._op.page--; this.renderOpenList(); }
+  do_opn_next() { this._op.page++; this.renderOpenList(); }
+  do_opn_selnone() { this._op.sel = new Set(); this.renderOpenList(); }
+  do_opn_selpage() { const { st, list } = this.openBookingList(); for (const [id] of list.slice(st.page * 50, st.page * 50 + 50)) st.sel.add(id); this.renderOpenList(); }
+  do_opn_selall() { const { st, list } = this.openBookingList(); for (const [id] of list) st.sel.add(id); this.renderOpenList(); }
+  do_opn_grp(i) { const g = (this._opGroups || [])[Number(i)]; if (!g) return; for (const id of g[1].ids) this._op.sel.add(id); this.renderOpenList(); }
+  do_opn_rule(i) {
+    const g = (this._opGroups || [])[Number(i)]; if (!g) return;
+    this.shadowRoot.querySelectorAll(".overlay").forEach((o) => o.remove());
+    this.do_booking_rule(g[1].ids[0]);  // Regelformular mit Muster aus der Gegenseite (Option „Regel daraus anlegen“)
+  }
+  async do_opn_assign() {
+    const st = this._op, sv = this.shadowRoot.querySelector("#opn_bulk");
+    const cat = (sv && sv.value) || st.cat;
+    if (!st.sel.size) { this.toast("Bitte zuerst Umsätze markieren", true); return; }
+    if (!cat) { this.toast("Bitte eine Kategorie wählen", true); return; }
+    try { const r = await this.call("assign_bookings", { ids: [...st.sel], category: cat }); st.sel = new Set(); this.toast(`${r.response ? r.response.geaendert : (r.geaendert ?? 0)} Umsätze zugeordnet`); } catch (e) { return; }
+    this.renderOpenList();
+  }
+
+  /* Regel aus einem Vorschlag beim Import (T-107): legt die Regel an und prüft den Import danach neu (die Gruppe verschwindet, wenn die Regel greift) */
+  async do_imp_sug_rule(id) {
+    const g = (this._impSug || [])[Number(id)]; if (!g) return;
+    const chosen = (this._sugCat || {})[id];
+    const cat = chosen !== undefined ? chosen : g.category;
+    const data = { pattern: g.pattern, sign: g.sign };
+    if (cat) data.category = cat; else if (g.item) data.item = g.item; else { this.toast("Bitte eine Kategorie wählen", true); return; }
+    try { await this.call("add_rule", data); } catch (e) { return; }
+    this.toast("Regel angelegt");
+    return this.renderImportDry();
+  }
+  /* Mögliche Umbuchungen zwischen eigenen Konten (T-107) */
+  async do_trf_find() {
+    let r;
+    try { r = await this._hass.callWS({ type: "finanzcheck/call", service: "suggest_transfers", data: {} }); } catch (e) { this.toast(e.message || "Fehlgeschlagen", true); return; }
+    r = (r && r.response) || r || {};
+    this._trf = r.paare || [];
+    const rows = this._trf.map((x, i) => [dateDe(x.datum), esc(this.D.accounts[x.von_konto]?.name || ""), esc(this.D.accounts[x.nach_konto]?.name || ""), eur(x.betrag), btn("Als Umbuchung", "trf-mark", { id: String(i) }, "p"), esc(x.text || "")]);
+    this.shadowRoot.querySelectorAll(".overlay").forEach((o) => o.remove());
+    this.showInfo("Mögliche Umbuchungen", `<div class="muted">Gleicher Betrag mit Gegenvorzeichen auf zwei eigenen Konten, höchstens 3 Tage auseinander. Nichts wird ohne deinen Klick geändert; beide Umsätze werden als Umbuchung markiert.</div>
+      ${rows.length ? table([["Datum"], ["Von Konto", "cut"], ["Nach Konto", "cut"], ["Betrag", "r"], ["", "act"], ["Text", "cut cutw"]], rows) : '<div class="muted">Keine möglichen Umbuchungen gefunden.</div>'}`, rows.length ? btn("Alle als Umbuchung", "trf-mark-all") : "");
+  }
+  async _trfMark(x) {
+    await this.call("update_booking", { id: x.von, kind: "transfer", account: x.nach_konto });
+    await this.call("update_booking", { id: x.nach, kind: "transfer", account: x.von_konto });
+  }
+  async do_trf_mark(id) { const x = (this._trf || [])[Number(id)]; if (!x) return; try { await this._trfMark(x); } catch (e) { return; } this.toast("Als Umbuchung markiert"); return this.do_trf_find(); }
+  async do_trf_mark_all() { try { for (const x of this._trf || []) await this._trfMark(x); } catch (e) { return; } this.toast("Als Umbuchung markiert"); this.shadowRoot.querySelectorAll(".overlay").forEach((o) => o.remove()); }
+
+  /* Wiederkehrende Depotbuchungen erkennen (T-109): schlägt Sparpläne vor, legt nichts ohne Klick an */
+  async do_plans_find() {
+    let r;
+    try { r = await this._hass.callWS({ type: "finanzcheck/call", service: "suggest_plans", data: {} }); } catch (e) { this.toast(e.message || "Fehlgeschlagen", true); return; }
+    r = (r && r.response) || r || {};
+    this._plansSug = r.vorschlaege || [];
+    const every = (v) => (v.rhythm.every === 1 ? "monatlich" : v.rhythm.every === 3 ? "vierteljährlich" : "jährlich");
+    const rows = this._plansSug.map((v, i) => [esc(this.posLabel(v.position)), v.kind === "sell" ? "Verkauf" : "Kauf", esc(every(v)), eur(v.amount), btn("Plan anlegen", "plan-from-sug", { id: String(i) }, "p"), String(v.day), `${v.count}× bis ${dateDe(v.last)}`, dateDe(v.start)]);
+    this.shadowRoot.querySelectorAll(".overlay").forEach((o) => o.remove());
+    this.showInfo("Sparpläne erkennen", `<div class="muted">Gefunden werden Positionen mit mindestens zwei gleichmäßigen Käufen oder Verkäufen (gleicher Betrag, gleicher Abstand). Anfangsbestände, Ausschüttungen und Umschichtungen zählen nicht. Mit „Plan anlegen“ wird ein Plan ab dem nächsten erwarteten Termin erzeugt; die Buchungen entstehen dann automatisch und lassen sich bestätigen oder korrigieren. Vorhandene Buchungen ändert das nicht.</div>
+      ${rows.length ? table([["Position", "cut cutw"], ["Art"], ["Rhythmus"], ["Betrag", "r"], ["", "act"], ["Tag"], ["Bisher"], ["Nächster Termin"]], rows) : '<div class="muted">Keine wiederkehrenden Käufe oder Verkäufe gefunden.</div>'}`,
+      rows.length > 1 ? btn("Alle Pläne anlegen", "plan-from-sug-all") : "");
+  }
+  async _planFromSug(v) {
+    await this.call("add_plan", { kind: v.kind, position: v.position, size: { amount: v.amount }, rhythm: v.rhythm, day: v.day, start: v.start });
+  }
+  async do_plan_from_sug(id) { const v = (this._plansSug || [])[Number(id)]; if (!v) return; try { await this._planFromSug(v); } catch (e) { return; } this.toast("Plan angelegt"); return this.do_plans_find(); }
+  async do_plan_from_sug_all() { try { for (const v of this._plansSug || []) await this._planFromSug(v); } catch (e) { return; } this.toast("Pläne angelegt"); this.shadowRoot.querySelectorAll(".overlay").forEach((o) => o.remove()); }
 
   /* Vorschläge aus bisherigen Zuordnungen (T-031): zählt lokal, wendet nie etwas an; „Regel anlegen“ öffnet das normale Regelformular */
   async do_learn_open() {
@@ -1779,7 +2311,7 @@ class FinanzCheckPanel extends HTMLElement {
     const sel = `<label>Schwelle (gleiche Zuordnungen) <select id="learn_thr">${opts.sort((a, b) => a[0] - b[0]).map(([n, l]) => `<option value="${n}" ${n === thr ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label> ${btn("Schwelle speichern", "learn-save")}`;
     this.showInfo("Vorschläge aus deinen bisherigen Zuordnungen", `<div class="muted">FinanzCheck zählt lokal (ohne KI und ohne Internet), wie oft du dieselbe Gegenseite gleich zugeordnet hast. Gibt es dazu noch offene Umsätze, wird eine Regel vorgeschlagen. Es wird nichts automatisch angewendet: „Regel anlegen“ öffnet das Regelformular, danach siehst du in „Regeln neu anwenden“ vorher, was sich ändert.</div>
       <div class="bar">${sel}</div>
-      ${r.aktiv ? (list.length ? table([["Gegenseite enthält"], ["Vorschlag"], ["bisher gleich zugeordnet"], ["offene Umsätze", "r"], [""]], rows) : '<div class="muted">Keine Vorschläge: Es gibt keine Gegenseite, die oft genug gleich zugeordnet wurde und noch offene Umsätze hat.</div>') : '<div class="muted">Die Vorschläge sind ausgeschaltet.</div>'}`);
+      ${r.aktiv ? (list.length ? table([["Gegenseite enthält", "cut"], ["Vorschlag", "cut"], ["bisher gleich zugeordnet"], ["offene Umsätze", "r"], ["", "act"]], rows) : '<div class="muted">Keine Vorschläge: Es gibt keine Gegenseite, die oft genug gleich zugeordnet wurde und noch offene Umsätze hat.</div>') : '<div class="muted">Die Vorschläge sind ausgeschaltet.</div>'}`);
   }
   async do_learn_save() {
     const ov = Array.from(this.shadowRoot.querySelectorAll(".overlay")).pop();
@@ -1810,7 +2342,7 @@ class FinanzCheckPanel extends HTMLElement {
     return `<div class="muted">Du hast die Zuordnung eines Umsatzes geändert. Es gibt ${esc(String(s.aehnliche))} weitere Umsätze mit „${esc(s.pattern)}“.</div>
       <div class="muted">${s.aenderbar ? `${esc(String(s.aenderbar))} davon haben eine andere Zuordnung und würden mit der Regel geändert (von Hand gesetzte nie).` : "Alle haben schon diese Zuordnung; die Regel gilt künftig für neue Importe."}</div>
       <h3>Vorgeschlagene Regel</h3><div>Wenn der Text „${esc(s.pattern)}“ enthält, dann „${esc(target)}“.</div>
-      ${rows.length ? `<h3>Beispiele (würden geändert)</h3>${table([["Datum"], ["Betrag", "r"], ["Text"]], rows)}` : ""}
+      ${rows.length ? `<h3>Beispiele (würden geändert)</h3>${table([["Datum"], ["Betrag", "r"], ["Text", "cut cutw"]], rows)}` : ""}
       <div class="muted">Mit „Regel anlegen“ siehst du die Regel noch einmal und kannst sie ändern. Danach kannst du sie mit Vorschau auf vorhandene Umsätze anwenden.</div>`;
   }
   do_rule_suggest() {
@@ -1872,12 +2404,12 @@ class FinanzCheckPanel extends HTMLElement {
     const prev = table(a.columns.map((c) => [esc(String(c).slice(0, 18))]), (a.preview || []).map((row) => a.columns.map((_, i) => esc(String(row[i] ?? "").slice(0, 24)))));
     const names = (files || []).map((f) => esc(f.name)).join(", ");
     this.showInfo("CSV-Import: Spalten zuordnen", `<div class="muted">Datei: ${names} · Zuordnung ${src}. Kodierung ${esc(a.encoding || "")}, Trennzeichen „${esc(a.delimiter === "\t" ? "Tab" : a.delimiter || "")}“.</div>
-      <h3>Erste Zeilen der Datei</h3><div style="overflow:auto">${prev}</div>
+      <h3>Erste Zeilen der Datei</h3>${prev}
       <h3>Zuordnung</h3><table>${rows}</table>
       <div class="bar"><label>Datumsformat <select data-opt="date_order"><option value="dmy" ${a.options.date_order !== "mdy" ? "selected" : ""}>Tag.Monat.Jahr</option><option value="mdy" ${a.options.date_order === "mdy" ? "selected" : ""}>Monat/Tag/Jahr</option></select></label>
       <label><input type="checkbox" data-opt="invert" ${a.options.invert ? "checked" : ""}> Vorzeichen umkehren (Ausgaben stehen positiv in der Datei)</label></div>
       ${problems}
-      ${(a.listing || []).length ? `<h3>Erkannte Umsätze (${a.count})</h3><div style="overflow:auto;max-height:260px">${table([["Datum"], ["Betrag", "r"], ["Text"]], a.listing.map((x) => [esc(dateDe(x[0])), esc(eur(x[1])), esc(x[2])]))}</div>${a.count > a.listing.length ? `<div class="muted">Angezeigt werden die ersten ${a.listing.length} von ${a.count}.</div>` : ""}` : ""}
+      ${(a.listing || []).length ? `<h3>Erkannte Umsätze (${a.count})</h3>${table([["Datum"], ["Betrag", "r"], ["Text", "cut cutw"]], a.listing.map((x) => [esc(dateDe(x[0])), esc(eur(x[1])), esc(x[2])]))}${a.count > a.listing.length ? `<div class="muted">Angezeigt werden die ersten ${a.listing.length} von ${a.count}.</div>` : ""}` : ""}
       ${a.count ? `<div class="muted"><b>${a.count}</b> Umsätze von ${dateDe(a.von)} bis ${dateDe(a.bis)}, Summe ${eur(a.summe)}. Salden gibt es in CSV-Dateien meist nicht; sie werden nicht geprüft. Doppelte Umsätze erkennt der Import.</div>` : ""}`, btn("Neu prüfen", "csv-recheck") + (r.ok ? btn("Importdatei erstellen + Probelauf", "csv-go", {}, "p") : ""));
   }
   readCsvMapping() {
@@ -1914,7 +2446,7 @@ class FinanzCheckPanel extends HTMLElement {
     const b = this.D.bookings[id], cats = this.catOptionsNew("– keine –");
     const accs = [["", "– kein Konto –"], ...Object.entries(this.D.accounts).filter(([, a]) => !a.archived).map(([aid, a]) => [aid, a.name])];
     const manual = b.source === "manual";
-    this.openForm({ title: "Umsatz bearbeiten", note: manual ? "Manuell erfasster Umsatz" : `Bank-Umsatz vom ${dateDe(b.date)}: ${eur(b.amount)} (nur Zuordnung und Notiz änderbar)`, fields: [
+    this.openForm({ title: "Umsatz bearbeiten", note: (manual ? "Manuell erfasster Umsatz" : `Bank-Umsatz vom ${dateDe(b.date)}: ${eur(b.amount)} (nur Zuordnung und Notiz änderbar)`) + (b.contracts?.length ? ` · Vertragsnummer: ${b.contracts.join(", ")}` : ""), fields: [
       ...(manual ? [{ n: "description", l: "Beschreibung", v: b.counterparty }, { n: "amount", l: "Betrag (positiv)", t: "number", v: Math.abs(b.amount) },
         { n: "direction", l: "Art", t: "select", v: b.amount < 0 ? "expense" : "income", o: [["expense", "Ausgabe"], ["income", "Einnahme"]] }, { n: "date", l: "Datum", t: "date", v: b.date }] : []),
       { n: "category", l: "Kategorie", t: "select", v: b.category || "", o: cats },
@@ -1944,11 +2476,12 @@ class FinanzCheckPanel extends HTMLElement {
   }
   /* ---------- Umsatz aufteilen (T-066) ---------- */
   static splCents(v) { const n = Number(String(v ?? "").trim().replace(",", ".")); return String(v ?? "").trim() === "" || !Number.isFinite(n) ? NaN : Math.round(n * 100); }
-  splNew(id) {
+  splNew(id, preset) {  // preset: Teile aus der Erkennung einer Sammelabbuchung (T-142), nur Vorschau bis zum Speichern
     const b = this.D.bookings[id], sgn = b.amount < 0 ? -1 : 1, had = Array.isArray(b.splits) && b.splits.length > 0;
-    const rows = had ? b.splits.map((p) => ({ cat: p.category || "", amt: (Math.round(p.amount * sgn * 100) / 100).toFixed(2), note: p.note || "" }))
+    const rows = preset ? preset.map((p) => ({ cat: p.category || "", amt: (Math.round(Math.abs(p.amount) * 100) / 100 * (p.amount * sgn < 0 ? -1 : 1)).toFixed(2), note: p.note || "", item: p.item || "", contract: p.contract || "" }))
+      : had ? b.splits.map((p) => ({ cat: p.category || "", amt: (Math.round(p.amount * sgn * 100) / 100).toFixed(2), note: p.note || "", item: p.item || "", contract: p.contract || "" }))
       : [{ cat: b.category || "", amt: "", note: "" }, { cat: "", amt: "", note: "" }];
-    return { id, total: Math.round(Math.abs(b.amount) * 100), sgn, rows, had };
+    return { id, total: Math.round(Math.abs(b.amount) * 100), sgn, rows, had, collective: !!preset };
   }
   splRest(st) { return st.total - st.rows.reduce((a, r) => a + (Number.isNaN(FinanzCheckPanel.splCents(r.amt)) ? 0 : FinanzCheckPanel.splCents(r.amt)), 0); }
   splCheck(st) {  // Meldung, warum nicht gespeichert werden kann; "" = alles in Ordnung
@@ -1977,23 +2510,31 @@ class FinanzCheckPanel extends HTMLElement {
       default: return "cancel";
     }
   }
-  splParts(st) { return st.rows.map((r) => ({ category: r.cat, amount: st.sgn * FinanzCheckPanel.splCents(r.amt) / 100, note: r.note || "" })); }
+  splParts(st) { return st.rows.map((r) => ({ category: r.cat, amount: st.sgn * FinanzCheckPanel.splCents(r.amt) / 100, note: r.note || "", ...(r.item ? { item: r.item } : {}), ...(r.contract ? { contract: r.contract } : {}) })); }
   splHtml(st) {
     const b = this.D.bookings[st.id];
     const cats = Object.entries(this.D.categories).filter(([id, c]) => !c.archived || st.rows.some((r) => r.cat === id)).sort((a, b2) => a[1].name.localeCompare(b2[1].name));
     const rest = this.splRest(st), msg = this.splCheck(st);
     const rows = st.rows.map((r, i) => `<div class="splrow"><select data-spl="cat" data-i="${i}"><option value="">– wählen –</option>${cats.map(([id, c]) => `<option value="${esc(id)}" ${id === r.cat ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select>
       <input data-spl="amt" data-i="${i}" inputmode="decimal" placeholder="Betrag" value="${esc(r.amt)}" aria-label="Betrag"><input data-spl="note" data-i="${i}" placeholder="Notiz (optional)" value="${esc(r.note)}" aria-label="Notiz">
-      <button class="b" type="button" data-spl="rest" data-i="${i}" title="Den noch offenen Rest dieser Zeile zuschlagen">Rest</button><button class="b d" type="button" data-spl="del" data-i="${i}" title="Zeile entfernen">✕</button></div>`).join("");
-    return `<h3>Umsatz aufteilen</h3><div class="hint">${esc(dateDe(b.date))} · ${esc((b.counterparty || "").slice(0, 40))} · <b>${eur(b.amount)}</b></div>
+      <button class="b" type="button" data-spl="rest" data-i="${i}" title="Den noch offenen Rest dieser Zeile zuschlagen">Rest</button><button class="b d" type="button" data-spl="del" data-i="${i}" title="Zeile entfernen">✕</button></div>${r.contract || r.item ? `<div class="hint">${r.contract ? `Vertrag ${esc(r.contract)}` : ""}${r.contract && r.item ? " · " : ""}${r.item ? `Posten: ${esc(this.D.items[r.item]?.name || "?")}` : ""}</div>` : ""}`).join("");
+    return `<h3>${st.collective ? "Sammelabbuchung aufteilen" : "Umsatz aufteilen"}</h3><div class="hint">${esc(dateDe(b.date))} · ${esc((b.counterparty || "").slice(0, 40))} · <b>${eur(b.amount)}</b></div>
+      ${st.collective ? `<div class="hint">Vorschau: Die Teile stammen aus dem Verwendungszweck (Vertragsnummer und Betrag). Erst „Speichern“ teilt den Umsatz auf; „Aufteilung aufheben“ macht es rückgängig.</div>${b.item ? '<div class="hint">Der Fixposten des Umsatzes wird durch die Posten der Teile ersetzt.</div>' : ""}<div class="hint">Fehlt bei einem Teil die Kategorie, wähle sie aus.</div>` : ""}
       <div class="hint">Beträge ohne Vorzeichen eintragen (${st.sgn < 0 ? "Ausgabe" : "Einnahme"}); ein Rabatt oder Pfand zählt mit Minus. Die Summe muss ${esc(eur(Math.abs(b.amount)))} ergeben.</div>
       ${rows}<div class="bar"><button class="b" type="button" data-spl="add">+ Zeile hinzufügen</button><button class="b" type="button" data-spl="even">Gleichmäßig verteilen</button></div>
       <div class="splrest" id="spl_rest"><b class="${rest === 0 ? "pos" : "neg"}">Rest: ${esc(numF(rest / 100, 2))} ${esc(CUR)}</b></div>
       <div class="err" hidden></div>
       <div class="bar foot">${st.had ? '<button class="b d" type="button" data-spl="unsplit">Aufteilung aufheben</button>' : ""}<button class="b p" type="button" data-spl="save" ${msg ? "disabled" : ""}>Speichern</button><button class="b" type="button" data-spl="close">Abbrechen</button></div>`;
   }
-  do_booking_split(id) {
-    const st = this.splNew(id), wrap = document.createElement("div"); wrap.className = "overlay";
+  async do_booking_collective(id) {  // T-142: Vorschlag vom Server holen und im Aufteilen-Fenster als Vorschau zeigen
+    let r;
+    try { r = await this._hass.callWS({ type: "finanzcheck/call", service: "get_collective_split", data: { id } }); } catch (e) { this.toast(e.message || "Fehlgeschlagen", true); return; }
+    r = (r && r.response) || r || {};
+    if (!r.parts?.length) { this.toast("Keine Sammelabbuchung erkannt", true); return; }
+    this.do_booking_split(id, r.parts);
+  }
+  do_booking_split(id, preset) {
+    const st = this.splNew(id, Array.isArray(preset) ? preset : null), wrap = document.createElement("div"); wrap.className = "overlay";
     const showErr = (m) => { const er = wrap.querySelector(".err"); if (er) { er.hidden = false; er.textContent = trText(m); } };
     const draw = () => { wrap.innerHTML = trHtml(`<div class="modal spl">${this.splHtml(st)}</div>`); };
     const live = () => {  // beim Tippen nur Rest und Speichern-Knopf aktualisieren (die Eingabefelder bleiben stehen)
@@ -2004,7 +2545,7 @@ class FinanzCheckPanel extends HTMLElement {
     const act = async (ds, value) => {
       let res; try { res = this.splHandle(st, ds, value); } catch (ex) { showErr(ex.message); return; }
       if (res === "render") draw(); else if (res === "field") live(); else if (res === "cancel") wrap.remove();
-      else if (res === "save") { try { await this.call("split_booking", { id, parts: this.splParts(st) }); wrap.remove(); this.toast("Aufteilung gespeichert"); } catch (ex) { showErr(ex.message); } }
+      else if (res === "save") { try { await this.call("split_booking", { id, parts: this.splParts(st), ...(st.collective ? { collective: true } : {}) }); wrap.remove(); this.toast("Aufteilung gespeichert"); } catch (ex) { showErr(ex.message); } }
       else if (res === "unsplit") {
         if (!ask("Die Aufteilung wirklich aufheben? Der Umsatz wird danach wie ein neuer Umsatz einer Kategorie zugeordnet.")) return;
         try { await this.call("unsplit_booking", { id }); wrap.remove(); this.toast("Aufteilung aufgehoben"); } catch (ex) { showErr(ex.message); }
@@ -2017,19 +2558,130 @@ class FinanzCheckPanel extends HTMLElement {
     this.shadowRoot.appendChild(wrap);
   }
   do_booking_del(id) { if (ask("Diesen Umsatz wirklich löschen? (Bei Bank-Umsätzen merkt sich FinanzCheck das: Er wird beim nächsten Import nicht wieder angelegt.)")) this.call("delete_booking", { id }).catch(() => {}); }
+  /* Regeln verständlich machen (T-125) */
+  async rulesInfoLoad() {  // Übersicht je Regel (Treffer, "greift nie"); wird beim Anzeigen der Regeln einmal je Datenstand geholt
+    this._rulesInfoBusy = true;
+    try { let r = await this._hass.callWS({ type: "finanzcheck/call", service: "get_rule_overview", data: {} }); r = (r && r.response) || r || {}; this._rulesInfo = r.rules || {}; }
+    catch (e) { this._rulesInfo = {}; }
+    this._rulesInfoBusy = false;
+    if (this._tab === "tools" && !this._error) this.render();
+  }
+  ruleDraft(v) {  // Regel aus den Formularwerten (leere Zusätze entfallen wie im Server)
+    const has = (x) => String(x || "").replace(/\|/g, "").trim() !== "";
+    const d = { pattern: v.pattern || "", pattern_in: v.pattern_in || "both", sign: v.sign || "" };
+    if (has(v.and_pattern)) { d.and_pattern = v.and_pattern; d.and_in = v.and_in || "both"; }
+    if (has(v.not_pattern)) { d.not_pattern = v.not_pattern; d.not_in = v.not_in || "both"; }
+    return d;
+  }
+  ruleStateText(state, by) {  // Wirkung einer Regel auf einen Treffer (Trefferliste)
+    if (state === "change") return TL("wird neu zugeordnet");
+    if (state === "same") return TL("schon so zugeordnet");
+    if (state === "locked") return TL("von Hand gesetzt, bleibt");
+    return TL("verdeckt von {a}", { a: this.ruleWho(by) });
+  }
+  nowText(now) {  // bisherige Zuordnung eines Umsatzes
+    const n = now.item ? (this.D.items[now.item]?.name || "") : now.category ? this.catName(now.category) : "";
+    return (now.locked ? TL("von Hand") + ": " : "") + (n || TL("offen"));
+  }
+  ruleWho(by) {  // Wer deckt eine Regel ab: andere Regel (mit Nummer und Suchtext) oder Fixposten
+    if (!by) return "";
+    return by.pattern !== undefined ? TL("Regel Nr. {a}", { a: by.nr ?? "?" }) + ` (${ruleTerms(by.pattern).join(" ")})` : TL("Fixposten {a}", { a: by.name });
+  }
+  async rulePreviewHtml(v, rid) {
+    const T = (k, vals) => `${NT_ON}${esc(TL(k, vals))}${NT_OFF}`;  // ganzer Satz in der Anzeigesprache (Zahlen und Namen stecken im Satz)
+    const d = this.ruleDraft(v), cat = this.D.categories[v.category] ? this.catName(v.category) : "", item = this.D.items[v.item]?.name || "";
+    const sentence = `<div class="rsent"><b>So liest sich die Regel:</b> ${ruleSentenceHtml(d, cat, item)}</div>`;
+    if (!String(d.pattern).replace(/\|/g, "").trim()) return sentence + '<div class="muted">Gib einen Suchtext ein, dann siehst du hier, welche Umsätze die Regel trifft.</div>';
+    const data = { ...d, limit: 8 };
+    if (rid) data.id = rid;
+    if (!data.sign) delete data.sign;
+    if (this.D.categories[v.category]) data.category = v.category;
+    if (this.D.items[v.item]) data.item = v.item;
+    let r;
+    try { r = await this._hass.callWS({ type: "finanzcheck/call", service: "preview_rule", data }); } catch (e) { return sentence + '<div class="muted">Die Trefferliste konnte nicht berechnet werden.</div>'; }
+    r = (r && r.response) || r || {};
+    if (r.empty || r.total === undefined) return sentence;
+    const warn = (t) => `<div class="rwarn">${t}</div>`;
+    let h = sentence + `<div class="rhead">${r.total === 0 ? "Diese Regel trifft bisher keinen vorhandenen Umsatz." : r.total === 1 ? "Diese Regel würde 1 Umsatz treffen:" : T("Diese Regel würde {a} Umsätze treffen:", { a: r.total })}</div>`;
+    const parts = [];
+    if (r.changes) parts.push(T("{a} würden bei „Regeln neu anwenden“ neu zugeordnet", { a: r.changes }));
+    if (r.same) parts.push(T("{a} sind schon so zugeordnet", { a: r.same }));
+    if (r.locked) parts.push(T("{a} von Hand gesetzt (bleiben unverändert)", { a: r.locked }));
+    if (r.shadowed) parts.push(T("{a} von einer früheren Regel oder einem Fixposten abgedeckt", { a: r.shadowed }));
+    if (parts.length) h += `<div class="muted">${parts.map((x) => `<span class="rpart">${x}</span>`).join("")}</div>`;
+    if (r.released) h += `<div class="muted">${T("{a} Umsätze, die bisher durch diese Regel zugeordnet sind, treffen die geänderte Fassung nicht mehr und würden bei „Regeln neu anwenden“ anders zugeordnet.", { a: r.released })}</div>`;
+    if (r.warn_many) h += warn(T("Achtung: {a} Treffer sind bisher von Hand oder durch eine andere Regel oder einen Fixposten anders zugeordnet. Prüfe die Beispiele, bevor du speicherst.", { a: r.other }));
+    if (r.warn_broad) h += warn(T("Achtung: Die Regel trifft sehr viele Umsätze ({a} von {b}). Ist der Suchtext zu allgemein? Mit „UND enthält“ oder „Enthält nicht“ lässt sie sich eingrenzen.", { a: r.total, b: r.all }));
+    if (r.never) h += warn(T("Diese Regel würde nie greifen: Alle passenden Umsätze sind schon zugeordnet durch {a}. Neue Regeln stehen ganz unten; mit „Hoch“ in der Regelliste rückst du sie nach oben, oder ändere den Suchtext.", { a: this.ruleWho(r.shadow_by[0]) }));
+    if (r.examples.length) {
+      h += table([["Datum"], ["Gegenseite", "cut"], ["Betrag", "r"], ["Bisher"], ["Wirkung"]],
+        r.examples.map((e) => [dateDe(e.date), esc(e.counterparty || e.purpose || ""), `<span class="${cls(e.amount)}">${eur(e.amount)}</span>`,
+          `${NT_ON}${esc(this.nowText(e.now))}${NT_OFF}`, `${NT_ON}${esc(this.ruleStateText(e.state, e.by))}${NT_OFF}`]));
+      if (r.truncated) h += `<div class="muted">${T("Gezeigt werden die {a} neuesten von {b} Treffern.", { a: r.examples.length, b: r.total })}</div>`;
+    }
+    return h;
+  }
+  /* Erklärung am Umsatz: welche Regel, welcher Textteil, bei Posten die Gründe */
+  async do_booking_why(id) {
+    let r;
+    try { r = await this._hass.callWS({ type: "finanzcheck/call", service: "explain_booking", data: { id } }); } catch (e) { this.toast(e.message || "Fehlgeschlagen", true); return; }
+    r = (r && r.response) || r || {};
+    const b = this.D.bookings[id] || {}, T = (k, vals) => `${NT_ON}${esc(TL(k, vals))}${NT_OFF}`, li = (t) => `<li>${t}</li>`;
+    const where = { counterparty: "in der Gegenseite", purpose: "im Verwendungszweck", both: "im Text (Gegenseite zusammen mit Verwendungszweck)" };
+    const found = (list) => list.map((m) => `${ruleTerms(m.term).join("")} ${TL(where[m.in[0]] || where.both)}`).join("; ");
+    const out = [];
+    let ruleId = null;
+    if (r.locked) out.push(li("Kategorie oder Fixposten hast du von Hand gesetzt. Regeln überschreiben das nie."));
+    if (r.source === "rule") {
+      const x = r.rule; ruleId = x.id;
+      out.push(li(T(r.locked ? "Heute würde deine Regel Nr. {a} greifen:" : "Zugeordnet durch deine Regel Nr. {a}:", { a: x.nr ?? "?" })));
+      out.push(`<li class="rsent">${ruleSentenceHtml(x, x.category ? this.catName(x.category) : "", x.item ? (this.D.items[x.item]?.name || "") : "")}</li>`);
+      if (r.matched.main.length) out.push(li(T("Getroffener Text: {a}", { a: found(r.matched.main) })));
+      if (r.matched.and.length) out.push(li(T("Zusätzlich (UND) gefunden: {a}", { a: found(r.matched.and) })));
+      out.push(li("Weil diese Regel in der Liste vor allen anderen passenden steht, gilt sie."));
+    } else if (r.source === "item") {
+      const x = r.item;
+      out.push(li(T(r.locked ? "Heute würde der Fixposten {a} passen." : "Zugeordnet zum Fixposten {a}.", { a: x.name })));
+      if (x.how === "contract") out.push(li(T("Die Vertragsnummer {a} des Postens steht im Text.", { a: x.value })));
+      else if (x.how === "name") out.push(li(T("Der Name des Postens ({a}) steht im Text.", { a: x.value })));
+      else out.push(li(T("Wörter aus dem Postennamen stehen im Text: {a}.", { a: x.words.join(", ") }) + " " + (x.plan ? T("Der Betrag {a} passt zum Plan ({b}, Abweichung bis 15 %).", { a: eur(x.amount), b: eur(x.plan) }) : T("Der Betrag {a} passt zu einem früheren oder späteren Plan-Betrag.", { a: eur(x.amount) }))));
+      out.push(li("Keine deiner Regeln trifft den Umsatz; deshalb gilt der Fixposten."));
+    } else if (r.source === "default") out.push(li(T("Eingebaute Standardregel: {a}. Keine deiner Regeln und kein Fixposten passt. Mit „Regel“ legst du eine eigene Regel an.", { a: r.default })));
+    else if (r.source === "transfer") out.push(li("Die IBAN gehört zu einem eigenen Konto, der Umsatz ist eine Umbuchung."));
+    else if (!r.locked) out.push(li("Es greift keine Regel und kein Fixposten; der Umsatz bleibt bei „Sonstige Ausgaben“ bzw. „Sonstige Einnahmen“."));
+    if (r.matches_stored === false && !r.locked) out.push(li("Hinweis: Die gespeicherte Zuordnung weicht von dieser Rechnung ab (zum Beispiel wurden Regeln geändert). „Regeln neu anwenden“ gleicht das an."));
+    const head = `<div class="muted">${esc(dateDe(b.date || ""))} · ${esc(b.counterparty || "")} · ${esc(eur(b.amount || 0))}${b.contracts?.length ? ` · Vertragsnummer: ${esc(b.contracts.join(", "))}` : ""}</div>`;
+    const right = ruleId ? btn("Zur Regel", "rule-goto", { id: ruleId }) + btn("Regel bearbeiten", "rule-edit-close", { id: ruleId }) : "";
+    this.showInfo("Warum diese Zuordnung?", `${head}<ul class="why">${out.join("")}</ul>`, right, "why");
+  }
+  do_rule_goto(id) {  // Sprung zur Regel: Reiter Einstellungen/Regeln, Zeile hervorheben und in Sicht rollen
+    this.shadowRoot.querySelectorAll(".overlay").forEach((o) => o.remove());
+    this._hiRule = id; this._tab = "tools"; this.render();
+    const row = this.shadowRoot.querySelector && this.shadowRoot.querySelector(`tr[data-rule="${id}"]`);
+    if (row && row.scrollIntoView) row.scrollIntoView({ block: "center" });
+  }
+  do_rule_edit_close(id) { this.shadowRoot.querySelectorAll(".overlay").forEach((o) => o.remove()); this.do_rule_edit(id); }
   /* Regelformular (neu, aus Umsatz, bearbeiten). pre: Vorbelegung, rid: bei Änderung die Regel-ID */
   ruleForm(pre, rid = null, title = "Neue Regel", note = "", after = null) {
     const cats = this.catOptionsNew("– keine –");
-    this.openForm({ title, note, submit: rid ? "Speichern" : "Regel anlegen", fields: [
-      { n: "pattern", l: "WENN der Text des Umsatzes (Gegenseite oder Verwendungszweck) enthält:", v: pre.pattern || "", r: true, h: "z. B. edeka|rewe  –  Groß-/Kleinschreibung und Umlaute egal, ein Teil des Namens reicht, mehrere Begriffe mit | trennen (oder)." },
+    this.openForm({ title, note, submit: rid ? "Speichern" : "Regel anlegen", wide: true, preview: (v) => this.rulePreviewHtml(v, rid), fields: [
+      { n: "pattern", l: "WENN der Text enthält:", v: pre.pattern || "", r: true, h: "z. B. edeka|rewe  –  Groß-/Kleinschreibung und Umlaute egal, ein Teil des Namens reicht, mehrere Begriffe mit | trennen (oder)." },
+      { n: "pattern_in", l: "Suchen in:", t: "select", v: pre.pattern_in || "both", o: RULE_SCOPES },
+      { n: "and_pattern", l: "UND zusätzlich enthält (optional):", v: pre.and_pattern || "", h: "Die Regel greift nur, wenn auch dieser Text vorkommt, z. B. fressnapf. Mehrere Alternativen mit | trennen." },
+      { n: "and_in", l: "UND-Text suchen in:", t: "select", v: pre.and_in || "both", o: RULE_SCOPES },
+      { n: "not_pattern", l: "Enthält NICHT (Ausschluss, optional):", v: pre.not_pattern || "", h: "Die Regel greift nicht, wenn dieser Text vorkommt, z. B. tankstelle|pfand. Mehrere mit | trennen." },
+      { n: "not_in", l: "Ausschluss suchen in:", t: "select", v: pre.not_in || "both", o: RULE_SCOPES },
+      { n: "sign", l: "RICHTUNG: Die Regel gilt für:", t: "select", v: pre.sign || "", o: [["", "Alle Umsätze (Ausgaben und Einnahmen)"], ["out", "Nur Ausgaben (Geld geht raus)"], ["in", "Nur Einnahmen (Geld kommt rein)"]] },
       { n: "category", l: "DANN ordne diesem Umsatz diese Kategorie zu:", t: "select", v: pre.category || "", o: cats },
-      { n: "item", l: "oder ordne ihn diesem Fixposten zu (statt Kategorie):", t: "select", v: pre.item || "", o: this.itemOptionsAll() },
-      { n: "sign", l: "Die Regel gilt für:", t: "select", v: pre.sign || "", o: [["out", "nur Ausgaben"], ["in", "nur Einnahmen"], ["", "alle"]] }],
+      { n: "item", l: "oder ordne ihn diesem Fixposten zu (statt Kategorie):", t: "select", v: pre.item || "", o: this.itemOptionsAll() }],
     onSubmit: async (v) => {
       if (!v.pattern.replace(/\|/g, "").trim()) throw new Error("Bitte einen Suchtext eingeben");
       if (!v.category && !v.item) throw new Error("Bitte Kategorie oder Fixposten wählen");
-      if (rid) await this.call("update_rule", { id: rid, pattern: v.pattern, category: v.category || null, item: v.item || null, sign: v.sign || null });
-      else await this.call("add_rule", { pattern: v.pattern, ...(v.category ? { category: v.category } : {}), ...(v.item ? { item: v.item } : {}), ...(v.sign ? { sign: v.sign } : {}) });
+      const andP = (v.and_pattern || "").replace(/\|/g, "").trim() ? v.and_pattern : "", notP = (v.not_pattern || "").replace(/\|/g, "").trim() ? v.not_pattern : "";
+      const scopes = { pattern_in: v.pattern_in || "both", and_in: v.and_in || "both", not_in: v.not_in || "both" };
+      if (rid) await this.call("update_rule", { id: rid, pattern: v.pattern, category: v.category || null, item: v.item || null, sign: v.sign || null, ...scopes, and_pattern: andP || null, not_pattern: notP || null });
+      else await this.call("add_rule", { pattern: v.pattern, ...(v.category ? { category: v.category } : {}), ...(v.item ? { item: v.item } : {}), ...(v.sign ? { sign: v.sign } : {}),
+        pattern_in: scopes.pattern_in, ...(andP ? { and_pattern: andP, and_in: scopes.and_in } : {}), ...(notP ? { not_pattern: notP, not_in: scopes.not_in } : {}) });
       this.toast("Regel gespeichert. Auf vorhandene Umsätze wirkt sie erst mit „Regeln neu anwenden“.");
       if (after) setTimeout(after, 80);
     } });
@@ -2175,7 +2827,7 @@ class FinanzCheckPanel extends HTMLElement {
     const wrap = this.showInfo("Regeln neu anwenden: Vorschau", `<div class="muted">${list.length === 1 ? "Die Regeln würden 1 Umsatz ändern." : `Die Regeln würden ${list.length} Umsätze ändern.`}</div>${range.date_from ? `<div class="muted">Zeitraum: ${dateDe(range.date_from)} bis ${dateDe(range.date_to)}</div>` : ""}
       <div class="muted">Nimm das Häkchen bei Umsätzen weg, die unverändert bleiben sollen. Von Hand gesetzte Umsätze sind nicht dabei.</div>
       <div class="bar"><button class="b" data-ra="all">Alle auswählen</button><button class="b" data-ra="none">Keine auswählen</button><span class="muted" data-ra-count></span></div>
-      <div style="max-height:55vh;overflow:auto">${table([[""], ["Datum"], ["Gegenseite / Verwendungszweck"], ["Betrag", "r"], ["Aktuell"], ["Wird geändert zu"], ["Regel"]], rows)}</div>`, '<button class="b p" data-ra="go">Ausgewählte ändern</button>');
+      ${table([[""], ["Datum"], ["Gegenseite / Verwendungszweck", "cut cutw"], ["Betrag", "r"], ["Aktuell"], ["Wird geändert zu"], ["Regel", "cut"]], rows)}`, '<button class="b p" data-ra="go">Ausgewählte ändern</button>');
     const boxes = () => Array.from(wrap.querySelectorAll("input[data-pick]"));
     const update = () => { const n = boxes().filter((c) => c.checked).length; const c = wrap.querySelector("[data-ra-count]"); if (c) c.textContent = trText(`Ausgewählt: ${n}`); const g = wrap.querySelector('[data-ra="go"]'); if (g) g.disabled = !n; };
     wrap.addEventListener("change", update); update();
@@ -2195,13 +2847,113 @@ class FinanzCheckPanel extends HTMLElement {
     } catch (e) { /* Toast kam schon */ }
   }
   async do_transfers_real() { try { const r = await this.call("post_transfers", { dry_run: false }); this.shadowRoot.querySelectorAll(".overlay").forEach((o) => o.remove()); this.toast(`${r.verbuchen || 0} Umbuchungen verbucht`); } catch (e) { /* Toast kam schon */ } }
-  async do_bimport_dry() { this._up = this._up || { statements: [] }; this._impAcc = this._impAcc || {}; return this.renderImportDry(); }
+  /* Sammelzuweisung des Kontos beim Import (T-103) */
+  do_imp_selall() { this._impSel = new Set(((this._dry && this._dry.konten) || []).map((f) => f.datei)); return this.renderImportDry(); }
+  do_imp_selnone() { this._impSel = new Set(); return this.renderImportDry(); }
+  do_imp_selmissing() { this._impSel = new Set(((this._dry && this._dry.konten) || []).filter((f) => !f.account).map((f) => f.datei)); return this.renderImportDry(); }
+  do_imp_assign() {
+    const sel = [...(this._impSel || [])];
+    const sv = this.shadowRoot.querySelector("#imp_bulk");
+    const aid = (sv && sv.value && sv.value !== "__new") ? sv.value : this._impBulk;
+    if (!sel.length) { this.toast("Bitte zuerst Dateien markieren", true); return; }
+    if (!aid) { this.toast("Bitte ein Konto wählen", true); return; }
+    const known = new Set(((this._dry && this._dry.konten) || []).filter((f) => f.how === "erkannt" && f.account && f.account !== aid).map((f) => f.datei));
+    const hit = sel.filter((n) => known.has(n));
+    let names = sel;
+    if (hit.length && !ask(`${hit.length} markierte Datei(en) haben ein am Auszug erkanntes, anderes Konto. Trotzdem überschreiben?`)) names = sel.filter((n) => !known.has(n));
+    this._impAcc = { ...(this._impAcc || {}) };
+    for (const n of names) this._impAcc[n] = aid;
+    this._impSel = new Set();
+    this._impBulk = aid;
+    this.toast(`Konto für ${names.length} Datei(en) gesetzt`);
+    return this.renderImportDry();
+  }
+  async do_bimport_dry() { this._up = this._up || { statements: [] }; this._upOwn = false; this._impAcc = this._impAcc || {}; return this.renderImportDry(); }  // von Hand abgelegte Importdatei: Schließen löscht sie nicht
   async do_bimport_real(id) {
-    if (!ask(id === "none" ? "Kontoumsätze ohne Konto importieren? Sie können später einem Konto zugeordnet werden. Die Importdatei wird danach gelöscht." : "Kontoumsätze jetzt wirklich importieren? Die Importdatei wird danach gelöscht.")) return;
+    const onlyBal = !!this._impSetBal && !(this._dry && (this._dry.neu || this._dry.konto_ergaenzt));
+    if (!ask(onlyBal ? "Kontostände jetzt eintragen? Es werden keine neuen Umsätze angelegt. Die Importdatei wird danach gelöscht. Mit „Rückgängig“ im Importprotokoll werden die Stände wieder zurückgenommen." : id === "none" ? "Kontoumsätze ohne Konto importieren? Sie können später einem Konto zugeordnet werden. Die Importdatei wird danach gelöscht." : "Kontoumsätze jetzt wirklich importieren? Die Importdatei wird danach gelöscht.")) return;
     const fa = {}; for (const [k, v] of Object.entries(this._impAcc || {})) if (v) fa[k] = v;
     for (const f of (this._dry && this._dry.konten) || []) if (f.account && !fa[f.datei]) fa[f.datei] = f.account;
-    try { const r = await this.call("import_bookings", { dry_run: false, ...(Object.keys(fa).length ? { file_accounts: fa } : {}), ...(id === "none" ? { without_account: true } : {}) }); this.shadowRoot.querySelectorAll(".overlay").forEach((o) => o.remove());
-      this.showInfo("Import erfolgreich", `<div>${r.neu || 0} neue Umsätze importiert.</div>${r.konto_ergaenzt ? `<div class="muted">Bei ${r.konto_ergaenzt} vorhandenen Umsätzen wurde das Konto ergänzt.</div>` : ""}${r.duplikate ? `<div class="muted">${r.duplikate} bereits vorhandene Umsätze wurden übersprungen.</div>` : ""}${r.moegliche_dubletten ? `<div class="err">${r.moegliche_dubletten} mögliche Dubletten bitte prüfen (Reiter Umsätze).</div>` : ""}${this.importDetails(r)}`); } catch (e) { /* Toast kam schon */ }
+    try { const r = await this.call("import_bookings", { dry_run: false, set_balances: !!this._impSetBal, ...(Object.keys(fa).length ? { file_accounts: fa } : {}), ...(id === "none" ? { without_account: true } : {}) }); this._upOwn = false; this.shadowRoot.querySelectorAll(".overlay").forEach((o) => o.remove());
+      // T-117: zuerst kompakt (schmales Fenster): Zusammenfassung und alles, was Aufmerksamkeit braucht; die Details sind eingeklappt und verbreitern das Fenster erst beim Aufklappen
+      const nf = (r.dateien || []).length, nSkip = (r.dateien_uebersprungen || []).length;
+      this.showInfo("Import erfolgreich", `<div>${r.neu || 0} neue Umsätze importiert.</div>${nf ? `<div class="muted">${nf} Datei(en) verarbeitet.</div>` : ""}${r.konto_ergaenzt ? `<div class="muted">Bei ${r.konto_ergaenzt} vorhandenen Umsätzen wurde das Konto ergänzt.</div>` : ""}${r.duplikate ? `<div class="muted">${r.duplikate} bereits vorhandene Umsätze wurden übersprungen.</div>` : ""}${r.staende_setzen && (r.staende || []).length ? `<div class="muted">${r.staende_zu_setzen ?? r.staende.length} Kontostände gesetzt.</div>` : ""}${r.moegliche_dubletten ? `<div class="err">${r.moegliche_dubletten} mögliche Dubletten bitte prüfen (Reiter Umsätze).</div>` : ""}${nSkip ? `<div class="err">${nSkip} Datei(en) wurden nicht gelesen und übersprungen (siehe Import-Details).</div>` : ""}${this.gapsHtml(r.luecken)}${this.importDetails(r)}`, "", "cmp"); } catch (e) { /* Toast kam schon */ }
+  }
+
+  /* ---------- Aktionen: Wertpapierabrechnung (PDF) importieren (T-136) ---------- */
+  do_depot_upload() {
+    const inp = document.createElement("input");
+    inp.type = "file"; inp.accept = ".pdf,application/pdf"; inp.multiple = true;
+    inp.addEventListener("change", () => this.depotUploadFiles(Array.from(inp.files || [])));
+    inp.click();
+  }
+  depotUploadRequest(opts) {
+    return this._hass.fetchWithAuth
+      ? this._hass.fetchWithAuth("/api/finanzcheck/depot_upload", opts)
+      : fetch("/api/finanzcheck/depot_upload", { ...opts, headers: { Authorization: `Bearer ${this._hass.auth.data.access_token}` } });
+  }
+  async depotUploadFiles(files) {
+    if (!files.length) return;
+    if (files.some((f) => !/\.pdf$/i.test(f.name || ""))) { this.toast("Bitte nur PDF-Dateien der Wertpapierabrechnung wählen", true); return; }
+    this.toast("Wertpapierabrechnung wird gelesen und geprüft …");
+    const fd = new FormData();
+    for (const f of files) fd.append("file", f, f.name);
+    let r;
+    try { const resp = await this.depotUploadRequest({ method: "POST", body: fd }); r = await resp.json(); } catch (e) { this.toast(e.message || "Upload fehlgeschlagen", true); return; }
+    if (!r.ok) {
+      this.showInfo("Wertpapierabrechnung abgelehnt (nichts gespeichert)", `${r.error ? `<div class="err">${esc(r.error)}</div>` : ""}${this.skippedFilesHtml(r.skipped)}`);
+      return;
+    }
+    this._dp = { skipped: r.skipped || [], doppelt: r.doppelt || [], create: true }; this._dpOwn = true;
+    return this.renderDepotDry();
+  }
+  /* Prüffenster ohne Import geschlossen: die wartende Datei wird verworfen */
+  async discardDepotUpload() {
+    if (!this._dpOwn) return;
+    this._dpOwn = false; this._dp = null; this._dpDry = null;
+    try { await this.depotUploadRequest({ method: "DELETE" }); } catch (e) { /* der nächste Upload ersetzt die Datei ohnehin */ }
+  }
+  async renderDepotDry() {
+    const up = this._dp || { skipped: [], doppelt: [], create: true };
+    let dry;
+    try { dry = await this.call("import_depot_statements", { dry_run: true, create_positions: up.create !== false }); } catch (e) { return; }
+    this._dpDry = dry;
+    const ART = { Anlage: "Kauf", Wiederanlage: "Wiederanlage", Verkauf: "Verkauf", "Verkauf mit Kauf": "Verkauf mit Kauf", "Umschichtung Verkauf": "Umschichtung (Verkauf)" };
+    const ST = { neu: "neu", vorhanden: "schon vorhanden", doppelt: "doppelt in den Dateien", depot_unbekannt: "Depot unbekannt", position_fehlt: "Position fehlt" };
+    const rows = (dry.tabelle || []).map((x) => [dateDe(x.date), `<span class="chip">${esc(ST[x.status] || x.status)}</span>`, esc(x.depot_name || x.depot_nr || ""), esc(x.ud || ""),
+      `${esc(x.position_name || x.name || "")}${x.position_new ? '<span class="chip">neue Position</span>' : ""}`, esc(ART[x.art] || x.art), numF(x.units), numF(x.price, 4), eur(x.amount),
+      x.fee_included ? eur(x.fee_included) : "", x.tax_info && x.tax_info.steuern ? eur(x.tax_info.steuern) : "", esc(x.reason || "")]);
+    const cols = [["Datum"], ["Status"], ["Depot", "cut"], ["UD"], ["Position", "cut cutw"], ["Art"], ["Stück", "r"], ["Kurs", "r"], ["Betrag", "r"], ["Gebühr (Aufschlag)", "r"], ["Steuer", "r"], ["Hinweis", "cut cutw"]];
+    const ab = (dry.abgleich || []).map((a) => [esc(a.depot_name || ""), esc(a.ud || ""), esc(a.name || a.isin), dateDe(a.date), numF(a.laut_abrechnung), numF(a.in_finanzcheck),
+      a.ok ? '<span class="chip">stimmt</span>' : `<span class="chip warnchip">Abweichung ${numF(a.in_finanzcheck - a.laut_abrechnung)}</span>`]);
+    const bad = (dry.abgleich || []).filter((a) => !a.ok).length;
+    const sum = `<div>${dry.neu || 0} neue Buchungen${dry.neu ? ` (davon ${dry.wiederanlagen || 0} Wiederanlagen, ${dry.verkaeufe || 0} Verkäufe)` : ""}.</div>
+      <div class="muted">${dry.vorhanden || 0} schon vorhanden, ${dry.doppelt || 0} doppelt in den Dateien, ${dry.positionen_neu || 0} neue Positionen.</div>`;
+    const files = [...(up.doppelt || []).map((d) => `${esc(String(d.datei).slice(0, 60))} hat denselben Inhalt wie ${esc(String(d.gleich).slice(0, 60))} und wird nur einmal gelesen.`)];
+    const oldOv = this.shadowRoot.querySelector(".overlay");
+    const pos = this.scrollSnap(oldOv);
+    this.shadowRoot.querySelectorAll(".overlay").forEach((o) => o.remove());
+    const ov = this.showInfo("Wertpapierabrechnung geprüft", `${this.skippedFilesHtml(up.skipped)}${files.length ? `<ul>${files.map((f) => `<li>${f}</li>`).join("")}</ul>` : ""}
+      ${(dry.hinweise || []).map((h) => `<div class="err">${esc(h)}</div>`).join("")}${sum}
+      <div class="bar"><label>Unbekannte Positionen anlegen <select data-act="imp-dp-create"><option value="1" ${up.create !== false ? "selected" : ""}>Ja</option><option value="0" ${up.create === false ? "selected" : ""}>Nein</option></select></label>
+      <span class="muted">Positionen werden über Depotnummer, Unterdepot und ISIN zugeordnet. Das Depot muss angelegt sein. „Wiederanlage“ ist ein Kauf aus einer Ausschüttung; die Steuerangaben stehen nur zur Information in der Spalte „Steuer“ der Buchung. Mit „Rückgängig“ im Importprotokoll wird alles wieder entfernt.</span></div>
+      ${table(cols, rows)}${dry.tabelle_gekuerzt ? '<div class="muted">Es werden die ersten 400 Zeilen angezeigt.</div>' : ""}
+      <h3>Abgleich mit dem Bestand laut Abrechnung</h3>
+      ${ab.length ? table([["Depot", "cut"], ["UD"], ["Position", "cut cutw"], ["Stand vom"], ["Laut Abrechnung", "r"], ["In FinanzCheck (nach dem Import)", "r"], ["Ergebnis"]], ab) : '<div class="muted">Kein Bestand zum Abgleichen.</div>'}
+      ${bad ? '<div class="muted">Eine Abweichung heißt meist: ältere Abrechnungen oder ein Anfangsbestand fehlen in FinanzCheck, oder eine Buchung wurde von Hand geändert. Der Import ändert dadurch nichts.</div>' : ""}`,
+      dry.neu ? btn("Jetzt importieren", "depot-import-real", {}, "p") : "", "imp", () => this.discardDepotUpload());
+    this.scrollRestore(ov, pos);
+  }
+  async do_depot_import_real() {
+    const dry = this._dpDry || {};
+    if (!ask(`${dry.neu || 0} Buchungen aus den Wertpapierabrechnungen importieren? Mit „Rückgängig“ im Importprotokoll lassen sie sich wieder entfernen.`)) return;
+    const create = !(this._dp && this._dp.create === false);
+    try {
+      const r = await this.call("import_depot_statements", { dry_run: false, create_positions: create });
+      this._dpOwn = false; this._dp = null; this._dpDry = null;
+      this.shadowRoot.querySelectorAll(".overlay").forEach((o) => o.remove());
+      this.showInfo("Import erfolgreich", `<div>${r.neu || 0} neue Buchungen importiert.</div>${r.positionen_neu ? `<div class="muted">${r.positionen_neu} neue Positionen angelegt.</div>` : ""}${r.vorhanden ? `<div class="muted">${r.vorhanden} schon vorhandene Buchungen wurden übersprungen.</div>` : ""}${(r.abgleich || []).some((a) => !a.ok) ? `<div class="err">${(r.abgleich || []).filter((a) => !a.ok).length} Positionen weichen vom Bestand laut Abrechnung ab (siehe Probelauf).</div>` : ""}<div class="muted">Rückgängig machen: Importprotokoll im Reiter Import.</div>`, "", "cmp");
+    } catch (e) { /* Toast kam schon */ }
   }
 
   /* ---------- Aktionen: Einstellungen ---------- */
@@ -2370,7 +3122,7 @@ const EN = {
   "Sonstige Einnahmen": "Other income", "Manuell erfasst": "Recorded by hand", "Offen": "Open", "Beschreibung, z. B. Einkaufen Edeka": "Description, e.g. Groceries",
   "Regel": "Rule", "Bearbeiten": "Edit", "Löschen": "Delete", "Archivieren": "Archive", "Aktivieren": "Activate", "Korrigieren": "Correct", "Buchung": "Booking", "Buchungen": "Bookings", "Kurs": "Price",
   "Umbuchung → {a}": "Transfer → {a}", "Umbuchung → {a} ✓": "Transfer → {a} ✓", "ohne Kategorie": "no category", "Bank": "Bank",
-  "Kontoauszug hochladen (PDF, CSV, CAMT.053 oder MT940)": "Upload bank statement (PDF, CSV, CAMT.053 or MT940)", "Datei(en)": "File(s)", "Erkannte Umsätze ({n})": "Detected transactions ({n})", "Angezeigt werden die ersten {a} von {b}.": "Showing the first {a} of {b}.", "CSV-Profile": "CSV profiles", "Spalten": "Columns", "Zuletzt genutzt": "Last used", "(ohne Name)": "(no name)", "Umbenennen": "Rename", "Noch keine CSV-Zuordnung gemerkt.": "No CSV mapping remembered yet.", "Beim ersten Import einer CSV-Datei merkt sich FinanzCheck die Zuordnung der Spalten. Eine Datei mit denselben Spaltenköpfen wird danach automatisch so gelesen. Hier kannst du einem Profil einen Namen geben oder es löschen, wenn die Zuordnung nicht mehr stimmt (die nächste Datei wird dann wieder neu erkannt). Es bleiben höchstens 10 Profile.": "When you first import a CSV file, FinanzCheck remembers the column mapping. A file with the same column headers is then read that way automatically. Here you can name a profile or delete it if the mapping is no longer right (the next file is then detected afresh). At most 10 profiles are kept.", "CSV-Profil umbenennen": "Rename CSV profile", "Name (z. B. die Bank)": "Name (e.g. the bank)", "Bitte einen Namen eingeben": "Please enter a name", "Dieses CSV-Profil löschen? Die nächste Datei mit diesen Spalten wird wieder automatisch erkannt.": "Delete this CSV profile? The next file with these columns will be detected automatically again.", "unbekannt": "unknown", "Dateien": "Files", "Format": "Format", "Dateiname nicht gespeichert (Import vor dieser Version).": "File name not saved (import before this version).", "CSV": "CSV", "PDF": "PDF", "PDF (VR-Bank)": "PDF (VR bank)", "PDF (Sparkasse)": "PDF (Sparkasse)", "Regeln neu anwenden": "Re-apply rules", "Umbuchungen auf Konten verbuchen …": "Post transfers to accounts …",
+  "Kontoauszug oder Umsatz-Export hochladen (PDF, CSV, CAMT oder MT940)": "Upload bank statement or transaction export (PDF, CSV, CAMT or MT940)", "Datei(en)": "File(s)", "Erkannte Umsätze ({n})": "Detected transactions ({n})", "Angezeigt werden die ersten {a} von {b}.": "Showing the first {a} of {b}.", "CSV-Profile": "CSV profiles", "Spalten": "Columns", "Zuletzt genutzt": "Last used", "(ohne Name)": "(no name)", "Umbenennen": "Rename", "Noch keine CSV-Zuordnung gemerkt.": "No CSV mapping remembered yet.", "Beim ersten Import einer CSV-Datei merkt sich FinanzCheck die Zuordnung der Spalten. Eine Datei mit denselben Spaltenköpfen wird danach automatisch so gelesen. Hier kannst du einem Profil einen Namen geben oder es löschen, wenn die Zuordnung nicht mehr stimmt (die nächste Datei wird dann wieder neu erkannt). Es bleiben höchstens 10 Profile.": "When you first import a CSV file, FinanzCheck remembers the column mapping. A file with the same column headers is then read that way automatically. Here you can name a profile or delete it if the mapping is no longer right (the next file is then detected afresh). At most 10 profiles are kept.", "CSV-Profil umbenennen": "Rename CSV profile", "Name (z. B. die Bank)": "Name (e.g. the bank)", "Bitte einen Namen eingeben": "Please enter a name", "Dieses CSV-Profil löschen? Die nächste Datei mit diesen Spalten wird wieder automatisch erkannt.": "Delete this CSV profile? The next file with these columns will be detected automatically again.", "unbekannt": "unknown", "Dateien": "Files", "Format": "Format", "Dateiname nicht gespeichert (Import vor dieser Version).": "File name not saved (import before this version).", "CSV": "CSV", "PDF": "PDF", "PDF (VR-Bank)": "PDF (VR bank)", "PDF (Sparkasse)": "PDF (Sparkasse)", "Regeln neu anwenden": "Re-apply rules", "Umbuchungen auf Konten verbuchen …": "Post transfers to accounts …",
   "Import der hochgeladenen Datei: Probelauf": "Import of the uploaded file: dry run",
   "CSV (jede Bank, empfohlen): Spalten werden erkannt und lassen sich zuordnen. PDF nur für bekannte Layouts (VR-Banken, Sparkasse mit Spalten Soll/Haben), streng geprüft: die Salden müssen aufgehen. PDF-Auszüge sind von Bank zu Bank und von Filiale zu Filiale verschieden aufgebaut; wird deines nicht erkannt, nutze CSV oder wandle das PDF mit einem Konverter in CSV um. Danach folgt gleich der Probelauf.": "CSV (any bank, recommended): columns are detected and can be mapped. PDF only for known layouts (VR banks, Sparkasse with separate debit/credit columns), strictly checked: the balances must add up. PDF statements are built differently from bank to bank and from branch to branch; if yours is not recognised, use CSV or convert the PDF to CSV with a converter. A dry run follows right away.",
   "Wenn Gegenseite/Verwendungszweck enthält": "If counterparty/purpose contains",
@@ -2616,7 +3368,29 @@ const EN = {
   "wöchentlich / alle 14 / 28 Tage": "weekly / every 14 / 28 days", "Abstand in Tagen": "Interval in days", "7 Tage (wöchentlich)": "7 days (weekly)", "14 Tage": "14 days", "28 Tage": "28 days",
   "Erster Termin (der Betrag fällt bei jedem Termin an)": "First date (the amount is due on every date)", "wöchentlich ab {a}": "weekly from {a}", "alle {a} Tage ab {b}": "every {a} days from {b}",
   "Konto": "Account", "Alle Konten": "All accounts", "ohne Konto": "no account", "Konto zuordnen …": "Assign account …", "Konto der Umsätze": "Account of the bookings", "– bitte Konto wählen –": "– please choose account –",
-  "+ Neues Konto anlegen …": "+ Create new account …", "erkannt": "detected", "archiviert": "archived", "Ohne Konto importieren": "Import without account",
+  "Alle": "All", "Keine": "None", "Alle ohne Konto": "All without account", "– Konto wählen –": "– choose account –", "Konto zuweisen": "Assign account",
+  "{a} von {b} Dateien markiert": "{a} of {b} files selected", "Bitte zuerst Dateien markieren": "Please select files first", "Bitte ein Konto wählen": "Please choose an account",
+  "{a} markierte Datei(en) haben ein am Auszug erkanntes, anderes Konto. Trotzdem überschreiben?": "{a} selected file(s) have a different account detected from the statement. Overwrite anyway?", "Konto für {a} Datei(en) gesetzt": "Account set for {a} file(s)",
+  "Kontostand": "Balance", "Kontostand setzen": "Set balance", "Nein": "No", "Ja": "Yes", "Neuer Stand": "New balance", "Bisher am selben Tag": "Previously on the same day", "{a} Kontostände gesetzt.": "{a} balances set.",
+  "Trägt den Endsaldo jedes Auszugs (mit Konto) als Kontostand zum Datum des Auszugs ein. Steht standardmäßig auf Ja, sobald Endsalden und ein Konto vorliegen; du kannst auf Nein umschalten. Gilt für alle Dateien dieses Imports; mit „Rückgängig“ im Importprotokoll wird er wieder zurückgenommen.": "Enters the closing balance of each statement (with an account) as the account balance on the statement date. Defaults to Yes as soon as closing balances and an account are available; you can switch to No. Applies to all files of this import; “Undo” in the import log reverts it.",
+  "Keine Stände: Es ist noch kein Konto gewählt oder die Auszüge haben keinen Endsaldo (CSV).": "No balances: no account is chosen yet or the statements have no closing balance (CSV).",
+  "davon gleicher Tag und Betrag, ähnlicher Text (z. B. anderes Exportformat)": "of which same day and amount, similar text (e.g. other export format)", "Offene Umsätze": "Open transactions", "nach Gegenseite sortieren": "sort by counterparty", "Häufigste Gegenseiten": "Most frequent counterparties", "Alle markieren": "Select all", "Regel …": "Rule …",
+  "Gegenseite oder Zweck": "Counterparty or purpose", "‹ Zurück": "‹ Back", "Weiter ›": "Next ›", "Alle auf der Seite": "All on this page", "Alle gefilterten": "All filtered", "– Kategorie wählen –": "– choose category –",
+  "Kategorie zuweisen": "Assign category", "– wählen –": "– choose –", "Keine offenen Umsätze.": "No open transactions.", "Bitte zuerst Umsätze markieren": "Please select transactions first", "Bitte eine Kategorie wählen": "Please choose a category",
+  "Seite {a} von {b}": "Page {a} of {b}", "{a} markiert": "{a} selected", "Richtung": "Direction",
+  "{a} von {b} offenen Umsätzen, alle Monate.": "{a} of {b} open transactions, all months.", "{a} von {b} offenen Umsätzen (gefiltert), alle Monate.": "{a} of {b} open transactions (filtered), all months.",
+  "Eine Zuordnung sperrt den Umsatz wie eine Handzuordnung.": "An assignment locks the transaction like a manual assignment.",
+  "Mögliche Umbuchungen finden": "Find possible transfers", "Mögliche Umbuchungen": "Possible transfers", "Gegenseite enthält": "Counterparty contains", "Art": "Type", "Vorschlag": "Suggestion",
+  "Vorschläge für neue Umsätze": "Suggestions for new transactions", "Regel anlegen": "Create rule", "Regel angelegt": "Rule created", "Als Umbuchung": "As transfer", "Alle als Umbuchung": "All as transfer", "Als Umbuchung markiert": "Marked as transfer",
+  "Von Konto": "From account", "Nach Konto": "To account", "Keine möglichen Umbuchungen gefunden.": "No possible transfers found.",
+  "{a} von {b} bisher gleich zugeordnet": "{a} of {b} assigned the same way so far", "Erstattung: mindert die Ausgabe dieser Kategorie": "Refund: reduces the expense of this category", "Betrag passt zu diesem Fixposten": "Amount matches this recurring item",
+  "Noch keine Erfahrung: bitte Kategorie wählen": "No experience yet: please choose a category",
+  "{a} neue Umsätze sind noch keiner Kategorie zugeordnet. Mit „Regel anlegen“ entsteht eine Regel für die Gegenseite; sie gilt für diesen und künftige Importe. Bereits vorhandene Umsätze werden dadurch nicht geändert.": "{a} new transactions are not assigned to a category yet. “Create rule” makes a rule for the counterparty; it applies to this and future imports. Existing transactions are not changed.",
+  "Gleicher Betrag mit Gegenvorzeichen auf zwei eigenen Konten, höchstens 3 Tage auseinander. Nichts wird ohne deinen Klick geändert; beide Umsätze werden als Umbuchung markiert.": "Same amount with opposite sign on two of your accounts, at most 3 days apart. Nothing changes without your click; both transactions are marked as transfer.",
+  "Sparpläne erkennen": "Detect savings plans", "Keine wiederkehrenden Käufe oder Verkäufe gefunden.": "No recurring purchases or sales found.", "Plan anlegen": "Create plan", "Alle Pläne anlegen": "Create all plans", "Plan angelegt": "Plan created", "Pläne angelegt": "Plans created",
+  "Nächster Termin": "Next date", "Bisher": "So far", "Rhythmus": "Rhythm", "monatlich": "monthly", "vierteljährlich": "quarterly", "jährlich": "yearly",
+  "Gefunden werden Positionen mit mindestens zwei gleichmäßigen Käufen oder Verkäufen (gleicher Betrag, gleicher Abstand). Anfangsbestände, Ausschüttungen und Umschichtungen zählen nicht. Mit „Plan anlegen“ wird ein Plan ab dem nächsten erwarteten Termin erzeugt; die Buchungen entstehen dann automatisch und lassen sich bestätigen oder korrigieren. Vorhandene Buchungen ändert das nicht.": "Positions with at least two even purchases or sales (same amount, same interval) are found. Opening balances, distributions and switches do not count. “Create plan” creates a plan from the next expected date; the bookings are then created automatically and can be confirmed or corrected. Existing bookings are not changed.",
+  "Weniger anzeigen": "Show less", "Ältere anzeigen ({a})": "Show older ({a})", "+ Neues Konto anlegen …": "+ Create new account …", "erkannt": "detected", "archiviert": "archived", "Ohne Konto importieren": "Import without account",
   "Kontoumsätze ohne Konto importieren? Sie können später einem Konto zugeordnet werden. Die Importdatei wird danach gelöscht.": "Import bookings without account? You can assign them to an account later. The import file is deleted afterwards.",
   "{a} neue Umsätze.": "{a} new bookings.", "Bei {a} vorhandenen Umsätzen wird das Konto ergänzt.": "The account is added to {a} existing bookings.",
   "{a} gleiche Umsätze liegen auf einem anderen Konto und werden als eigene Umsätze dieses Kontos angelegt.": "{a} identical bookings are on another account and are created as separate bookings of this account.",
@@ -2738,7 +3512,7 @@ const EN = {
   "Dashboard-Vorlage": "Dashboard template", "FinanzCheck-Dashboard (Vorlage)": "FinanzCheck dashboard (template)",
   "Laufende Ausgaben pro Monat nach Kategorie": "Running expenses per month by category", "Vermögen": "Net worth", "Vermögen im Verlauf": "Net worth over time", "Ausgaben pro Monat: Plan und Ist": "Expenses per month: plan and actual",
   "Einnahmen Plan": "Income plan", "Einnahmen Ist": "Income actual", "Ausgaben Plan": "Expenses plan", "Ausgaben Ist": "Expenses actual", "Saldo Plan": "Balance plan",
-  "Kontostände gesamt": "Account balances total", "Depot Einstandswert": "Portfolio cost basis", "Depot Gewinn/Verlust (offen)": "Portfolio gain/loss (unrealized)", "Depot Gewinn/Verlust seit Kauf": "Portfolio gain/loss since purchase",
+  "Kontostände gesamt": "Account balances total", "Hinweise": "Notices", "Budgets überschritten": "Budgets exceeded", "Budgets ab 80 % verbraucht": "Budgets at 80 % or more", "Budgets im Rahmen (keine überschritten)": "Budgets within limits (none exceeded)", "Hinweise zu Fixposten": "Notices on fixed items", "Kursalarme": "Price alerts", "Vermögen und Schulden": "Net worth and liabilities", "Guthaben auf Konten": "Account assets", "Schulden": "Liabilities", "Kontostände nach Abzug der Schulden": "Account balances after liabilities", "Guthaben und Schulden im Verlauf": "Assets and liabilities over time", "Einnahmen und Ausgaben pro Monat (Plan)": "Income and expenses per month (plan)", "Depot Einstandswert": "Portfolio cost basis", "Depot Gewinn/Verlust (offen)": "Portfolio gain/loss (unrealized)", "Depot Gewinn/Verlust seit Kauf": "Portfolio gain/loss since purchase",
   "Nur Standardkarten von Home Assistant (Entitäten, Statistikdiagramm) und die mitgelieferte Karte „custom:finanzcheck-month-card“. Es muss nichts zusätzlich installiert werden; die Monatskarte lädt die Integration selbst.": "Only standard Home Assistant cards (entities, statistics graph) and the bundled card “custom:finanzcheck-month-card”. Nothing else has to be installed; the integration loads the month card itself.",
   "Einstellungen → Dashboards → „Dashboard hinzufügen“ → Neues Dashboard von Grund auf. Nicht die Seite „Übersicht“ bearbeiten: Dort gibt es keinen Raw-Editor.": "Settings → Dashboards → “Add dashboard” → New dashboard from scratch. Do not edit the “Overview” page: it has no raw editor.",
   "Dashboard öffnen → Stift (Bearbeiten) → ⋮ → „Raw-Konfigurationseditor“. Fehlt der Punkt, im Benutzerprofil den „Erweiterten Modus“ einschalten.": "Open the dashboard → pencil (edit) → ⋮ → “Raw configuration editor”. If the item is missing, turn on “Advanced mode” in your user profile.",
@@ -2754,7 +3528,226 @@ const EN = {
   "Langzeitstatistik ist vorhanden (echte Daten; entsteht nach Änderungen automatisch, sonst „Statistik neu aufbauen“).": "Long-term statistics exist (real data; created automatically after changes, otherwise “Rebuild statistics”).",
   "Datei „grafana/FinanzCheck-Grafana.json“ aus dem Repository herunterladen.": "Download the file “grafana/FinanzCheck-Grafana.json” from the repository.",
   "Grafana → Dashboards → Neu → „Importieren“ → Datei hochladen → bei „MariaDB“ die eigene MySQL-Datenquelle wählen.": "Grafana → Dashboards → New → “Import” → upload the file → at “MariaDB” choose your own MySQL data source.",
+  "Hinweis: Es fehlt vermutlich ein Auszug (Lücke in der Kette). Die vorhandenen Auszüge wurden importiert. Den fehlenden kannst du später nachimportieren; die Kette schließt sich dann.": "Note: a statement is probably missing (gap in the chain). The statements you have were imported. You can import the missing one later; the chain is then closed.",
+  "{a}: Lücke zwischen {b} und {c}": "{a}: gap between {b} and {c}",
+  "{a}: Lücke in der Kette{b}: Der Anfangssaldo ({c}) passt nicht zum Endsaldo ({d}) des vorherigen Auszugs (bis {e}). Vermutlich fehlt ein Auszug zwischen {f} und {g}; er lässt sich später nachimportieren.": "{a}: gap in the chain{b}: the opening balance ({c}) does not match the closing balance ({d}) of the previous statement (until {e}). A statement between {f} and {g} is probably missing; you can import it later.",
   "Ausführliche Anleitung mit Fehlersuche: „docs/GRAFANA.md“ im Repository (https://github.com/Reluca/ha-finanzcheck).": "Detailed instructions with troubleshooting: “docs/GRAFANA.md” in the repository (https://github.com/Reluca/ha-finanzcheck).",
+  // T-096 bis T-127 (Tabellen, Fenster, Import)
+  "Groß": "Large",
+  "Normal": "Normal",
+  "Verkleinern": "Shrink",
+  "Tabelle groß anzeigen": "Show table large",
+  "Fenster vergrößern oder verkleinern (Esc schließt)": "Enlarge or shrink the window (Esc closes)",
+  "Kontostände gesetzt": "Balances set",
+  "{a} Datei(en) verarbeitet.": "{a} file(s) processed.",
+  "{a} Datei(en) wurden nicht gelesen und übersprungen (siehe Import-Details).": "{a} file(s) could not be read and were skipped (see import details).",
+  "Alle Jahre": "All years",
+  "Alle Monate": "All months",
+  "{a} von {b} offenen Umsätzen (gefiltert).": "{a} of {b} open transactions (filtered).",
+  "Keine neuen Umsätze, aber {a} Kontostände zu setzen.": "No new transactions, but {a} balances to set.",
+  "Die Stände sind schon vorhanden.": "The balances already exist.",
+  "Kontostände übernehmen": "Apply balances",
+  "Kontostände übernehmen (Dateien ohne Konto bleiben ohne)": "Apply balances (files without an account stay without)",
+  "Kontostände jetzt eintragen? Es werden keine neuen Umsätze angelegt. Die Importdatei wird danach gelöscht. Mit „Rückgängig“ im Importprotokoll werden die Stände wieder zurückgenommen.": "Enter the balances now? No new transactions are created. The import file is deleted afterwards. “Undo” in the import log takes the balances back.",
+  "Stände": "Balances",
+  // --- Regeln: Suchen in, UND, Ausschluss, Richtung (T-124)
+  "Gegenseite und Verwendungszweck": "Counterparty and purpose", "nur Gegenseite": "Counterparty only", "nur Verwendungszweck": "Purpose only",
+  "↓ Ausgaben": "↓ Expenses", "↑ Einnahmen": "↑ Income", "↕ Alle": "↕ All",
+  "Suchen in": "Search in", "UND enthält": "AND contains", "Enthält nicht": "Does not contain",
+  "WENN der Text enthält:": "IF the text contains:", "Suchen in:": "Search in:",
+  "UND zusätzlich enthält (optional):": "AND also contains (optional):", "UND-Text suchen in:": "Search the AND text in:",
+  "Enthält NICHT (Ausschluss, optional):": "Does NOT contain (exclusion, optional):", "Ausschluss suchen in:": "Search the exclusion in:",
+  "RICHTUNG: Die Regel gilt für:": "DIRECTION: The rule applies to:", "Alle Umsätze (Ausgaben und Einnahmen)": "All transactions (expenses and income)",
+  "Nur Ausgaben (Geld geht raus)": "Expenses only (money goes out)", "Nur Einnahmen (Geld kommt rein)": "Income only (money comes in)",
+  "Die Regel greift nur, wenn auch dieser Text vorkommt, z. B. fressnapf. Mehrere Alternativen mit | trennen.": "The rule only applies if this text also occurs, e.g. fressnapf. Separate several alternatives with |.",
+  "Die Regel greift nicht, wenn dieser Text vorkommt, z. B. tankstelle|pfand. Mehrere mit | trennen.": "The rule does not apply if this text occurs, e.g. tankstelle|pfand. Separate several with |.",
+  "Mehrere Begriffe trennst du mit | (oder). „UND enthält“ muss zusätzlich vorkommen, „Enthält nicht“ darf nicht vorkommen; „Suchen in“ legt fest, wo gesucht wird. Die erste passende Regel in dieser Reihenfolge gilt; mit „Hoch“ und „Runter“ änderst du sie. Danach folgen deine Fixposten, dann die Standardregeln. Von Hand gesetzte Kategorien werden nie überschrieben. Welche Regel einen Umsatz zugeordnet hat, steht im Reiter Umsätze in der Spalte „Herkunft“.": "Separate several terms with | (or). “AND contains” must also occur, “Does not contain” must not occur; “Search in” sets where to look. The first matching rule in this order applies; change the order with “Up” and “Down”. Your fixed items follow, then the default rules. Categories set by hand are never overwritten. Which rule assigned a transaction is shown in the Transactions tab, column “Source”.",
+  "Nur offene anzeigen": "Show open only", "Davon gebucht": "Of which booked", "Davon automatisch": "Of which automatic", "Noch erwartet": "Still expected", "Überfällig": "Overdue", "Nicht gebucht": "Not booked", "Gebucht": "Booked", "Teilweise": "Partial", "Erwartet": "Expected", "Automatisch": "Automatic", "Teilweise, Rest {a}": "Partial, {a} remaining", "Überfällig seit {a} Tagen": "Overdue for {a} days", "Überfällig seit 1 Tag": "Overdue for 1 day", "überfällig seit {a} Tagen": "overdue for {a} days", "überfällig seit 1 Tag": "overdue for 1 day", "{a} gebuchte oder automatische Posten ausgeblendet. Die Summen oben zählen alle Posten.": "{a} booked or automatic items hidden. The totals above count all items.", "Status: Gebucht = Ist deckt den Plan (Bank, Eingabe oder Teilzahlungen). Teilweise = Ist kleiner als Plan. Erwartet = Fälligkeitstag noch nicht vorbei. Überfällig = Fälligkeitstag vorbei, aber keine Buchung. Automatisch = gilt ab Fälligkeit als Ist ohne Bankbuchung. Posten ohne Fälligkeitstag und Rhythmen länger als ein Monat sind nie überfällig; in vergangenen Monaten heißen sie Nicht gebucht. Der Status ist nur eine Anzeige, das Ist ändert er nicht.": "Status: Booked = actual covers the plan (bank, entry or partial payments). Partial = actual is less than plan. Expected = due date not yet passed. Overdue = due date passed but no booking. Automatic = counts as actual from the due date without a bank booking. Items without a due day and rhythms longer than a month are never overdue; in past months they are shown as Not booked. The status is only a display, it does not change the actual.",
+  "{a} Zuordnungen, {b} Umsätze": "{a} assignments, {b} transactions", "0 bis 100, Standard 100 (z. B. 50 bei Telefon zur Hälfte beruflich)": "0 to 100, default 100 (e.g. 50 for a phone that is half business use)", "Anzahl {a}, Brutto {b}, absetzbar {c}": "Count {a}, gross {b}, deductible {c}", "Absetzbar": "Deductible", "Als CSV exportieren": "Export as CSV", "Als PDF exportieren": "Export as PDF", "Anteil absetzbar in %": "Share deductible in %", "Anteil absetzbar in % (nur dieser Umsatz)": "Share deductible in % (this transaction only)", "Automatisch (nach Zuordnung)": "Automatic (by assignment)", "Beleghinweis": "Receipt note", "Betrag im Vorjahr": "Amount last year", "Brutto": "Gross", "Die Liste ist vorbelegt und frei änderbar; sie hängt nicht an den Ausgaben-Kategorien. Eine Steuerart lässt sich erst löschen, wenn keine Zuordnung und kein markierter Umsatz mehr daran hängt.": "The list is pre-filled and freely changeable; it is independent of the expense categories. A tax type can only be deleted when no assignment and no marked transaction uses it any more.", "Diese Steuerart löschen?": "Delete this tax type?", "Diese Zuordnung entfernen? Die Umsätze verlieren die Steuerart (Einzelmarkierungen bleiben).": "Remove this assignment? The transactions lose the tax type (single marks stay).", "Eine Kategorie": "A category", "Ein Posten": "An item", "Einzelmarkierung": "Single mark", "Verwendung": "Usage", "Freitext, z. B. Beleg vorhanden und Ablageort. Es wird keine Datei gespeichert.": "Free text, e.g. receipt available and where it is filed. No file is stored.", "Hinweis: Ausgaben, die nach einer Steuerart aussehen, aber nicht markiert sind": "Hint: expenses that look like a tax type but are not marked", "Hinweis: im Vorjahr gezahlt, in diesem Jahr keine Buchung": "Hint: paid last year, no booking this year", "Keine Buchungen mit Steuerart in diesem Jahr": "No transactions with a tax type in this year", "Keine Steuerart (auch bei Zuordnung)": "No tax type (even with an assignment)", "Leer = Anteil der Zuordnung, sonst 100. Der Wert hier hat Vorrang.": "Empty = share of the assignment, otherwise 100. The value here takes priority.", "Letzte Zahlung im Vorjahr": "Last payment last year", "Markieren": "Mark", "Markiert": "Marked", "Neue Steuerart": "New tax type", "Neue Zuordnung": "New assignment", "Steuerart": "Tax type", "Steuerart im Steuerjahr": "Tax type in the tax year", "Steuerart umbenennen": "Rename tax type", "Steuerarten": "Tax types", "Steuerarten …": "Tax types …", "Steuerjahr": "Tax year", "Steuerjahr öffnen": "Open tax year", "Steuerjahr: Brutto": "Tax year: gross", "Steuerjahr: absetzbar": "Tax year: deductible", "Steuerjahr: markierte Ausgaben (Anzahl)": "Tax year: marked expenses (count)", "Zuordnung gespeichert": "Assignment saved", "Zuordnungen zu Steuerarten": "Assignments to tax types", "Zuordnungen …": "Assignments …", "Wirksam: {a}, Anteil {b}. „Automatisch“ gilt die Zuordnung von Posten oder Kategorie. Eine Einzelmarkierung bleibt bei „Regeln neu anwenden“ erhalten. Nur Ausgaben zählen.": "Effective: {a}, share {b}. “Automatic” applies the assignment of the item or category. A single mark is kept when you “Re-apply rules”. Only expenses count.", "Zurzeit keine Steuerart. „Automatisch“ gilt die Zuordnung von Posten oder Kategorie. Eine Einzelmarkierung bleibt bei „Regeln neu anwenden“ erhalten. Nur Ausgaben zählen.": "No tax type at the moment. “Automatic” applies the assignment of the item or category. A single mark is kept when you “Re-apply rules”. Only expenses count.", "Steuerjahr: {a}": "Tax year: {a}", "Übersicht {a}": "Overview {a}", "Steuer: {a}": "Tax: {a}", "Steuer: {a} {b}": "Tax: {a} {b}", "Ausgaben, die einer Steuerart zugeordnet sind (Posten oder Kategorie unter „Zuordnungen“) oder von Hand markiert wurden (Reiter Umsätze, Knopf „Steuer“). Maßgeblich ist das Buchungsdatum (Zahlungstag). Nur Ausgaben, nur die Gesamtsumme des Haushalts; Umbuchungen zählen nicht. Der absetzbare Betrag ist Brutto mal Anteil, je Buchung auf Cent gerundet. Keine Steuerberechnung und keine Prüfung, ob etwas absetzbar ist: das beurteilst du.": "Expenses that are assigned to a tax type (item or category under “Assignments”) or marked by hand (Transactions tab, “Tax” button). The booking date (payment day) counts. Expenses only, household total only; transfers do not count. The deductible amount is gross times share, rounded to the cent per transaction. No tax calculation and no check whether something is deductible: that is for you to judge.", "Alle Ausgaben eines Postens oder einer Kategorie (auch künftige) gehören dann zur Steuerart. Gilt für alle Jahre. Ein Posten hat Vorrang vor seiner Kategorie, eine Einzelmarkierung am Umsatz vor beidem. Der Anteil absetzbar gilt für alle diese Umsätze, außer ein Umsatz hat einen eigenen Anteil.": "All expenses of an item or category (including future ones) then belong to the tax type. Applies to all years. An item takes priority over its category, a single mark on a transaction over both. The share deductible applies to all these transactions unless a transaction has its own share.", "Keine Kandidaten gefunden.": "No candidates found.", "Keine Auffälligkeiten.": "Nothing unusual.", "Das Steuerjahr (eigener Reiter) wertet die markierten Ausgaben aus; die Beurteilung, was steuerlich zählt, liegt bei dir.": "The tax year (own tab) evaluates the marked expenses; judging what counts for tax is up to you.", "Posten oder Gegenseite": "Item or counterparty", "{a} Buchungen exportiert": "{a} transactions exported", "Bitte einen Posten wählen": "Please choose an item", "Zuordnung ändern: {a}": "Change assignment: {a}", "Eigener Anteil an diesem Umsatz": "Own share for this transaction", "einzeln": "single",
+  "Suche": "Search",
+  "Posten, Kategorie, Wer, Vertrag": "Item, category, who, contract",
+  "Mit Zuordnung ({a})": "With assignments ({a})",
+  "▸ Noch ohne Umsätze ({a})": "▸ Still without transactions ({a})",
+  "▾ Noch ohne Umsätze ({a})": "▾ Still without transactions ({a})",
+  "Posten mit einem Umsatz in den letzten 12 Monaten, geplante Posten (Start in diesem oder dem nächsten Monat) und Posten mit „Ist automatisch“.": "Items with a transaction in the last 12 months, planned items (start this or next month) and items set to \"Actual automatic\".",
+  "Kein Treffer in diesem Abschnitt.": "No match in this section.",
+  "Noch kein Posten mit Zuordnung.": "No item with assignments yet.",
+  "Posten ohne Umsatz in den letzten 12 Monaten (Vorlagen, spätere oder frühere Posten). Sobald ein Umsatz zugeordnet wird, steht der Posten oben.": "Items without a transaction in the last 12 months (templates, later or earlier items). As soon as a transaction is assigned, the item moves to the top.",
+  "In Worten": "In words",
+  "greift nie": "never applies",
+  "kein Treffer": "no match",
+  "Alles, was zu dieser Regel passt, wird schon von einer früheren Regel oder einem Fixposten zugeordnet. Schiebe die Regel mit „Hoch“ nach oben oder ändere den Suchtext.": "Everything that matches this rule is already assigned by an earlier rule or a fixed item. Move the rule up with \"Up\" or change the search text.",
+  "Zurzeit passt kein vorhandener Umsatz zu dieser Regel; für künftige Importe gilt sie weiter.": "No existing transaction matches this rule at the moment; it still applies to future imports.",
+  "Mehrere Begriffe trennst du mit | (oder). „UND enthält“ muss zusätzlich vorkommen, „Enthält nicht“ darf nicht vorkommen; „Suchen in“ legt fest, wo gesucht wird. So wird ein Umsatz zugeordnet: Erst gilt die erste passende Regel in dieser Liste (mit „Hoch“ und „Runter“ änderst du die Reihenfolge; neue Regeln stehen ganz unten), passt keine, folgen deine Fixposten, dann Regeln mit „erst nach Fixposten“, zuletzt die Standardregeln. Von Hand gesetzte Kategorien werden nie überschrieben. Regeln mit „greift nie“ werden von einer früheren Regel oder einem Fixposten verdeckt. Warum ein Umsatz so zugeordnet ist, zeigt „Warum?“ in der Spalte „Herkunft“ im Reiter Umsätze.": "Separate several terms with | (or). \"AND contains\" must also occur, \"Does not contain\" must not occur; \"Search in\" sets where to search. This is how a transaction is assigned: first the first matching rule in this list applies (change the order with \"Up\" and \"Down\"; new rules are added at the bottom), if none matches your fixed items follow, then rules marked \"only after fixed items\", finally the default rules. Categories set by hand are never overwritten. Rules marked \"never applies\" are covered by an earlier rule or a fixed item. \"Why?\" in the \"Source\" column of the Transactions tab shows why a transaction was assigned the way it was.",
+  "So liest sich die Regel:": "How the rule reads:",
+  "Gib einen Suchtext ein, dann siehst du hier, welche Umsätze die Regel trifft.": "Enter a search text and you will see here which transactions the rule hits.",
+  "Die Trefferliste konnte nicht berechnet werden.": "The hit list could not be calculated.",
+  "Diese Regel trifft bisher keinen vorhandenen Umsatz.": "This rule does not hit any existing transaction yet.",
+  "Diese Regel würde 1 Umsatz treffen:": "This rule would hit 1 transaction:",
+  "Wirkung": "Effect",
+  "Warum?": "Why?",
+  "Zur Regel": "Go to rule",
+  "Warum diese Zuordnung?": "Why this assignment?",
+  "Kategorie oder Fixposten hast du von Hand gesetzt. Regeln überschreiben das nie.": "You set the category or fixed item by hand. Rules never overwrite that.",
+  "Weil diese Regel in der Liste vor allen anderen passenden steht, gilt sie.": "It applies because it comes before all other matching rules in the list.",
+  "Keine deiner Regeln trifft den Umsatz; deshalb gilt der Fixposten.": "None of your rules hits the transaction, so the fixed item applies.",
+  "Die IBAN gehört zu einem eigenen Konto, der Umsatz ist eine Umbuchung.": "The IBAN belongs to one of your own accounts, so the transaction is a transfer.",
+  "Es greift keine Regel und kein Fixposten; der Umsatz bleibt bei „Sonstige Ausgaben“ bzw. „Sonstige Einnahmen“.": "No rule and no fixed item applies; the transaction stays under \"Other expenses\" or \"Other income\".",
+  "Hinweis: Die gespeicherte Zuordnung weicht von dieser Rechnung ab (zum Beispiel wurden Regeln geändert). „Regeln neu anwenden“ gleicht das an.": "Note: The stored assignment differs from this calculation (for example rules were changed). \"Apply rules again\" aligns them.",
+  /* T-136: Wertpapierabrechnung */
+  "Wertpapierabrechnung (PDF) importieren": "Import securities statement (PDF)",
+  /* T-145: im Reiter Import */
+  "Wertpapierabrechnung importieren …": "Import securities statement …",
+  "Wertpapierabrechnung importieren": "Import securities statement",
+  "Wertpapierabrechnung (PDF) hochladen": "Upload securities statement (PDF)",
+  "Liest Wertpapierabrechnungen (PDF, mehrere Dateien möglich) im Layout eines Fondsanbieters: Käufe, Wiederanlagen, Verkäufe und Umschichtungen je Unterdepot. Ist das Layout unbekannt (anderer Anbieter, Quartalsauszug) oder geht der Bestand der Abrechnung nicht auf, wird die Datei gemeldet und nichts importiert. Danach folgt der Probelauf mit dem Abgleich „Bestand am …“; importiert wird erst nach deiner Bestätigung. Das Depot mit der Depotnummer der Abrechnung muss im Reiter Depot angelegt sein. Mit „Rückgängig“ im Importprotokoll wird alles wieder entfernt. Dieselbe Funktion erreichst du im Reiter Depot über „Wertpapierabrechnung importieren …“.":
+    "Reads securities statements (PDF, several files possible) in the layout of one fund provider: purchases, reinvestments, sales and switches per sub-depot. If the layout is unknown (another provider, quarterly statement) or the holdings of a statement do not add up, the file is reported and nothing is imported. The dry run with the “Holdings on …” comparison follows; nothing is imported until you confirm. The depot with the depot number of the statement must exist on the Depot tab. “Undo” in the import log removes everything again. The same function is available on the Depot tab as “Import securities statement …”.",
+  "Bitte nur PDF-Dateien der Wertpapierabrechnung wählen": "Please choose only PDF files of the securities statement",
+  "Wertpapierabrechnung wird gelesen und geprüft …": "Reading and checking the securities statement …",
+  "Wertpapierabrechnung abgelehnt (nichts gespeichert)": "Securities statement rejected (nothing saved)",
+  "Wertpapierabrechnung geprüft": "Securities statement checked",
+  "{a} neue Buchungen (davon {b} Wiederanlagen, {c} Verkäufe).": "{a} new transactions ({b} reinvestments, {c} sales).",
+  "{a} neue Buchungen.": "{a} new transactions.",
+  "{a} schon vorhanden, {b} doppelt in den Dateien, {c} neue Positionen.": "{a} already present, {b} duplicated within the files, {c} new positions.",
+  "{a} hat denselben Inhalt wie {b} und wird nur einmal gelesen.": "{a} has the same content as {b} and is read only once.",
+  "Unbekannte Positionen anlegen": "Create unknown positions",
+  "Positionen werden über Depotnummer, Unterdepot und ISIN zugeordnet. Das Depot muss angelegt sein. „Wiederanlage“ ist ein Kauf aus einer Ausschüttung; die Steuerangaben stehen nur zur Information in der Spalte „Steuer“ der Buchung. Mit „Rückgängig“ im Importprotokoll wird alles wieder entfernt.": "Positions are matched by depot number, sub-depot and ISIN. The depot must exist. “Reinvestment” is a purchase from a distribution; the tax figures are shown for information only in the “Tax” column of the transaction. “Undo” in the import log removes everything again.",
+  "Gebühr (Aufschlag)": "Fee (surcharge)",
+  "Abgleich mit dem Bestand laut Abrechnung": "Comparison with the holdings according to the statement",
+  "Kein Bestand zum Abgleichen.": "No holdings to compare.",
+  "Laut Abrechnung": "According to statement",
+  "In FinanzCheck (nach dem Import)": "In FinanzCheck (after the import)",
+  "stimmt": "matches",
+  "Abweichung {a}": "Deviation {a}",
+  "Eine Abweichung heißt meist: ältere Abrechnungen oder ein Anfangsbestand fehlen in FinanzCheck, oder eine Buchung wurde von Hand geändert. Der Import ändert dadurch nichts.": "A deviation usually means: older statements or an opening balance are missing in FinanzCheck, or a transaction was changed by hand. The import does not change this.",
+  "Es werden die ersten 400 Zeilen angezeigt.": "The first 400 rows are shown.",
+  "schon vorhanden": "already present",
+  "doppelt in den Dateien": "duplicated within the files",
+  "Depot unbekannt": "Depot unknown",
+  "Position fehlt": "Position missing",
+  "neue Position": "new position",
+  "Wiederanlage": "Reinvestment",
+  "Umschichtung (Verkauf)": "Switch (sale)",
+  "Verkauf mit Kauf": "Sale with purchase",
+  "{a} Buchungen aus den Wertpapierabrechnungen importieren? Mit „Rückgängig“ im Importprotokoll lassen sie sich wieder entfernen.": "Import {a} transactions from the securities statements? You can remove them again with “Undo” in the import log.",
+  "{a} neue Buchungen importiert.": "{a} new transactions imported.",
+  "{a} neue Positionen angelegt.": "{a} new positions created.",
+  "{a} schon vorhandene Buchungen wurden übersprungen.": "{a} transactions that were already present were skipped.",
+  "{a} Positionen weichen vom Bestand laut Abrechnung ab (siehe Probelauf).": "{a} positions differ from the holdings according to the statement (see dry run).",
+  "Rückgängig machen: Importprotokoll im Reiter Import.": "To undo: import log in the Import tab.",
+  "{a} · Wertpapierabrechnung": "{a} · securities statement",
+  "Neu importiert (Buchungen)": "Newly imported (transactions)",
+  "davon Wiederanlagen": "of which reinvestments",
+  "davon Verkäufe": "of which sales",
+  "Neue Positionen": "New positions",
+  "Schon vorhanden (übersprungen)": "Already present (skipped)",
+  "Doppelt in den Dateien": "Duplicated within the files",
+  "PDF (Wertpapierabrechnung)": "PDF (securities statement)",
+  "Es werden {a} Buchungen dieses Imports entfernt.": "{a} transactions of this import will be removed.",
+  "Es werden {a} Buchungen dieses Imports entfernt und {b} dabei angelegte Positionen.": "{a} transactions of this import and {b} positions created with it will be removed.",
+  "{a} dabei angelegte Positionen bleiben bestehen, weil sie schon anders verwendet werden (Buchungen, Kurse oder Pläne).": "{a} positions created with it remain because they are used elsewhere (transactions, prices or plans).",
+  "Die Buchungen lassen sich danach durch erneutes Hochladen der Abrechnungen wieder importieren.": "The transactions can be imported again afterwards by uploading the statements again.",
+  "{a} Buchungen entfernt": "{a} transactions removed",
+  "Kein Text im PDF gefunden (gescannt oder leer)": "No text found in the PDF (scanned or empty)",
+  "Das ist ein Auszug oder eine Bestandsübersicht, keine Wertpapierabrechnung (nichts importiert)": "This is a statement or holdings overview, not a securities statement (nothing imported)",
+  "Unbekanntes Layout: keine Wertpapierabrechnung im unterstützten Format": "Unknown layout: not a securities statement in the supported format",
+  "Unbekanntes Layout: Depotnummer oder Unterdepot nicht gefunden": "Unknown layout: depot number or sub-depot not found",
+  "Unterdepot passt nicht zur Depotnummer der Abrechnung": "Sub-depot does not match the depot number of the statement",
+  "Fonds im Vortrag nicht eindeutig zuzuordnen": "Fund in the carry-forward line cannot be matched unambiguously",
+  "Fonds im Bestand nicht eindeutig zuzuordnen": "Fund in the holdings line cannot be matched unambiguously",
+  "Fonds einer Buchung nicht eindeutig zuzuordnen": "Fund of a transaction cannot be matched unambiguously",
+  "Umsatzart „{a}“ wird nicht unterstützt (nichts importiert)": "Transaction type “{a}” is not supported (nothing imported)",
+  "Zeile mit unerwarteter Spaltenzahl in der Umsatztabelle": "Row with an unexpected number of columns in the transaction table",
+  "Buchung ohne Datum": "Transaction without a date",
+  "{a} Zeile(n) der Umsatztabelle nicht erkannt (nichts importiert)": "{a} row(s) of the transaction table not recognised (nothing imported)",
+  "Keine Buchung in der Abrechnung gefunden": "No transaction found in the statement",
+  "Prüfung nicht bestanden: Bestand fehlt (nichts importiert)": "Check failed: holdings line missing (nothing imported)",
+  "Prüfung nicht bestanden: Vortrag fehlt (nichts importiert)": "Check failed: carry-forward line missing (nothing imported)",
+  "Prüfung nicht bestanden: Bestand stimmt nicht mit Vortrag und Buchungen überein (nichts importiert)": "Check failed: holdings do not match the carry-forward and the transactions (nothing imported)",
+  "Nicht lesbar ({a})": "Not readable ({a})",
+  "PDF nicht lesbar ({a})": "PDF not readable ({a})",
+  "Dieselbe Buchung steht schon in einer anderen Datei dieses Uploads": "The same transaction is already in another file of this upload",
+  "Kein Depot mit dieser Nummer angelegt": "No depot with this number exists",
+  "Keine Position mit dieser ISIN im Unterdepot": "No position with this ISIN in the sub-depot",
+  "gleicher Schlüssel wie bisheriger Import": "same key as the earlier import",
+  "gleiche Buchung vorhanden": "same transaction already present",
+  "gleiche Buchung vorhanden (Datum weicht um {a} Tage ab)": "same transaction already present (date differs by {a} days)",
+  "Depot nicht angelegt, nichts importiert für Depotnummer: {a}. Bitte zuerst das Depot mit dieser Nummer anlegen.": "Depot not created, nothing imported for depot number: {a}. Please create the depot with this number first.",
+  "{a} Buchungen ohne passende Position (Anlegen neuer Positionen ist ausgeschaltet).": "{a} transactions without a matching position (creating new positions is turned off).",
+  "Bitte nur PDF-Dateien der Wertpapierabrechnung hochladen": "Please upload only PDF files of the securities statement",
+  "Keine Wertpapierabrechnung hochgeladen (Datei finanzcheck_import/depot_statements.json nicht gefunden)": "No securities statement uploaded (file finanzcheck_import/depot_statements.json not found)",
+  "depot_statements.json ist kein gültiges JSON": "depot_statements.json is not valid JSON",
+  // --- Sammelabbuchungen und Vertragsnummer (T-142)
+  "Gegenseite, Zweck, Vertragsnummer": "Counterparty, purpose, contract number", "Vertrag: {a}": "Contract: {a}", "Vertragsnummer": "Contract number", "Vertragsnummer: {a}": "Contract number: {a}",
+  "Sammelabbuchung: {a} Verträge": "Collective debit: {a} contracts", "Sammelabbuchung aufteilen": "Split collective debit",
+  "Im Verwendungszweck stehen mehrere Verträge mit Beträgen, deren Summe genau dem Umsatz entspricht": "The purpose lists several contracts with amounts whose sum exactly equals the transaction",
+  "Nicht aufgeteilt: Summe passt nicht": "Not split: sum does not match",
+  "Im Verwendungszweck stehen mehrere Verträge, aber die Summe der Beträge passt nicht zum Umsatz. Der Umsatz bleibt unverändert.": "The purpose lists several contracts, but the sum of the amounts does not match the transaction. The transaction stays unchanged.",
+  "Vorschau: Die Teile stammen aus dem Verwendungszweck (Vertragsnummer und Betrag). Erst „Speichern“ teilt den Umsatz auf; „Aufteilung aufheben“ macht es rückgängig.": "Preview: the parts come from the purpose (contract number and amount). Only “Save” splits the transaction; “Remove split” undoes it.",
+  "Der Fixposten des Umsatzes wird durch die Posten der Teile ersetzt.": "The fixed item of the transaction is replaced by the items of the parts.",
+  "Fehlt bei einem Teil die Kategorie, wähle sie aus.": "If a part has no category, choose one.",
+  "Vertrag abgelaufen": "Contract expired", "Vertrag abgelaufen: Posten beenden?": "Contract expired: end the item?", "Zum Vertragsende beenden": "End at contract end", "Ignorieren": "Ignore",
+  "Vertragsende": "Contract end", "Plan endet nach": "Plan ends after", "Vertragsende {a}: Posten beenden?": "Contract end {a}: end the item?",
+  "Posten beendet": "Item ended", "Hinweis ausgeblendet": "Alert hidden", "Posten zum Vertragsende automatisch beenden": "End items automatically at contract end",
+  "Setzt das Ende eines Postens selbst, sobald sein Vertragsende vorbei ist (Standard aus). Rückgängig: das Ende im Posten leeren.": "Sets the end of an item by itself once its contract end has passed (default off). To undo, clear the end in the item.",
+  "Eingeschaltet: Posten mit abgelaufenem Vertragsende werden automatisch beendet.": "On: items with an expired contract end are ended automatically.", "Ausgeschaltet": "Off",
+  "Automatisch zum Vertragsende gesetzt. Leeren macht es rückgängig; der Posten bleibt dann aktiv.": "Set automatically at the contract end. Clearing it undoes this; the item then stays active.",
+  "Bisheriger Text nicht lesbar: {a}. Formate: JJJJ-MM-TT oder TT.MM.JJJJ.": "Previous text not readable: {a}. Formats: YYYY-MM-DD or DD.MM.YYYY.",
+  "Nach diesem Datum kann der Posten zum Vertragsende beendet werden (Hinweis im Reiter Posten).": "After this date the item can be ended at the contract end (alert in the Items tab).",
+  "Posten „{a}“ zum Vertragsende ({b}) beenden? Der Plan endet damit nach diesem Monat (Monat, Prognose, Kalender). Gebuchte Umsätze, auch eine Einmalzahlung zum Vertragsende, bleiben dem Posten zugeordnet. Im Posten lässt sich das Ende wieder entfernen.": "End item “{a}” at the contract end ({b})? The plan then stops after that month (month view, forecast, calendar). Booked transactions, including a one-off payment at the contract end, stay assigned to the item. You can remove the end in the item again.",
+  "Keine Sammelabbuchung erkannt": "No collective debit detected", "Vertrag {a}": "Contract {a}", "Posten: {a}": "Item: {a}", "Vertragsnr.": "Contract no.",
+};
+
+/* Bausteine für zusammengesetzte Sätze (Klartext der Regeln, Trefferliste, Erklärung; T-125): werden nur über TL() gelesen, nicht als Muster auf andere Texte angewendet */
+const ENX = {
+  "{a} oder {b}": "{a} or {b}",
+  "{a} und {b}": "{a} and {b}",
+  "{a}, {b}": "{a}, {b}",
+  "{a} {b} enthält": "{a} contains {b}",
+  "{a} nicht {b} enthält": "{a} does not contain {b}",
+  "der Text aus Gegenseite und Verwendungszweck": "the text of counterparty and purpose combined",
+  "die Gegenseite": "the counterparty",
+  "der Verwendungszweck": "the purpose",
+  "Gilt für Ausgaben": "Applies to expenses",
+  "Gilt für Einnahmen": "Applies to income",
+  "Gilt für Ausgaben und Einnahmen": "Applies to expenses and income",
+  "Kategorie {a}": "category {a}",
+  "Fixposten {a}": "fixed item {a}",
+  "keine Zuordnung": "no assignment",
+  "{a}, wenn {b}. Ergebnis: {c}.": "{a} if {b}. Result: {c}.",
+  "Nur wenn kein Fixposten passt.": "Only if no fixed item matches.",
+  "Regel Nr. {a}": "rule no. {a}",
+  "verdeckt von {a}": "covered by {a}",
+  "wird neu zugeordnet": "will be reassigned",
+  "schon so zugeordnet": "already assigned this way",
+  "von Hand gesetzt, bleibt": "set by hand, stays",
+  "von Hand": "by hand",
+  "offen": "open",
+  "in der Gegenseite": "in the counterparty",
+  "im Verwendungszweck": "in the purpose",
+  "im Text (Gegenseite zusammen mit Verwendungszweck)": "in the text (counterparty together with purpose)",
+  "Diese Regel würde {a} Umsätze treffen:": "This rule would hit {a} transactions:",
+  "{a} würden bei „Regeln neu anwenden“ neu zugeordnet": "{a} would be reassigned by \"Apply rules again\"",
+  "{a} sind schon so zugeordnet": "{a} are already assigned this way",
+  "{a} von Hand gesetzt (bleiben unverändert)": "{a} set by hand (stay unchanged)",
+  "{a} von einer früheren Regel oder einem Fixposten abgedeckt": "{a} covered by an earlier rule or a fixed item",
+  "{a} Umsätze, die bisher durch diese Regel zugeordnet sind, treffen die geänderte Fassung nicht mehr und würden bei „Regeln neu anwenden“ anders zugeordnet.": "{a} transactions currently assigned by this rule no longer match the changed version and would be assigned differently by \"Apply rules again\".",
+  "Achtung: {a} Treffer sind bisher von Hand oder durch eine andere Regel oder einen Fixposten anders zugeordnet. Prüfe die Beispiele, bevor du speicherst.": "Warning: {a} hits are currently assigned differently, by hand or by another rule or a fixed item. Check the examples before you save.",
+  "Achtung: Die Regel trifft sehr viele Umsätze ({a} von {b}). Ist der Suchtext zu allgemein? Mit „UND enthält“ oder „Enthält nicht“ lässt sie sich eingrenzen.": "Warning: The rule hits very many transactions ({a} of {b}). Is the search text too general? \"AND contains\" or \"Does not contain\" can narrow it down.",
+  "Diese Regel würde nie greifen: Alle passenden Umsätze sind schon zugeordnet durch {a}. Neue Regeln stehen ganz unten; mit „Hoch“ in der Regelliste rückst du sie nach oben, oder ändere den Suchtext.": "This rule would never apply: All matching transactions are already assigned by {a}. New rules are added at the bottom; move them up with \"Up\" in the rule list, or change the search text.",
+  "Gezeigt werden die {a} neuesten von {b} Treffern.": "Showing the {a} newest of {b} hits.",
+  "Heute würde deine Regel Nr. {a} greifen:": "Your rule no. {a} would apply today:",
+  "Zugeordnet durch deine Regel Nr. {a}:": "Assigned by your rule no. {a}:",
+  "Getroffener Text: {a}": "Text that matched: {a}",
+  "Zusätzlich (UND) gefunden: {a}": "Also found (AND): {a}",
+  "Heute würde der Fixposten {a} passen.": "The fixed item {a} would match today.",
+  "Zugeordnet zum Fixposten {a}.": "Assigned to the fixed item {a}.",
+  "Die Vertragsnummer {a} des Postens steht im Text.": "The contract number {a} of the item appears in the text.",
+  "Der Name des Postens ({a}) steht im Text.": "The item name ({a}) appears in the text.",
+  "Wörter aus dem Postennamen stehen im Text: {a}.": "Words from the item name appear in the text: {a}.",
+  "Der Betrag {a} passt zum Plan ({b}, Abweichung bis 15 %).": "The amount {a} fits the plan ({b}, deviation up to 15 %).",
+  "Der Betrag {a} passt zu einem früheren oder späteren Plan-Betrag.": "The amount {a} fits an earlier or later planned amount.",
+  "Eingebaute Standardregel: {a}. Keine deiner Regeln und kein Fixposten passt. Mit „Regel“ legst du eine eigene Regel an.": "Built-in default rule: {a}. None of your rules and no fixed item matches. Use \"Rule\" to create your own rule.",
 };
 
 FinanzCheckPanel.iconSearch = iconSearch;

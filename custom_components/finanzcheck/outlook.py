@@ -8,7 +8,7 @@ from datetime import date
 from typing import Any
 
 from . import rhythm
-from .bookings import category_slug
+from .bookings import category_slug, item_parts, item_view
 
 OUTLIER_MIN_MONTHS = 4  # so viele frühere Monate mit Ausgaben braucht eine Kategorie für eine Aussage
 OUTLIER_SIGMA = 2.0
@@ -21,8 +21,8 @@ def calendar_month(items: dict[str, dict[str, Any]], categories: dict[str, dict[
 
     bezahlt: im Monat gibt es einen Umsatz mit diesem Posten. Überfällig: Fälligkeitstag liegt vor heute und nichts ist gebucht."""
     paid: dict[str, float] = {}
-    for b in bookings.values():
-        if b.get("item") and b["date"][:7] == ym and b.get("kind") != "transfer":
+    for b in item_view(bookings):  # auch Teile einer Sammelabbuchung mit Posten (T-142)
+        if b["date"][:7] == ym and b.get("kind") != "transfer":
             paid[b["item"]] = paid.get(b["item"], 0.0) + abs(b["amount"])
     rows = []
     for iid, it in items.items():
@@ -59,7 +59,7 @@ def forecast(items: dict[str, dict[str, Any]], categories: dict[str, dict[str, A
             continue
         booked += -b["amount"]
         if not b.get("item"):
-            var += -b["amount"]
+            var += -b["amount"] - sum(-a for _, a in item_parts(b) if a < 0)
     cm = calendar_month(items, categories, bookings, ym, today)
     open_fixed = cm["expense_open"]
     this_ym = today.strftime("%Y-%m")

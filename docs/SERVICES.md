@@ -28,8 +28,13 @@ All services are in the `finanzcheck` domain and can be called in Home Assistant
 | [`get_benchmark`](#get_benchmark) | Compare portfolio with benchmark |
 | [`get_allocation`](#get_allocation) | Get allocation and price alerts |
 | [`get_year_analysis`](#get_year_analysis) | Get yearly analysis |
-| [`set_tax_relevant`](#set_tax_relevant) | Mark transaction as tax relevant |
-| [`export_tax_year`](#export_tax_year) | Export tax relevant transactions of a year |
+| [`set_tax_relevant`](#set_tax_relevant) | Mark transaction as tax relevant (shortcut) |
+| [`export_tax_year`](#export_tax_year) | Export tax year |
+| [`get_tax_report`](#get_tax_report) | Get tax year report |
+| [`save_tax_type`](#save_tax_type) | Create or rename tax type |
+| [`delete_tax_type`](#delete_tax_type) | Delete tax type |
+| [`set_tax_link`](#set_tax_link) | Assign item or category to a tax type |
+| [`set_booking_tax`](#set_booking_tax) | Set tax data of a transaction |
 | [`get_outlook`](#get_outlook) | Get calendar, forecast and outliers |
 | [`set_budget`](#set_budget) | Set budget |
 | [`get_budgets`](#get_budgets) | Get budgets |
@@ -54,14 +59,24 @@ All services are in the `finanzcheck` domain and can be called in Home Assistant
 | [`update_booking`](#update_booking) | Update transaction |
 | [`delete_booking`](#delete_booking) | Delete transaction |
 | [`split_booking`](#split_booking) | Split transaction |
+| [`get_collective_split`](#get_collective_split) | Propose collective debit split |
+| [`end_item_at_contract_end`](#end_item_at_contract_end) | End item at contract end |
+| [`ignore_contract_end`](#ignore_contract_end) | Ignore expired contract |
+| [`set_contract_end_auto`](#set_contract_end_auto) | End items automatically at contract end |
 | [`unsplit_booking`](#unsplit_booking) | Remove split |
 | [`add_rule`](#add_rule) | Add rule |
 | [`update_rule`](#update_rule) | Update rule |
 | [`delete_rule`](#delete_rule) | Delete rule |
 | [`suggest_rule`](#suggest_rule) | Suggest rule |
+| [`preview_rule`](#preview_rule) | Preview rule |
+| [`get_rule_overview`](#get_rule_overview) | Rule overview |
+| [`explain_booking`](#explain_booking) | Explain assignment |
 | [`suggest_categories`](#suggest_categories) | Suggest categories |
+| [`suggest_transfers`](#suggest_transfers) | Suggest transfers |
+| [`suggest_plans`](#suggest_plans) | Suggest savings plans |
 | [`set_learn_threshold`](#set_learn_threshold) | Threshold for category suggestions |
 | [`set_default_account`](#set_default_account) | Default account for bookings |
+| [`assign_bookings`](#assign_bookings) | Assign category to bookings |
 | [`assign_booking_account`](#assign_booking_account) | Assign account to bookings |
 | [`add_partial_payment`](#add_partial_payment) | Record partial payment |
 | [`undo_partial_payment`](#undo_partial_payment) | Undo partial payment |
@@ -79,6 +94,7 @@ All services are in the `finanzcheck` domain and can be called in Home Assistant
 | [`undo_import`](#undo_import) | Undo import |
 | [`forget_deleted_bookings`](#forget_deleted_bookings) | Forget deleted transactions |
 | [`import_bookings`](#import_bookings) | Import transactions |
+| [`import_depot_statements`](#import_depot_statements) | Import securities statements |
 | [`post_transfers`](#post_transfers) | Post transfers |
 
 ## add_category
@@ -362,7 +378,7 @@ No fields.
 
 ## set_tax_relevant
 
-**Mark transaction as tax relevant** – Marks a transaction as tax relevant (or removes the mark).
+**Mark transaction as tax relevant (shortcut)** – Shortcut kept from earlier versions: on = tax type "Other" set by hand, off = remove the mark (with an assignment: no tax type). Use set_booking_tax for all options.
 
 | Field | Type | Description |
 |---|---|---|
@@ -371,11 +387,60 @@ No fields.
 
 ## export_tax_year
 
-**Export tax relevant transactions of a year** – Returns all transactions marked tax relevant in a calendar year as CSV text (semicolon).
+**Export tax year** – Returns the tax year (expenses with a tax type, booking date in the calendar year) as CSV text (semicolon) or as PDF (Base64), with gross, share and deductible amount per transaction.
 
 | Field | Type | Description |
 |---|---|---|
 | **`year`** | number | Calendar year |
+| `format` | choice | csv (default) or pdf |
+
+## get_tax_report
+
+**Get tax year report** – Returns the evaluation of a calendar year: totals per tax type, single transactions, hints (unmarked candidates, items without payment this year) and the tax types and assignments. Changes nothing.
+
+| Field | Type | Description |
+|---|---|---|
+| **`year`** | number | Calendar year |
+
+## save_tax_type
+
+**Create or rename tax type** – Creates a tax type for the tax year (without id) or renames an existing one. Names must be unique.
+
+| Field | Type | Description |
+|---|---|---|
+| `id` | text | ID of the tax type to rename (empty = create new) |
+| **`name`** | text | Name of the tax type |
+
+## delete_tax_type
+
+**Delete tax type** – Deletes a tax type that is no longer used (no assignment, no marked transaction).
+
+| Field | Type | Description |
+|---|---|---|
+| **`id`** | text | ID of the tax type |
+
+## set_tax_link
+
+**Assign item or category to a tax type** – Marks all transactions of an item or category (also future ones) with a tax type; without a tax type the assignment is removed. A single mark on a transaction has priority.
+
+| Field | Type | Description |
+|---|---|---|
+| **`kind`** | choice | item or category |
+| **`target`** | text | ID of the item or category |
+| `type` | text | ID of the tax type (empty = remove assignment) |
+| `share` | number | 0 to 100, default 100 |
+
+## set_booking_tax
+
+**Set tax data of a transaction** – Sets the tax type of a single transaction (mode type), removes it even if an assignment applies (mode off) or returns to the assignment (mode auto). Also the own share deductible and the receipt note. Omitted values stay unchanged.
+
+| Field | Type | Description |
+|---|---|---|
+| **`id`** | text | ID of the transaction |
+| `mode` | choice | auto, type or off |
+| `type` | text | ID of the tax type (for mode type) |
+| `share` | number | 0 to 100 only for this transaction; empty = share of the assignment |
+| `note` | text | Free text, e.g. where the receipt is filed (empty = delete) |
 
 ## get_outlook
 
@@ -625,7 +690,40 @@ No fields.
 | Field | Type | Description |
 |---|---|---|
 | **`id`** | text | ID of the transaction. |
-| **`parts`** | object (JSON/YAML) | List of category (category ID), amount (signed like the transaction) and optional note. |
+| **`parts`** | object (JSON/YAML) | List of category (category ID), amount (signed like the transaction) and optional note, item (fixed item ID) and contract (contract number). |
+| `collective` | yes/no | Allows the transaction to have a fixed item already; it is replaced by the items of the parts. |
+
+## get_collective_split
+
+**Propose collective debit split** – Detects a collective debit (several contract numbers with amounts in the purpose, sum equal to the amount) and returns the proposed parts; changes nothing.
+
+| Field | Type | Description |
+|---|---|---|
+| **`id`** | text | ID of the transaction. |
+
+## end_item_at_contract_end
+
+**End item at contract end** – Sets the end of a fixed item to the month of its contract end (field contract end). The plan stops after that month; remove the end in the item to undo.
+
+| Field | Type | Description |
+|---|---|---|
+| **`id`** | text | ID of the fixed item. |
+
+## ignore_contract_end
+
+**Ignore expired contract** – Hides the alert "contract expired" for the current contract end of a fixed item. A changed contract end reports again.
+
+| Field | Type | Description |
+|---|---|---|
+| **`id`** | text | ID of the fixed item. |
+
+## set_contract_end_auto
+
+**End items automatically at contract end** – Switches on or off that fixed items with an expired contract end get their end set automatically (default off).
+
+| Field | Type | Description |
+|---|---|---|
+| **`enabled`** | yes/no | True: end items automatically at contract end. |
 
 ## unsplit_booking
 
@@ -642,6 +740,11 @@ No fields.
 | Field | Type | Description |
 |---|---|---|
 | **`pattern`** | text | Text that must appear in counterparty or purpose. (example: `edeka`) |
+| `pattern_in` | choice | Where the pattern is searched: both (counterparty and purpose, default), counterparty or purpose. |
+| `and_pattern` | text | Optional second text; the rule only applies if the pattern and this text both occur. | separates alternatives. |
+| `and_in` | choice | both, counterparty or purpose (default both). |
+| `not_pattern` | text | Optional text; the rule does not apply if it occurs. | separates several. |
+| `not_in` | choice | both, counterparty or purpose (default both). |
 | `category` | text | ID or name of the category. |
 | `item` | text | ID of the fixed item. |
 | `sign` | choice | out = expenses only, in = income only. |
@@ -655,6 +758,11 @@ No fields.
 |---|---|---|
 | **`id`** | text | ID of the entry. |
 | `pattern` | text | Text that must appear in counterparty or purpose. |
+| `pattern_in` | choice | Where the pattern is searched: both (counterparty and purpose, default), counterparty or purpose. |
+| `and_pattern` | text | Optional second text; the rule only applies if the pattern and this text both occur. | separates alternatives. |
+| `and_in` | choice | both, counterparty or purpose (default both). |
+| `not_pattern` | text | Optional text; the rule does not apply if it occurs. | separates several. |
+| `not_in` | choice | both, counterparty or purpose (default both). |
 | `category` | text | ID or name of the category. |
 | `item` | text | ID of the fixed item. |
 | `sign` | choice | out = expenses only, in = income only. |
@@ -677,9 +785,53 @@ No fields.
 |---|---|---|
 | **`id`** | text | ID of the entry. |
 
+## preview_rule
+
+**Preview rule** – Shows which transactions a rule (not yet saved) would hit, how many it would change on "Apply rules again" and warnings (hits many transactions assigned otherwise, rule never reached). Changes nothing.
+
+| Field | Type | Description |
+|---|---|---|
+| `id` | text | ID of the rule being edited; leave empty for a new rule. |
+| **`pattern`** | text | Text that must appear. | separates alternatives. |
+| `pattern_in` | choice | both, counterparty or purpose (default both). |
+| `and_pattern` | text | Optional second text. |
+| `and_in` | choice | both, counterparty or purpose (default both). |
+| `not_pattern` | text | Optional exclusion text. |
+| `not_in` | choice | both, counterparty or purpose (default both). |
+| `sign` | choice | out = expenses, in = income, empty = all. |
+| `category` | text | ID of the category (only shown in the examples). |
+| `item` | text | ID of the fixed item. |
+| `limit` | number | Maximum number of example transactions (1 to 25, default 8). |
+
+## get_rule_overview
+
+**Rule overview** – Per active rule: how many transactions match, in how many it is the first matching rule, and which rule or fixed item covers it. A rule with matches but no wins can never apply. Changes nothing.
+
+No fields.
+
+## explain_booking
+
+**Explain assignment** – Explains why a transaction is assigned as it is: own rule (with the text that matched), fixed item (contract number, name or words and amount), default rule or own account. Changes nothing.
+
+| Field | Type | Description |
+|---|---|---|
+| **`id`** | text | ID of the entry. |
+
 ## suggest_categories
 
 **Suggest categories** – Suggests rules from earlier assignments: same counterparty assigned the same way several times while more transactions are still open. Changes nothing.
+
+No fields.
+
+## suggest_transfers
+
+**Suggest transfers** – Finds possible transfers between your own accounts (same amount with opposite sign, a few days apart). Changes nothing.
+
+No fields.
+
+## suggest_plans
+
+**Suggest savings plans** – Finds regular purchases or sales per position (same amount at even intervals) that could be a savings plan. Changes nothing.
 
 No fields.
 
@@ -698,6 +850,15 @@ No fields.
 | Field | Type | Description |
 |---|---|---|
 | `account` | text | Account ID or empty. |
+
+## assign_bookings
+
+**Assign category to bookings** – Assigns a category to several bookings at once (like a manual assignment: the bookings are locked against rules). Bookings with a split are skipped.
+
+| Field | Type | Description |
+|---|---|---|
+| **`ids`** | object (JSON/YAML) | List of booking IDs. |
+| `category` | text | Category ID (empty removes the assignment). |
 
 ## assign_booking_account
 
@@ -854,6 +1015,17 @@ No fields.
 | `account` | text | Account ID for all files of this import (otherwise detected via the own IBAN, or file_accounts). |
 | `file_accounts` | object (JSON/YAML) | Mapping file name → account ID. |
 | `without_account` | yes/no | Deliberately import without account assignment when no account is known for files. |
+| `set_balances` | yes/no | Also enter the closing balance of each statement as the account balance on the statement date (can be undone with the import). |
+
+## import_depot_statements
+
+**Import securities statements** – Imports purchases, reinvestments and sales from the uploaded securities statements (PDF) in finanzcheck_import/depot_statements.json (dry run by default).
+
+| Field | Type | Description |
+|---|---|---|
+| `dry_run` | yes/no | Only check and report, write nothing. |
+| `delete_file` | yes/no | Delete the import file after a successful import. |
+| `create_positions` | yes/no | Creates positions for unknown ISINs in the sub-depot (otherwise these entries are skipped). |
 
 ## post_transfers
 

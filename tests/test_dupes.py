@@ -108,8 +108,17 @@ class Moeglich(unittest.TestCase):
     def test_text_teilweise_gleich(self):
         s = new_store()
         run_import(s, [nb("a1", cp="Edeka Markt Musterstadt", purpose="Kartenzahlung")])
-        p = plan(s, [nb("b1", cp="Edeka Musterstadt", purpose="")])
+        p = plan(s, [nb("b1", cp="Edeka Musterstadt Berlin", purpose="")])  # 2 von 3 Wörtern gleich: unter der Schwelle für "gleicher Umsatz"
         self.assertEqual((len(p["add"]), p["stats"]["moegliche_dubletten"]), (1, 1))
+
+    def test_export_anderes_format_gleicher_tag_betrag_aehnlicher_text_ist_dublette(self):
+        """T-110: Export statt Auszug; Text weicht ab (Referenzen, Zusätze), Tag und Betrag gleich."""
+        s = new_store()
+        run_import(s, [nb("a1", cp="Edeka Markt Musterstadt", purpose="Kartenzahlung girocard Einkauf")])
+        p = plan(s, [nb("b1", cp="Edeka Musterstadt", purpose="Einkauf")])
+        self.assertEqual((len(p["add"]), p["stats"]["duplikate_aehnlich"]), (0, 1))
+        p = plan(s, [nb("b1", cp="Edeka Musterstadt", purpose="Einkauf"), nb("b2", cp="Edeka Musterstadt", purpose="Einkauf")])
+        self.assertEqual((len(p["add"]), p["stats"]["duplikate_aehnlich"]), (1, 1))  # nur ein vorhandener Umsatz, der zweite ist neu
 
     def test_zu_weit_oder_anderer_text_oder_betrag_ist_neu(self):
         s = new_store()

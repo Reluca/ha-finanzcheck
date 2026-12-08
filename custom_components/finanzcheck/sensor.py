@@ -45,6 +45,8 @@ DESCRIPTIONS: tuple[SensorEntityDescription, ...] = (
     _eur("portfolio_hist", "Depot Gewinn/Verlust (historisch, bis Startdatum)", "mdi:history"),
     _eur("portfolio_gain_all", "Depot Gewinn/Verlust seit Kauf", "mdi:sigma"),
     _eur("accounts_total", "Kontostände gesamt", "mdi:bank"),
+    _eur("accounts_assets", "Guthaben auf Konten", "mdi:bank-plus"),
+    _eur("accounts_liabilities", "Schulden", "mdi:bank-minus"),
     _eur("net_worth", "Vermögen gesamt", "mdi:wallet"),
     _eur("upcoming_expense_open", "Noch offene fällige Ausgaben (Monat)", "mdi:calendar-clock"),
     _eur("forecast_expense", "Prognose Ausgaben (Monat)", "mdi:chart-timeline-variant"),

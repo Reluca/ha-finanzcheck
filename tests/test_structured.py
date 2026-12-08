@@ -73,7 +73,7 @@ class CamtTests(unittest.TestCase):
 class Mt940Tests(unittest.TestCase):
     def test_parse(self):
         acc = st.parse_mt940(MT)[0]
-        self.assertEqual(acc.iban, "12030000/0000202051")
+        self.assertEqual(acc.iban, "DE02120300000000202051")
         self.assertEqual((acc.opening, acc.closing), (1000.0, 3485.3))
         self.assertEqual([b["amount"] for b in acc.bookings], [3000.0, -514.7])
         b0, b1 = acc.bookings

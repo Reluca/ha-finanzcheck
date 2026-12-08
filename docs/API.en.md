@@ -13,9 +13,10 @@ All sensors show **totals and counters only**, never single transactions. They a
 | `plan_provision`, `plan_expense_next` | savings/provision and next month's planned expenses |
 | `variable_expense`, `upcoming_expense_open`, `forecast_expense` | running expenses, still open due expenses, forecast |
 | `portfolio_value`, `portfolio_cost`, `portfolio_unrealized`, `portfolio_realized`, `portfolio_hist`, `portfolio_gain_all`, `portfolio_distributions` | portfolio |
-| `accounts_total`, `net_worth` | accounts and net worth |
+| `accounts_total`, `net_worth` | accounts (after liabilities) and net worth |
+| `accounts_assets`, `accounts_liabilities` | account assets and liabilities (accounts marked as liability) separately, both as positive amounts |
 | `budget_over_count`, `budget_warn_count` | number of categories over budget / at 80 % or more |
-| `item_alert_count` | number of fixed-item alerts (amount changed, missing, notice period, unexpected) |
+| `item_alert_count` | number of fixed-item alerts (amount changed, missing, notice period, unexpected, contract expired) |
 | `price_alert_count` | number of positions outside their price target |
 | `pending_confirm`, `price_date` | unconfirmed bookings, date of the latest price |
 
@@ -39,17 +40,21 @@ Daily values (value at end of day) and monthly values (value on the 1st) in the 
 
 | Statistic ID | Content |
 |---|---|
-| `finanzcheck:accounts_total`, `finanzcheck:net_worth` | accounts total, net worth |
+| `finanzcheck:accounts_total`, `finanzcheck:net_worth` | accounts total (liabilities subtracted), net worth |
+| `finanzcheck:accounts_assets`, `finanzcheck:accounts_liabilities` | account assets, liabilities (positive amount), since 0.19.0 |
 | `finanzcheck:portfolio_value`, `_cost`, `_unrealized`, `_realized`, `_gain_total`, `_gain_all` | portfolio total (value, cost basis, gains) |
 | `finanzcheck:depot_<id>`, `depotgain_<id>`, `depotgainall_<id>` | per depot |
 | `finanzcheck:owner_<name>` | portfolio value per owner |
+| `finanzcheck:class_<asset_class>` | portfolio value per asset class (field “Asset class” of the position, empty = “Ohne Anlageklasse”, i.e. “No asset class”; name = lower case without special characters, e.g. `class_aktien`), since 0.19.0 |
 | `finanzcheck:account_<id>` | per account |
 | `finanzcheck:plan_<direction>_month`, `actual_<direction>_month` | plan/actual per direction and month |
 | `finanzcheck:variable_expense_month` | running expenses per month |
+| `finanzcheck:cat_<category>_month` | spending per category and month (refunds reduce, transfers do not count) |
+| `finanzcheck:budget_<category>_month` | available budget (budget plus carry-over) per category and month, from the budget start (`budget_from`, otherwise the first month with spending) until today; only expense categories with a budget, not archived; same name part as `cat_<category>_month`, since 0.19.0 |
 
 A rebuild (“Rebuild statistics” in the panel or service `rebuild_statistics`) overwrites the same points and is harmless. With demo data nothing is written.
 Grafana: see [GRAFANA.en.md](GRAFANA.en.md).
 
 ## 3. Services
 All services with fields and return values are listed in [SERVICES.md](SERVICES.md) (generated from `services.yaml`). Services with a response (`SupportsResponse`) can be used in
-automations with `response_variable`. Services change data only through the same checks as the panel.
+automations with `response_variable`. Services change data only through the same checks as the panel. Read-only services for explaining rules (since 0.19.0): `preview_rule` (hit list of a rule that is not saved yet), `get_rule_overview` (hits and “never applies” per rule), `explain_booking` (why a transaction is assigned as it is).

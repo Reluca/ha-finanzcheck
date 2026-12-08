@@ -166,6 +166,30 @@ set_tax_relevant:
 export_tax_year:
   fields:
     year: {required: true, selector: {number: {min: 2000, max: 2100, mode: box}}}
+    format: {selector: {select: {options: [csv, pdf]}}}
+get_tax_report:
+  fields:
+    year: {required: true, selector: {number: {min: 2000, max: 2100, mode: box}}}
+save_tax_type:
+  fields:
+    id: {selector: {text: {}}}
+    name: {required: true, selector: {text: {}}}
+delete_tax_type:
+  fields:
+    id: {required: true, selector: {text: {}}}
+set_tax_link:
+  fields:
+    kind: {required: true, selector: {select: {options: [item, category]}}}
+    target: {required: true, selector: {text: {}}}
+    type: {selector: {text: {}}}
+    share: {selector: {number: {min: 0, max: 100, step: any, mode: box}}}
+set_booking_tax:
+  fields:
+    id: {required: true, selector: {text: {}}}
+    mode: {selector: {select: {options: ["auto", "type", "off"]}}}
+    type: {selector: {text: {}}}
+    share: {selector: {number: {min: 0, max: 100, step: any, mode: box}}}
+    note: {selector: {text: {}}}
 get_outlook:
   fields:
     month: {selector: {text: {}}}
@@ -297,13 +321,31 @@ delete_booking:
 split_booking:
   fields:
     id: {required: true, selector: {text: {}}}
-    parts: {required: true, selector: {object: {}}}
+    parts: {required: true, selector: {object: {}}, description: "Teile: Liste mit category, amount (mit Vorzeichen wie der Umsatz), optional note, item (Fixposten) und contract (Vertragsnummer). Die Summe muss in ganzen Cent den Umsatzbetrag ergeben."}
+    collective: {selector: {boolean: {}}, description: "Sammelabbuchung: erlaubt, dass der Umsatz schon einen Fixposten hat; er wird durch die Posten der Teile ersetzt."}
+get_collective_split:
+  fields:
+    id: {required: true, selector: {text: {}}}
+end_item_at_contract_end:
+  fields:
+    id: {required: true, selector: {text: {}}, description: "Kennung des Postens. Setzt das Ende (end) auf den Monat des Vertragsendes (Feld contract_end)."}
+ignore_contract_end:
+  fields:
+    id: {required: true, selector: {text: {}}, description: "Kennung des Postens. Blendet den Hinweis „Vertrag abgelaufen“ für das jetzige Vertragsende aus."}
+set_contract_end_auto:
+  fields:
+    enabled: {required: true, selector: {boolean: {}}, description: "Posten zum Vertragsende automatisch beenden (Standard aus)."}
 unsplit_booking:
   fields:
     id: {required: true, selector: {text: {}}}
 add_rule:
   fields:
     pattern: {required: true, example: "edeka", selector: {text: {}}}
+    pattern_in: {selector: {select: {options: [both, counterparty, purpose]}}, description: "Suchen in: both = Gegenseite und Verwendungszweck (Standard), counterparty = nur Gegenseite, purpose = nur Verwendungszweck."}
+    and_pattern: {selector: {text: {}}, description: "Zusätzlich enthält (UND): die Regel greift nur, wenn Muster und dieser Text vorkommen. Mehrere Alternativen mit | trennen."}
+    and_in: {selector: {select: {options: [both, counterparty, purpose]}}}
+    not_pattern: {selector: {text: {}}, description: "Enthält nicht (Ausschluss): die Regel greift nicht, wenn dieser Text vorkommt. Mehrere mit | trennen."}
+    not_in: {selector: {select: {options: [both, counterparty, purpose]}}}
     category: {selector: {text: {}}}
     item: {selector: {text: {}}}
     sign: {selector: {select: {options: [out, in]}}}
@@ -312,6 +354,11 @@ update_rule:
   fields:
     id: {required: true, selector: {text: {}}}
     pattern: {selector: {text: {}}}
+    pattern_in: {selector: {select: {options: [both, counterparty, purpose]}}, description: "Suchen in: both = Gegenseite und Verwendungszweck (Standard), counterparty = nur Gegenseite, purpose = nur Verwendungszweck."}
+    and_pattern: {selector: {text: {}}, description: "Zusätzlich enthält (UND): die Regel greift nur, wenn Muster und dieser Text vorkommen. Mehrere Alternativen mit | trennen."}
+    and_in: {selector: {select: {options: [both, counterparty, purpose]}}}
+    not_pattern: {selector: {text: {}}, description: "Enthält nicht (Ausschluss): die Regel greift nicht, wenn dieser Text vorkommt. Mehrere mit | trennen."}
+    not_in: {selector: {select: {options: [both, counterparty, purpose]}}}
     category: {selector: {text: {}}}
     item: {selector: {text: {}}}
     sign: {selector: {select: {options: [out, in]}}}
@@ -323,7 +370,29 @@ delete_rule:
 suggest_rule:
   fields:
     id: {required: true, selector: {text: {}}}
+preview_rule:
+  fields:
+    id: {selector: {text: {}}, description: "Kennung der Regel, die bearbeitet wird; bei einer neuen Regel leer lassen."}
+    pattern: {required: true, selector: {text: {}}}
+    pattern_in: {selector: {select: {options: [both, counterparty, purpose]}}}
+    and_pattern: {selector: {text: {}}}
+    and_in: {selector: {select: {options: [both, counterparty, purpose]}}}
+    not_pattern: {selector: {text: {}}}
+    not_in: {selector: {select: {options: [both, counterparty, purpose]}}}
+    sign: {selector: {select: {options: [out, in]}}}
+    category: {selector: {text: {}}}
+    item: {selector: {text: {}}}
+    limit: {selector: {number: {min: 1, max: 25, mode: box}}}
+get_rule_overview:
+  fields: {}
+explain_booking:
+  fields:
+    id: {required: true, selector: {text: {}}}
 suggest_categories:
+  fields: {}
+suggest_transfers:
+  fields: {}
+suggest_plans:
   fields: {}
 set_learn_threshold:
   fields:
@@ -331,6 +400,10 @@ set_learn_threshold:
 set_default_account:
   fields:
     account: {selector: {text: {}}}
+assign_bookings:
+  fields:
+    ids: {required: true, selector: {object: {}}}
+    category: {selector: {text: {}}}
 assign_booking_account:
   fields:
     account: {selector: {text: {}}}
@@ -402,6 +475,12 @@ import_bookings:
     account: {selector: {text: {}}}
     file_accounts: {selector: {object: {}}}
     without_account: {default: false, selector: {boolean: {}}}
+    set_balances: {default: false, selector: {boolean: {}}}
+import_depot_statements:
+  fields:
+    dry_run: {default: true, selector: {boolean: {}}}
+    delete_file: {default: true, selector: {boolean: {}}}
+    create_positions: {default: true, selector: {boolean: {}}}
 post_transfers:
   fields:
     dry_run: {default: true, selector: {boolean: {}}}

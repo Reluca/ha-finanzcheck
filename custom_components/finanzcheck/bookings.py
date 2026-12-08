@@ -5,7 +5,8 @@ Umsatz ("booking"):
    "source": "bank" | "manual", "key", "category" (Kategorie-ID oder None), "item" (Posten-ID oder None),
    "kind": "normal" | "transfer", "account" (Konto-ID bei Umbuchung), "locked" (vom Nutzer gesetzt, Regeln
    überschreiben es nicht), "posted" (Umbuchung auf den Kontostand verbucht), "note", "rule",
-   optional "splits" (Aufteilung auf mehrere Kategorien, T-065): [{"id", "amount" (mit Vorzeichen wie der Umsatz), "category", "note"}];
+   optional "splits" (Aufteilung auf mehrere Kategorien, T-065): [{"id", "amount" (mit Vorzeichen wie der Umsatz), "category", "note",
+   optional "item" (Fixposten, z. B. über die Vertragsnummer einer Sammelabbuchung, T-142), "contract" (Vertragsnummer)}];
    mit Aufteilung ist "category" des Umsatzes leer, Datum/Betrag/Konto bleiben die des Ursprungsumsatzes}
 
 Annahme (mit dem Nutzer abgestimmt): Auf dem Hauptkonto laufen alle Einnahmen und alle Ausgaben. Was nicht zu einem
@@ -18,6 +19,7 @@ import re
 import unicodedata
 from collections import defaultdict
 from datetime import date, timedelta
+from functools import lru_cache
 from typing import Any, Callable
 
 from . import rhythm
@@ -103,23 +105,23 @@ DEFAULT_RULES: list[dict[str, str]] = [
     {"pattern": r"nebenkosten|betriebskosten|\bhausgeld\b|\bwohngeld\b|heizkosten", "category": "Nebenkosten", "sign": "out"},  # T-061
     {"pattern": r"familienkasse", "category": "Kindergeld", "sign": "in"},
     {"pattern": r"erstattung|krankenversicherung|krankenkasse|kirchensteueramt", "category": "Erstattungen", "sign": "in"},
-    {"pattern": r"edeka|e center|aldi|lidl|rewe|norma|netto|penny|backerei|metzger|dorfladen|kaufland|tegut|biomarkt|denn s", "category": "Lebensmittel", "sign": "out"},
+    {"pattern": r"edeka|e center|\baldi|lidl|\brewe|\bnorma\b|\bnetto\b|\bpenny\b|backerei|metzger|dorfladen|kaufland|tegut|biomarkt|\bdenns?\b", "category": "Lebensmittel", "sign": "out"},
     {"pattern": r"rossmann|\bdm\b|drogerie|mueller drogerie", "category": "Drogerie", "sign": "out"},
-    {"pattern": r"hornbach|\bobi\b|bauhaus|toom|dehner|gartenwelt|gartencenter|ikea|baumarkt", "category": "Baumarkt und Garten", "sign": "out"},
+    {"pattern": r"hornbach|\bobi\b|bauhaus|\btoom|dehner|gartenwelt|gartencenter|\bikea|baumarkt", "category": "Baumarkt und Garten", "sign": "out"},
     {"pattern": r"apotheke|\barzt\b|\bdr\b|optik|krankenhaus|zahnarzt|diagnostik|physio|praxis", "category": "Gesundheit", "sign": "out"},
     {"pattern": r"tankstelle|\baral\b|\besso\b|\bshell\b|db fernverkehr|deutsche bahn|parkhaus|parkgebuhr", "category": "Mobilitat", "sign": "out"},
-    {"pattern": r"restaurant|pizz|imbiss|\bcafe\b|kino|bistro|gaststatte|eiscafe|fischerei|mcdonald|burger|doner|sushi", "category": "Restaurant und Freizeit", "sign": "out"},
+    {"pattern": r"restaurant|\bpizz|imbiss|\bcafe\b|\bkino|bistro|gaststatte|eiscafe|fischerei|mcdonald|\bburgers?\b|\bdo(?:e)?ner|sushi", "category": "Restaurant und Freizeit", "sign": "out"},
     {"pattern": r"deutsche post|\bdhl\b|hermes|\bdpd\b", "category": "Post und Versand", "sign": "out"},
     {"pattern": r"finanzamt|burgeramt|zweckverband|entwasserung|entwaesserung|bundeskasse|polizei|verkehrsuberwachung|bussgeld", "category": "Steuern und Abgaben", "sign": "out"},
     {"pattern": r"stadtwerke", "category": "Energie", "sign": "out"},
-    {"pattern": r"telefonica|\bo2\b|m net|telekom|vodafone|netflix|spotify", "category": "Kommunikation und Abos", "sign": "out"},
+    {"pattern": r"telefonica|\bo2\b|\bm net\b|telekom|vodafone|netflix|spotify", "category": "Kommunikation und Abos", "sign": "out"},
     {"pattern": r"versicherung|barmer|barmenia|generali|\badac\b|gothaer|r v allgemeine|\bhuk\b|allianz", "category": "Versicherungen", "sign": "out"},
     {"pattern": r"union investment|gewinnspar", "category": "Sparen", "sign": "out"},
     {"pattern": r"friseur|kosmetik|beauty|fusspflege|haarstudio", "category": "Körperpflege", "sign": "out"},
-    {"pattern": r"\bh m\b|moebel|jysk|blumen|blute|schuh|kleidung|\bmode\b|bucher|buch", "category": "Kleidung und Haushalt", "sign": "out"},
-    {"pattern": r"verband|sportgemeinschaft|\bverein\b", "category": "Mitgliedschaften und Beiträge", "sign": "out"},
-    {"pattern": r"amazon|ebay|zalando|\botto\b|temu", "category": "Online-Shopping", "sign": "out"},
-    {"pattern": r"paypal|adyen|nexi|sumup|payone|klarna", "category": "Online-Shopping", "sign": "out"},
+    {"pattern": r"\bh m\b|moebel|mobel|jysk|\bblumen|\bblute|\bschuh|kleidung|\bmode\b|\bbu(?:e)?cher\b|\bbuch\b|buchhandlung|\bbuchladen", "category": "Kleidung und Haushalt", "sign": "out"},
+    {"pattern": r"\bverband|sportgemeinschaft|\bverein\b", "category": "Mitgliedschaften und Beiträge", "sign": "out"},
+    {"pattern": r"amazon|ebay|zalando|\botto\b|\btemu\b", "category": "Online-Shopping", "sign": "out"},
+    {"pattern": r"paypal|adyen|\bnexi|sumup|payone|klarna", "category": "Online-Shopping", "sign": "out"},
 ]
 
 # Die eingebauten Standardregeln (deutsche Händler und Vorgangsarten) lassen sich abschalten (Einstellung "default_rules").
@@ -202,46 +204,143 @@ def _overlap(tokens: set[str], words: set[str]) -> set[str]:
     return hits
 
 
-def match_item(b: dict[str, Any], items: dict[str, dict[str, Any]]) -> str | None:
-    """Passenden Fixposten finden: Vertragsnummer im Text, sonst Namens-Wörter (mit Betrag) – nur bei eindeutigem Treffer."""
+AMOUNT_TOLERANCE = 0.15  # so weit darf der Betrag eines Umsatzes vom Plan-Betrag des Postens abweichen, damit Namenswörter genügen (T-118)
+
+
+def _amount_fits_plan(item: dict[str, Any], amount: float) -> bool:
+    """Passt der Betrag zu irgendeinem Plan-Betrag des Postens (aus der Betragshistorie, Toleranz 15 %)?"""
+    for a in item.get("amounts", []):
+        try:
+            plan = abs(float(a.get("amount")))
+        except (TypeError, ValueError):
+            continue
+        if plan and abs(amount - plan) <= AMOUNT_TOLERANCE * plan:
+            return True
+    return False
+
+
+def _item_scores(b: dict[str, Any], items: dict[str, dict[str, Any]]) -> list[tuple[int, str, dict[str, Any]]]:
+    """Alle Posten, die zum Umsatz passen, mit Punktzahl und Grund (T-125: der Grund erklärt die Zuordnung)."""
     text = text_of(b)
     compact = text.replace(" ", "")
     words = set(text.split())
     ym = b["date"][:7]
-    scored: list[tuple[int, str]] = []
+    scored: list[tuple[int, str, dict[str, Any]]] = []
     for iid, it in items.items():
         if it.get("archived"):
             continue
         incoming = it.get("direction") == "income"
         if (b["amount"] > 0) != incoming:
             continue
-        if any(c in compact for c in _contract_numbers(it)):
-            scored.append((100, iid))
+        hit_nr = next((c for c in _contract_numbers(it) if c in compact), None)
+        if hit_nr is not None:
+            scored.append((100, iid, {"how": "contract", "value": hit_nr}))
             continue
         full = fold(it["name"])
         if len(full) >= 5 and f" {full} " in f" {text} ":
-            scored.append((50, iid))  # kompletter Posten-Name steht im Umsatz (z. B. "M-net", "Netflix", "Strom")
+            scored.append((50, iid, {"how": "name", "value": full}))  # kompletter Posten-Name steht im Umsatz (z. B. "M-net", "Netflix", "Strom")
             continue
         tokens = {w for w in full.split() if len(w) >= 4 and w not in GENERIC_WORDS and w not in EXTRA_GENERIC}
         exact = tokens & words
         overlap = _overlap(tokens, words)  # inklusive Wortanfänge (solar ~ solarenergie)
         planned = rhythm.amount_for(it, ym)
         close = bool(planned) and abs(abs(b["amount"]) - planned) <= 0.15 * planned
-        # Zwei ganze Wörter genügen; Wortanfänge zählen nur zusammen mit einem passenden Betrag
-        if len(exact) >= 2 or (close and any(len(w) >= 5 for w in overlap)):
-            scored.append((10 * len(overlap) + (5 if close else 0), iid))
+        # Namenswörter allein sind ein schwaches Merkmal (Namen stehen auch in Zahlungen Dritter, T-118): ein Treffer über Wörter zählt nur
+        # zusammen mit einem zum Plan passenden Betrag. Als Plan gilt der Betrag des Monats oder ein früherer/späterer Plan-Betrag des Postens
+        # (Beitragsänderungen); Vertragsnummer und kompletter Postenname (oben) brauchen keinen Betrag.
+        fits = close or _amount_fits_plan(it, abs(b["amount"]))
+        if fits and (len(exact) >= 2 or any(len(w) >= 5 for w in overlap)):
+            scored.append((10 * len(overlap) + (5 if close else 0), iid,
+                           {"how": "words", "words": sorted(overlap), "amount": abs(b["amount"]), "plan": planned or None, "close": close}))
+    return scored
+
+
+def match_item(b: dict[str, Any], items: dict[str, dict[str, Any]]) -> str | None:
+    """Passenden Fixposten finden: Vertragsnummer im Text, sonst Namens-Wörter (mit Betrag) – nur bei eindeutigem Treffer."""
+    scored = _item_scores(b, items)
     if not scored:
         return None
-    scored.sort(reverse=True)
+    scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
     if len(scored) > 1 and scored[0][0] == scored[1][0]:
         return None  # nicht eindeutig
     return scored[0][1]
 
 
-def _rule_hits(rule: dict[str, Any], text: str) -> bool:
-    """Muster einer Nutzerregel: Text oder mehrere Texte mit | (ODER); Groß-/Kleinschreibung und Umlaute egal."""
-    parts = [fold(p) for p in (rule.get("pattern") or "").split("|")]
-    return any(p and re.search(re.escape(p), text) for p in parts)
+RULE_SCOPES = ("both", "counterparty", "purpose")  # "Suchen in": Gegenseite und Verwendungszweck (Standard), nur Gegenseite, nur Verwendungszweck
+RULE_TEXT_FIELDS = (("and_pattern", "and_in"), ("not_pattern", "not_in"))  # zusätzlicher UND-Text und Ausschluss, je mit eigenem "Suchen in"
+
+
+def rule_scope(value: Any) -> str:
+    """Gültiger Suchbereich einer Regel; fehlt er oder ist unbekannt, gilt "both" (bisheriges Verhalten, T-124)."""
+    return value if value in RULE_SCOPES else "both"
+
+
+class Texts:
+    """Gefaltete Suchtexte eines Umsatzes, je Bereich ("Suchen in") höchstens einmal berechnet. Ein einfacher Text (str) gilt für jeden Bereich.
+    So wird bei vielen Regeln und vielen Umsätzen (Neuanwendung, Trefferliste) nicht für jede Regel neu gefaltet (T-125)."""
+
+    __slots__ = ("b", "cache")
+
+    def __init__(self, b: Any) -> None:
+        self.b, self.cache = b, {}
+
+    def get(self, scope: str) -> str:
+        t = self.cache.get(scope)
+        if t is None:
+            self.cache[scope] = t = _scope_text(self.b, scope)
+        return t
+
+
+def _scope_text(b: Any, scope: str) -> str:
+    """Der gefaltete Text, in dem gesucht wird. Ein einfacher Text (str) gilt für jeden Bereich."""
+    if not isinstance(b, dict):
+        return str(b)
+    if scope == "counterparty":
+        return fold(b.get("counterparty") or "")
+    if scope == "purpose":
+        return fold(b.get("purpose") or "")
+    return text_of(b)
+
+
+@lru_cache(maxsize=4096)
+def _parts_cached(pattern: str) -> tuple[str, ...]:
+    return tuple(p for p in (fold(x) for x in pattern.split("|")) if p)
+
+
+def _parts(pattern: Any) -> tuple[str, ...]:
+    """Die nicht leeren, gefalteten Alternativen eines Suchtexts (| = ODER); Ergebnis wird je Text gemerkt."""
+    return _parts_cached(str(pattern or ""))
+
+
+def _any_part_in(parts: Any, text: str) -> bool:
+    return any(p in text for p in parts)  # gleich wie re.search(re.escape(p), text): reiner Textvergleich
+
+
+def _rule_hits(rule: dict[str, Any], b: Any) -> bool:
+    """Trifft die Nutzerregel den Umsatz `b` (T-124)? Der Suchtext (| = ODER) muss im gewählten Bereich ("Suchen in") vorkommen,
+    ein Zusatztext (UND) ebenfalls (mit eigenem Bereich), und ein Ausschlusstext (| = mehrere) darf nicht vorkommen. Groß-/Kleinschreibung
+    und Umlaute egal. Regeln ohne die neuen Felder verhalten sich wie früher (Suchen in Gegenseite und Verwendungszweck, kein UND, kein Ausschluss).
+    `b` darf auch ein einfacher Text oder ein `Texts` sein (dann gilt er für alle Bereiche bzw. ist schon gefaltet)."""
+    tx = b if isinstance(b, Texts) else Texts(b)
+    main = _parts(rule.get("pattern"))
+    if not main or not _any_part_in(main, tx.get(rule_scope(rule.get("pattern_in")))):
+        return False
+    also = _parts(rule.get("and_pattern"))
+    if also and not _any_part_in(also, tx.get(rule_scope(rule.get("and_in")))):
+        return False
+    excl = _parts(rule.get("not_pattern"))
+    return not (excl and _any_part_in(excl, tx.get(rule_scope(rule.get("not_in")))))
+
+
+def _first_rule(user_rules: dict[str, dict[str, Any]] | None, b: dict[str, Any], tx: Texts, fallback: bool) -> tuple[str | None, dict[str, Any] | None]:
+    """Erste Nutzerregel in der Reihenfolge, die den Umsatz trifft (Richtung und Text); `fallback` wählt die Regeln "erst nach Fixposten".
+    Gemeinsame Grundlage von classify, Trefferliste und Regelerklärung (T-125), damit alle dasselbe Ergebnis liefern."""
+    for rid, r in (user_rules or {}).items():
+        if r.get("archived") or bool(r.get("fallback")) != fallback or not _sign_ok(r, b["amount"]):
+            continue
+        if _rule_hits(r, tx):
+            return rid, r
+    return None, None
 
 
 def _apply_user_rule(out: dict[str, Any], r: dict[str, Any]) -> dict[str, Any]:
@@ -267,20 +366,24 @@ def classify(
         out["kind"], out["account"], out["rule"] = "transfer", own[iban], "IBAN eigenes Konto"
     # 1. Nutzerregeln (mit Posten oder Kategorie)
     text, typ = text_of(b), fold(b.get("type", ""))
-    for rid, r in (user_rules or {}).items():
-        if r.get("archived") or r.get("fallback") or not _sign_ok(r, b["amount"]):
-            continue
-        if _rule_hits(r, text):
-            return _apply_user_rule(out, r)
+    tx = Texts(b)
+    _, hit = _first_rule(user_rules, b, tx, False)
+    if hit:
+        return _apply_user_rule(out, hit)
     # 2. Fixposten
     item = match_item(b, items)
     if item:
         out["item"], out["category"], out["rule"] = item, items[item].get("category"), "Posten"
         return out
     # 3. Nutzerregeln "nur wenn kein Fixposten passt", dann Standardregeln
-    for rid, r in (user_rules or {}).items():
-        if not r.get("archived") and r.get("fallback") and _sign_ok(r, b["amount"]) and _rule_hits(r, text):
-            return _apply_user_rule(out, r)
+    _, hit = _first_rule(user_rules, b, tx, True)
+    if hit:
+        return _apply_user_rule(out, hit)
+    if out["kind"] == "transfer":
+        # Umbuchung zwischen eigenen Konten: keine Standardregel-Kategorie (T-126), sondern "Private Überweisungen" (zählt in den Analysen
+        # ohnehin nicht, weil Umbuchungen ausgeschlossen werden). Nutzerregeln und Posten greifen weiterhin vorher.
+        out["category_name"], out["rule"] = "Private Überweisungen", "IBAN eigenes Konto"
+        return out
     for r in DEFAULT_RULES if DEFAULT_RULES_ENABLED else ():
         if not _sign_ok(r, b["amount"]):
             continue
@@ -295,6 +398,221 @@ def classify(
         return out
     out["category_name"] = "Sonstige Ausgaben" if b["amount"] < 0 else "Sonstige Einnahmen"
     out["rule"] = "keine Regel"
+    return out
+
+
+# ---------- Regeln verständlich machen (T-125): Trefferliste, Übersicht, Erklärung am Umsatz ----------
+DRAFT = "__entwurf__"  # Schlüssel der noch nicht gespeicherten Regel in der Trefferliste
+PREVIEW_MAX_EXAMPLES = 25
+MANY_OTHER_ABS = 5  # Warnung "viele anders zugeordnet": mindestens so viele ...
+MANY_OTHER_SHARE = 0.25  # ... oder (ab 2) mindestens dieser Anteil der Treffer
+BROAD_ABS, BROAD_MIN = 200, 30  # Warnung "sehr breit": ab 200 Treffern oder ab 30, wenn es mindestens ein Drittel aller Umsätze sind
+
+
+def _rule_label(rid: str | None, r: dict[str, Any] | None, rules: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
+    if not r:
+        return None
+    active = [k for k, v in rules.items() if not v.get("archived")]
+    return {"id": rid, "nr": active.index(rid) + 1 if rid in active else None, "pattern": r.get("pattern", ""), "fallback": bool(r.get("fallback"))}
+
+
+def _current_state(b: dict[str, Any]) -> dict[str, Any]:
+    return {"category": b.get("category"), "item": b.get("item"), "rule": b.get("rule") or "", "locked": bool(b.get("locked")), "splits": bool(b.get("splits"))}
+
+
+def _winner(rules: dict[str, dict[str, Any]], items: dict[str, dict[str, Any]], b: dict[str, Any], tx: Texts) -> tuple[str | None, str | None]:
+    """Wer ordnet den Umsatz zu (dieselbe Reihenfolge wie classify)? ("rule", Regel-ID), ("item", Posten-ID) oder (None, None) für Standardregeln."""
+    rid, r = _first_rule(rules, b, tx, False)
+    if r:
+        return "rule", rid
+    iid = match_item(b, items)
+    if iid:
+        return "item", iid
+    rid, r = _first_rule(rules, b, tx, True)
+    return ("rule", rid) if r else (None, None)
+
+
+def rule_preview(
+    bks: dict[str, dict[str, Any]],
+    items: dict[str, dict[str, Any]],
+    accounts: dict[str, dict[str, Any]],
+    rules: dict[str, dict[str, Any]],
+    draft: dict[str, Any],
+    rid: str | None = None,
+    limit: int = 8,
+    find_category: Callable[[str], str | None] | None = None,
+) -> dict[str, Any]:
+    """Trefferliste einer (noch nicht gespeicherten) Regel (T-125). `rid`: die Regel, die der Entwurf ersetzt (Bearbeiten), sonst wird er hinter
+    alle Regeln gestellt (so legt add_rule neue Regeln an). Rechnet mit denselben Funktionen wie "Regeln neu anwenden" (`classify`, von Hand gesetzte
+    Umsätze bleiben unberührt), die Trefferliste stimmt daher mit dem Probelauf überein.
+
+    Zählung (je Umsatz, dessen Text zur Regel passt, Richtung eingerechnet):
+      total      Umsätze mit Treffer im Text
+      locked     davon von Hand gesetzt (Regeln ändern sie nie)
+      shadowed   davon von einer früheren Regel, einem Fixposten oder einer Regel davor schon zugeordnet (der Entwurf greift dort nicht)
+      applies    davon, bei denen der Entwurf bei "Regeln neu anwenden" gilt = changes (Zuordnung ändert sich) + same (schon so zugeordnet)
+      released   nur beim Bearbeiten: Umsätze, die bisher durch die alte Fassung zugeordnet waren, die neue aber nicht mehr trifft und die sich bei
+                 "Regeln neu anwenden" deshalb ändern würden
+      other      davon (von Hand gesetzt oder von der Regel geändert) bisher von Hand oder durch eine andere eigene Regel/einen Fixposten anders zugeordnet (Warnung)
+    never = Treffer vorhanden, aber nie wirksam (alles verdeckt); no_hit = kein Umsatz passt."""
+    rule = {**(rules.get(rid) or {}), **draft} if rid else dict(draft)
+    rule["archived"] = False
+    mod = dict(rules)
+    mod[rid if rid in rules else DRAFT] = rule
+    key = rid if rid in rules else DRAFT
+    out: dict[str, Any] = {"total": 0, "locked": 0, "shadowed": 0, "applies": 0, "changes": 0, "same": 0, "other": 0, "examples": [], "shadow_by": [],
+                           "never": False, "no_hit": False, "warn_many": False, "empty": not _parts(rule.get("pattern")), "limit": max(1, min(int(limit), PREVIEW_MAX_EXAMPLES))}
+    if out["empty"]:
+        return out
+    by_shadow: dict[tuple[str, str], int] = defaultdict(int)
+    hits: list[tuple[str, dict[str, Any]]] = []
+    old_label = f"Regel {rules[rid].get('pattern', '')}" if rid in rules else None
+    out["released"] = 0
+    for bid, b in bks.items():
+        tx = Texts(b)
+        if not _sign_ok(rule, b["amount"]) or not _rule_hits(rule, tx):
+            if old_label and b.get("rule") == old_label and not b.get("locked"):  # bisher durch diese Regel zugeordnet, trifft die neue Fassung nicht mehr
+                c = classify(b, items, accounts, mod)
+                name = None if c["category"] else c["category_name"]
+                cat = c["category"] or (find_category(name) if name and find_category else None)
+                if (cat, c["item"], c["kind"], c["account"]) != (b.get("category"), b.get("item"), b.get("kind"), b.get("account")) or (name and cat is None):
+                    out["released"] += 1
+            continue
+        out["total"] += 1
+        cur = _current_state(b)
+        cur_set = bool(cur["category"] or cur["item"])
+        state, by = "same", None
+        c_target = (rule.get("category") or None, rule.get("item") or None)
+        if b.get("locked"):
+            state = "locked"
+            out["locked"] += 1
+        else:
+            kind, wid = _winner(mod, items, b, tx)
+            if kind == "rule" and wid == key:
+                out["applies"] += 1
+                c = classify(b, items, accounts, mod)
+                new = (c["category"], c["item"], c["kind"], c["account"])
+                if new != (b.get("category"), b.get("item"), b.get("kind"), b.get("account")):
+                    state = "change"
+                    out["changes"] += 1
+                else:
+                    out["same"] += 1
+            else:
+                state = "shadowed"
+                out["shadowed"] += 1
+                if kind == "rule":
+                    by = _rule_label(wid, mod[wid], mod)
+                    by_shadow[("rule", wid)] += 1
+                elif kind == "item":
+                    by = {"item": wid, "name": items[wid].get("name", "")}
+                    by_shadow[("item", wid)] += 1
+        by_hand_or_rule = cur["locked"] or cur["rule"].startswith("Regel ") or cur["rule"] == "Posten"
+        if state in ("locked", "change") and cur_set and by_hand_or_rule and (cur["category"], cur["item"]) != c_target and not (rule.get("item") and cur["item"] == rule.get("item")):
+            out["other"] += 1
+            other = True
+        else:
+            other = False
+        hits.append((bid, {"id": bid, "date": b.get("date"), "counterparty": b.get("counterparty", ""), "amount": b["amount"], "purpose": (b.get("purpose") or "")[:80],
+                           "state": state, "by": by, "other": other, "now": cur}))
+    hits.sort(key=lambda x: (x[1]["date"] or "", x[0]), reverse=True)
+    out["examples"] = [h for _, h in hits[: out["limit"]]]
+    out["truncated"] = out["total"] > out["limit"]
+    out["no_hit"] = out["total"] == 0
+    out["never"] = out["total"] > 0 and out["applies"] == 0 and out["shadowed"] > 0  # alles, was passt, ist schon verdeckt (Hand-Zuordnungen zählen nicht)
+    o = out["other"]
+    out["warn_many"] = o >= MANY_OTHER_ABS or (o >= 2 and o >= MANY_OTHER_SHARE * out["total"])
+    out["all"] = len(bks)
+    out["warn_broad"] = out["total"] >= BROAD_ABS or (out["total"] >= BROAD_MIN and out["total"] * 3 >= len(bks))  # sehr breiter Suchtext
+    for (kind, wid), n in sorted(by_shadow.items(), key=lambda kv: -kv[1])[:3]:
+        out["shadow_by"].append({**(_rule_label(wid, mod[wid], mod) if kind == "rule" else {"item": wid, "name": items[wid].get("name", "")}), "count": n})
+    return out
+
+
+def rules_overview(
+    bks: dict[str, dict[str, Any]], items: dict[str, dict[str, Any]], rules: dict[str, dict[str, Any]]
+) -> dict[str, dict[str, Any]]:
+    """Je aktiver Regel: wie viele Umsätze passen (hits), bei wie vielen gilt sie als erste (wins) und was sie meist verdeckt (T-125).
+    wins = 0 bei hits > 0: die Regel kann nie greifen (eine frühere Regel oder ein Fixposten deckt alles ab). Von Hand gesetzte Umsätze zählen mit."""
+    active = {rid: r for rid, r in rules.items() if not r.get("archived")}
+    out = {rid: {"hits": 0, "wins": 0, "by": None, "status": "ok"} for rid in active}
+    shadow: dict[str, dict[tuple[str, str], int]] = {rid: defaultdict(int) for rid in active}
+    has_fallback = any(r.get("fallback") for r in active.values())
+    for b in bks.values():
+        tx = Texts(b)
+        hit_ids = [rid for rid, r in active.items() if _sign_ok(r, b["amount"]) and _rule_hits(r, tx)]
+        if not hit_ids:
+            continue
+        for rid in hit_ids:
+            out[rid]["hits"] += 1
+        first = next((rid for rid in hit_ids if not active[rid].get("fallback")), None)
+        if first is not None:
+            winner = ("rule", first)
+        else:
+            iid = match_item(b, items) if has_fallback else None
+            winner = ("item", iid) if iid else ("rule", hit_ids[0])
+        if winner[0] == "rule":
+            out[winner[1]]["wins"] += 1
+        for rid in hit_ids:
+            if rid != winner[1]:
+                shadow[rid][winner] += 1
+    for rid, o in out.items():
+        if o["hits"] == 0:
+            o["status"] = "nohit"
+        elif o["wins"] == 0:
+            o["status"] = "never"
+        if shadow[rid]:
+            (kind, wid), n = max(shadow[rid].items(), key=lambda kv: kv[1])
+            o["by"] = ({**_rule_label(wid, active[wid], rules), "count": n} if kind == "rule" else {"item": wid, "name": items.get(wid, {}).get("name", ""), "count": n})
+    return out
+
+
+def _matched_terms(rule: dict[str, Any], b: dict[str, Any], key: str, scope_key: str) -> list[dict[str, Any]]:
+    """Welche Alternativen des Suchtexts im Umsatz vorkommen und in welchem Feld (Gegenseite, Verwendungszweck oder nur über beide hinweg)."""
+    scope = rule_scope(rule.get(scope_key))
+    text = _scope_text(b, scope)
+    cp, pu = fold(b.get("counterparty") or ""), fold(b.get("purpose") or "")
+    found = []
+    for term in _parts(rule.get(key)):
+        if term not in text:
+            continue
+        where = [f for f, t in (("counterparty", cp), ("purpose", pu)) if term in t and (scope == "both" or scope == f)]
+        found.append({"term": term, "in": where or ["both"]})
+    return found
+
+
+def explain_booking(
+    b: dict[str, Any], items: dict[str, dict[str, Any]], accounts: dict[str, dict[str, Any]], rules: dict[str, dict[str, Any]]
+) -> dict[str, Any]:
+    """Warum hat der Umsatz seine Zuordnung (T-125)? Rechnet mit den heutigen Regeln nach (dieselbe Reihenfolge wie classify): Quelle "rule" (eigene
+    Regel, mit getroffenem Text), "item" (Fixposten, mit Grund Vertragsnummer/Name/Wörter und Betrag), "default" (Standardregel), "transfer" (eigene IBAN)
+    oder "none". `locked`: von Hand gesetzt, Regeln ändern das nie. `matches_stored`: ob die heutige Rechnung zur gespeicherten Zuordnung passt."""
+    tx = Texts(b)
+    c = classify(b, items, accounts, rules)
+    out: dict[str, Any] = {"locked": bool(b.get("locked")), "stored": b.get("rule") or "", "source": "none", "rule": None, "matched": None, "item": None,
+                           "default": None, "label": c["rule"], "kind": c["kind"], "now": _current_state(b)}
+    rid, r = _first_rule(rules, b, tx, False)
+    if r is None:
+        iid = match_item(b, items)
+        if iid:
+            reason = next(x[2] for x in _item_scores(b, items) if x[1] == iid)
+            out["source"] = "item"
+            out["item"] = {"id": iid, "name": items[iid].get("name", ""), **reason}
+        else:
+            rid, r = _first_rule(rules, b, tx, True)
+    if r is not None:
+        out["source"] = "rule"
+        out["rule"] = {**_rule_label(rid, r, rules), "pattern_in": rule_scope(r.get("pattern_in")), "and_pattern": r.get("and_pattern") or "", "and_in": rule_scope(r.get("and_in")),
+                       "not_pattern": r.get("not_pattern") or "", "not_in": rule_scope(r.get("not_in")), "sign": r.get("sign") or "", "category": r.get("category"), "item": r.get("item")}
+        out["matched"] = {"main": _matched_terms(r, b, "pattern", "pattern_in"), "and": _matched_terms(r, b, "and_pattern", "and_in")}
+    elif out["source"] == "none":
+        if str(c["rule"]).startswith("Standard "):
+            out["source"], out["default"] = "default", str(c["rule"])[9:]
+        elif c["rule"] == "IBAN eigenes Konto":
+            out["source"] = "transfer"
+    if out["source"] in ("rule", "item"):
+        out["matches_stored"] = (c["item"] or None) == (b.get("item") or None) and (c["category"] is None or c["category"] == b.get("category"))
+    else:
+        out["matches_stored"] = None
     return out
 
 
@@ -324,6 +642,7 @@ def booking_sig_variants(b: dict[str, Any]) -> list[str]:
 REF_WORDS = {"eref", "mref", "cred", "svwz", "kref", "abwa", "end2end", "noref", "nonref", "iban", "bic", "kundenreferenz", "mandatsref", "glaeubiger", "id"}
 UMLAUTS = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss", "Ä": "ae", "Ö": "oe", "Ü": "ue", "ẞ": "ss"})
 POSSIBLE_DAYS = 3  # so viele Tage dürfen Buchungs- und Wertstellungsdatum zweier Exporte auseinanderliegen (mögliche Dublette)
+SIMILAR_OVERLAP = 0.7  # gleicher Tag, gleicher Betrag und so viel Textübereinstimmung: derselbe Umsatz aus anderem Export (T-110)
 POSSIBLE_OVERLAP = 0.6  # so viel vom kürzeren Text muss im anderen vorkommen (mögliche Dublette)
 
 
@@ -357,20 +676,43 @@ def booking_shares(b: dict[str, Any]) -> list[dict[str, Any]]:
     parts = b.get("splits")
     if not parts:
         return [{"amount": b["amount"], "category": b.get("category"), "item": b.get("item")}]
-    return [{"amount": p["amount"], "category": p.get("category"), "item": None} for p in parts]
+    return [{"amount": p["amount"], "category": p.get("category"), "item": p.get("item") or None, "contract": p.get("contract") or ""} for p in parts]
+
+
+def item_parts(b: dict[str, Any]) -> list[tuple[str, float]]:
+    """(Posten-ID, Betrag mit Vorzeichen) je Anteil mit Fixposten: der Posten des Umsatzes oder die Posten der Teile einer Aufteilung (T-142)."""
+    if b.get("splits"):
+        return [(p["item"], float(p["amount"])) for p in b["splits"] if p.get("item")]
+    return [(b["item"], float(b["amount"]))] if b.get("item") else []
+
+
+def item_view(bks: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """Umsätze, die einem Fixposten zugeordnet sind, als Liste einfacher Umsätze: ein Eintrag je Anteil (Teile einer Aufteilung mit Posten
+    sind eigene Einträge mit Betrag und Posten des Teils). Für Ist, Kalender, Hinweise und Prognose (T-142)."""
+    out = []
+    for b in bks.values():
+        if b.get("splits"):
+            for iid, amount in item_parts(b):
+                out.append({**{k: v for k, v in b.items() if k != "splits"}, "item": iid, "amount": amount})
+        elif b.get("item"):
+            out.append(b)
+    return out
 
 
 def _cents(x: Any) -> int:
     return int(round(float(x) * 100))
 
 
-def plan_split(b: dict[str, Any], parts: list[dict[str, Any]], categories: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+def plan_split(b: dict[str, Any], parts: list[dict[str, Any]], categories: dict[str, dict[str, Any]], items: dict[str, dict[str, Any]] | None = None,
+               collective: bool = False) -> list[dict[str, Any]]:
     """Prüft eine Aufteilung und gibt die Teile für das Feld `splits` zurück; wirft ValueError mit verständlichem Text.
     Regeln (T-065): 2 bis 20 Teile, kein Teil mit Betrag 0, nur bekannte Kategorien, Summe (in ganzen Cent) gleich dem Umsatzbetrag,
-    keine Umbuchung und kein Umsatz mit Fixposten. Gemischte Vorzeichen (Rabatt, Pfand) sind erlaubt."""
+    keine Umbuchung und kein Umsatz mit Fixposten. Gemischte Vorzeichen (Rabatt, Pfand) sind erlaubt.
+    T-142: Ein Teil darf einen Fixposten (`item`, muss existieren) und eine Vertragsnummer (`contract`) tragen. Bei einer Sammelabbuchung
+    (`collective`) darf der Umsatz schon einen Fixposten haben; er wird durch die Posten der Teile ersetzt."""
     if b.get("kind") == "transfer":
         raise ValueError("Umbuchungen lassen sich nicht aufteilen")
-    if b.get("item"):
+    if b.get("item") and not collective:
         raise ValueError("Umsätze mit Fixposten lassen sich nicht aufteilen (zuerst den Fixposten lösen)")
     if not isinstance(parts, list) or len(parts) < 2:
         raise ValueError("Eine Aufteilung braucht mindestens 2 Teile")
@@ -385,7 +727,14 @@ def plan_split(b: dict[str, Any], parts: list[dict[str, Any]], categories: dict[
         if p.get("category") not in categories:
             raise ValueError(f"Teil {n}: Kategorie unbekannt")
         total += cents
-        out.append({"id": f"s{n}", "amount": cents / 100, "category": p["category"], "note": str(p.get("note") or "")[:120]})
+        part = {"id": f"s{n}", "amount": cents / 100, "category": p["category"], "note": str(p.get("note") or "")[:120]}
+        if p.get("item"):
+            if items is not None and p["item"] not in items:
+                raise ValueError(f"Teil {n}: Fixposten unbekannt")
+            part["item"] = p["item"]
+        if p.get("contract"):
+            part["contract"] = " ".join(str(p["contract"]).split())[:40]
+        out.append(part)
     if total != _cents(b["amount"]):
         diff = (total - _cents(b["amount"])) / 100
         raise ValueError(f"Die Teile ergeben {total / 100:.2f} statt {b['amount']:.2f} (Differenz {diff:+.2f})")
@@ -463,6 +812,100 @@ def learn_suggestions(bookings: dict[str, dict[str, Any]], rules: dict[str, dict
         out.append({"pattern": pat, "category": cat, "item": item, "sign": "out" if neg else "in", "treffer": hits, "gesamt": total, "offen": len(open_),
                     "beispiele": [{"date": x["date"], "amount": x["amount"], "text": (x.get("counterparty") or x.get("purpose") or "")[:40]} for x in open_[:3]]})
     out.sort(key=lambda v: (-v["offen"], -v["treffer"], v["pattern"]))
+    return out
+
+
+PROCESSOR = re.compile(r"payment|payone|paypal|adyen|sumup|stripe|klarna|worldline|concardis|nexi|vr pay|sg vr", re.I)
+SUGGEST_LIMIT = 15
+
+
+def _group_pattern(b: dict[str, Any]) -> str:
+    """Suchmuster für die Gegenseite (T-107). Zahlungsdienstleister (Händler nur im Verwendungszweck) liefern das Muster aus den ersten Wörtern des Zwecks."""
+    name = fold(b.get("counterparty") or "")
+    if PROCESSOR.search(name) or len(name) < 3:
+        words = [w for w in fold(b.get("purpose") or "").split() if not any(c.isdigit() for c in w) and len(w) >= 3 and w not in REF_WORDS]
+        return " ".join(words[:2])[:30].strip()
+    return name[:30].strip()
+
+
+def import_suggestions(existing: dict[str, dict[str, Any]], new: list[dict[str, Any]], rules: dict[str, dict[str, Any]],
+                       items: dict[str, dict[str, Any]], limit: int = SUGGEST_LIMIT) -> list[dict[str, Any]]:
+    """Vorschläge/Fragen für die neuen, noch nicht zugeordneten Umsätze eines Imports (T-107), gruppiert nach Gegenseite. Schreibt nichts, ohne KI.
+
+    `new` sind die Umsätze aus `plan_import` (Feld `rule` == "keine Regel" = offen). Je Gruppe: `pattern`, `sign` (out/in), `anzahl`, `summe`,
+    `beispiele` und ein Vorschlag (`quelle`): "gelernt" (diese Gegenseite wurde bisher gleich zugeordnet, `treffer` von `gesamt`), "erstattung"
+    (Einnahme von einer Gegenseite, die sonst nur Ausgaben hat: Vorschlag ist die Ausgabenkategorie, die Erstattung mindert sie), "posten" (ein Fixposten
+    mit gleichem Betrag in der Historie) oder None (nur Frage, Kategorie wählen). Gruppen mit der meisten Wirkung zuerst, höchstens `limit`."""
+    known: dict[tuple[str, bool], dict[tuple[Any, Any], int]] = defaultdict(lambda: defaultdict(int))
+    for x in existing.values():
+        if x.get("kind") == "transfer" or x.get("splits") or _auto_assigned(x) or not (x.get("category") or x.get("item")):
+            continue
+        pat = _group_pattern(x)
+        if len(pat) >= 3:
+            known[(pat, x["amount"] < 0)][(x.get("category") or None, x.get("item") or None)] += 1
+    item_amounts: dict[str, list[float]] = defaultdict(list)
+    for x in existing.values():
+        if x.get("item") and not x.get("splits"):
+            item_amounts[x["item"]].append(x["amount"])
+    groups: dict[tuple[str, bool], dict[str, Any]] = {}
+    for b in new:
+        if b.get("kind") == "transfer" or b.get("item") or b.get("rule") != "keine Regel":
+            continue
+        pat = _group_pattern(b)
+        if len(pat) < 3:
+            continue
+        g = groups.setdefault((pat, b["amount"] < 0), {"pattern": pat, "sign": "out" if b["amount"] < 0 else "in", "anzahl": 0, "summe": 0.0, "beispiele": [], "_amounts": []})
+        g["anzahl"] += 1
+        g["summe"] = round(g["summe"] + b["amount"], 2)
+        g["_amounts"].append(b["amount"])
+        if len(g["beispiele"]) < 3:
+            g["beispiele"].append({"date": b["date"], "amount": b["amount"], "text": (b.get("counterparty") or b.get("purpose") or "")[:40]})
+    out: list[dict[str, Any]] = []
+    for (pat, neg), g in groups.items():
+        amounts = g.pop("_amounts")
+        g.update({"quelle": None, "category": None, "item": None, "treffer": 0, "gesamt": 0})
+        targets = known.get((pat, neg))
+        if targets:
+            (cat, item), hits = max(targets.items(), key=lambda kv: kv[1])
+            g.update(quelle="gelernt", category=cat, item=item, treffer=hits, gesamt=sum(targets.values()))
+        elif not neg and known.get((pat, True)):
+            (cat, item), hits = max(known[(pat, True)].items(), key=lambda kv: kv[1])
+            g.update(quelle="erstattung", category=cat, item=item, treffer=hits, gesamt=sum(known[(pat, True)].values()))
+        else:
+            for iid, vals in item_amounts.items():
+                it = items.get(iid)
+                if it and not it.get("archived") and len(vals) >= 2 and all(any(abs(a - v) <= max(0.5, abs(v) * 0.02) for v in vals) for a in amounts):
+                    g.update(quelle="posten", item=iid, category=None, treffer=len(vals), gesamt=len(vals))
+                    break
+        if any(not r.get("archived") and pat in {fold(p) for p in (r.get("pattern") or "").split("|")} for r in rules.values()):
+            continue  # es gibt schon eine Regel mit diesem Muster; sie hat (noch) nicht gegriffen, der Nutzer pflegt sie selbst
+        out.append(g)
+    out.sort(key=lambda v: (-v["anzahl"], -abs(v["summe"]), v["pattern"]))
+    return out[:limit]
+
+
+def suggest_transfers(bookings: dict[str, dict[str, Any]], accounts: dict[str, dict[str, Any]], days: int = 3) -> list[dict[str, Any]]:
+    """Mögliche Umbuchungen zwischen eigenen Konten (T-107): gleicher Betrag mit Gegenvorzeichen, höchstens `days` Tage auseinander, zwei verschiedene
+    Konten, beide Umsätze weder gesperrt noch schon Umbuchung. Jeder Umsatz gehört zu höchstens einem Paar. Schreibt nichts."""
+    cand = [(i, b) for i, b in bookings.items() if b.get("kind") != "transfer" and not b.get("locked") and not b.get("splits") and b.get("own_account") in accounts]
+    cand.sort(key=lambda x: x[1]["date"])
+    used: set[str] = set()
+    out: list[dict[str, Any]] = []
+    for i, b in cand:
+        if i in used or b["amount"] >= 0:
+            continue
+        d0 = date.fromisoformat(b["date"])
+        best = None
+        for j, c in cand:
+            if j in used or j == i or c["amount"] <= 0 or c["own_account"] == b["own_account"] or abs(c["amount"] + b["amount"]) > 0.004:
+                continue
+            gap = abs((date.fromisoformat(c["date"]) - d0).days)
+            if gap <= days and (best is None or gap < best[0]):
+                best = (gap, j, c)
+        if best:
+            used |= {i, best[1]}
+            out.append({"von": i, "nach": best[1], "betrag": abs(b["amount"]), "datum": b["date"], "von_konto": b["own_account"], "nach_konto": best[2]["own_account"],
+                        "text": (b.get("counterparty") or b.get("purpose") or "")[:40]})
     return out
 
 
@@ -574,6 +1017,18 @@ def plan_import(
             stats["duplikate_text"] += 1
             skip(nb, "bereits vorhanden (gleicher Umsatz, Text anders geschrieben" + (", Konto ergänzt)" if added else ")"))
             continue
+        ntok = text_tokens(nb)
+        similar = max(
+            ((text_overlap(ntok, p["tok"]), p) for p in pool
+             if not p["used"] and compat(p, own) and p["b"]["date"] == nb["date"] and abs(p["b"]["amount"] - nb["amount"]) < 0.005),
+            key=lambda x: x[0], default=(0.0, None))
+        if similar[1] is not None and similar[0] >= SIMILAR_OVERLAP:  # derselbe Umsatz aus einem anderen Format (Export statt Auszug, T-110)
+            similar[1]["used"] = True
+            added = claim(similar[1], own)
+            stats["duplikate"] += 1
+            stats["duplikate_aehnlich"] += 1
+            skip(nb, "bereits vorhanden (gleicher Tag und Betrag, ähnlicher Text" + (", Konto ergänzt)" if added else ")"))
+            continue
         gone_hit = next((v for v in booking_sig_variants(nb) if gone_sigs[v] > 0), None)  # auch Signaturen der Version bis 0.17.0 (T-067)
         if nb["key"] in gone_keys or gone_hit:  # von dir gelöscht: nicht wieder anlegen
             if gone_hit:
@@ -587,7 +1042,6 @@ def plan_import(
             rec.pop("own_account", None)
         d0 = date.fromisoformat(nb["date"])
         # mögliche Dublette: gleicher Betrag, Datum höchstens POSSIBLE_DAYS auseinander, ähnlicher Text. Wird importiert, aber ausgewiesen (T-059).
-        ntok = text_tokens(nb)
         near = [
             (text_overlap(ntok, p["tok"]), p) for p in pool
             if not p["used"] and compat(p, own) and abs(p["b"]["amount"] - nb["amount"]) < 0.005 and abs((date.fromisoformat(p["b"]["date"]) - d0).days) <= POSSIBLE_DAYS
@@ -666,6 +1120,37 @@ def assign_accounts(
     return {"files": [f for f in files.values() if f["anzahl"]], "missing": [f["datei"] for f in files.values() if f["anzahl"] and f["account"] is None]}
 
 
+def plan_balances(
+    statements: Any,
+    files: list[dict[str, Any]],
+    accounts: dict[str, dict[str, Any]],
+    balances: dict[str, dict[str, float]],
+) -> list[dict[str, Any]]:
+    """Kontostände aus den Endsalden der Auszüge (T-106): je Auszug mit Konto und Endsaldo ein Stand zum Enddatum.
+
+    Verbindlichkeiten (`liability`) führen die Schuld als positiven Betrag, daher dreht sich das Vorzeichen. `prev` ist der bisherige Stand am
+    selben Tag (wird überschrieben) oder None. Auszüge ohne Konto setzen nichts. Mehrere Auszüge je Konto liefern je einen Stand;
+    der aktuelle Stand bleibt der mit dem spätesten Datum, weil die Stände nach Datum geführt werden."""
+    acc_of = {f["datei"]: f.get("account") for f in files if f.get("account")}
+    out: list[dict[str, Any]] = []
+    for s in statements if isinstance(statements, list) else []:
+        if not isinstance(s, dict):
+            continue
+        aid = acc_of.get(str(s.get("datei") or ""))
+        end, day = s.get("endsaldo"), s.get("bis")
+        if not aid or aid not in accounts or end is None or not day or not isinstance(end, (int, float)):
+            continue
+        value = round(-end if accounts[aid].get("liability") else end, 2)
+        out.append({"account": aid, "date": day, "value": value, "prev": balances.get(aid, {}).get(day), "datei": s.get("datei")})
+    out.sort(key=lambda x: (x["account"], x["date"]))
+    return out
+
+
+def changed_balances(stands: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Stände aus `plan_balances`, die etwas ändern (T-127): am Tag noch kein Stand vorhanden oder ein anderer Wert."""
+    return [s for s in stands if s.get("prev") is None or abs(float(s["prev"]) - float(s["value"])) > 0.004]
+
+
 def in_account(b: dict[str, Any], account: str | None) -> bool:
     """Gehört der Umsatz zur Kontoauswahl? None = alle, "-" = ohne Konto, sonst Konto-ID (T-081)."""
     if account is None:
@@ -739,7 +1224,7 @@ def reclassify_plan(
 def bank_actuals(bookings: dict[str, dict[str, Any]], items: dict[str, dict[str, Any]]) -> dict[str, float]:
     """Ist je Posten und Monat aus zugeordneten Umsätzen: Ausgabe-Posten positiv als Aufwand, Einnahme-Posten als Eingang."""
     out: dict[str, float] = defaultdict(float)
-    for b in bookings.values():
+    for b in item_view(bookings):  # auch Teile einer Sammelabbuchung mit Posten (T-142)
         iid = b.get("item")
         if not iid or iid not in items:
             continue
@@ -779,7 +1264,9 @@ def month_overview(bookings: dict[str, dict[str, Any]], ym: str, account: str | 
             continue
         sign = -1 if b["amount"] < 0 else 1
         if b["amount"] < 0:
-            v["variable_expense"] -= b["amount"]
+            fixed_part = sum(-a for _, a in item_parts(b) if a < 0)  # Teile einer Sammelabbuchung mit Posten (T-142)
+            v["fixed_expense"] += fixed_part
+            v["variable_expense"] -= b["amount"] + fixed_part
         else:
             v["other_income"] += b["amount"]
         for sh in booking_shares(b):  # aufgeteilte Umsätze zählen je Teil (T-065); die Monatssumme bleibt gleich
@@ -849,7 +1336,7 @@ def variable_expense_by_month(bookings: dict[str, dict[str, Any]]) -> dict[str, 
     out: dict[str, float] = defaultdict(float)
     for b in bookings.values():
         if b.get("kind") != "transfer" and not b.get("item") and b["amount"] < 0:
-            out[b["date"][:7]] += -b["amount"]
+            out[b["date"][:7]] += -b["amount"] - sum(-a for _, a in item_parts(b) if a < 0)  # ohne Teile mit Posten (T-142)
     return {k: round(v, 2) for k, v in sorted(out.items())}
 
 
@@ -884,3 +1371,29 @@ def plan_transfer_posting(
         running[aid] = (b["date"], balance)
         todo.append({"booking": bid, "account": aid, "action": "verbuchen", "date": b["date"], "amount": b["amount"], "balance": balance})
     return todo
+
+
+def item_activity(items: dict[str, dict[str, Any]], categories: dict[str, dict[str, Any]], bks: dict[str, dict[str, Any]], today: date) -> list[str]:
+    """Posten "mit Zuordnung" für die obere Liste im Reiter Posten (T-129), abgeleitet, nichts wird gespeichert.
+
+    Ein Posten gehört dazu, wenn mindestens eines gilt: (1) ein ihm zugeordneter Umsatz liegt in den letzten 12 Monaten (ältere
+    Zuordnungen allein reichen nicht), (2) sein Start liegt im laufenden oder nächsten Monat (aktiv geplant), (3) "Ist automatisch"
+    (am Posten, sonst an der Kategorie). Gilt für archivierte Posten gleich. Aufgeteilte Umsätze zählen nur mit den Teilen, die einen Posten haben (T-142).
+    """
+    try:
+        cutoff = today.replace(year=today.year - 1)
+    except ValueError:  # 29.2.
+        cutoff = today.replace(year=today.year - 1, day=28)
+    cut = cutoff.isoformat()
+    used = {b["item"] for b in item_view(bks) if str(b.get("date", "")) >= cut}
+    this_m = f"{today.year:04d}-{today.month:02d}"
+    ny, nm = (today.year + 1, 1) if today.month == 12 else (today.year, today.month + 1)
+    next_m = f"{ny:04d}-{nm:02d}"
+    out = []
+    for iid, it in items.items():
+        auto = it.get("auto_actual")
+        if auto is None:
+            auto = (categories.get(it.get("category")) or {}).get("auto_actual", False)
+        if iid in used or it.get("start") in (this_m, next_m) or auto:
+            out.append(iid)
+    return out

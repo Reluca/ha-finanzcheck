@@ -11,6 +11,7 @@ Rhythmus-Formen:
 from __future__ import annotations
 
 import calendar
+import re
 from datetime import date, timedelta
 from typing import Any
 
@@ -23,6 +24,22 @@ def parse_ym(ym: str) -> tuple[int, int]:
     if not 1 <= m <= 12:
         raise ValueError(f"Ungültiger Monat: {ym}")
     return y, m
+
+
+def parse_day(value: Any) -> date | None:
+    """Datum aus Text: JJJJ-MM-TT (auch mit Uhrzeit dahinter) oder TT.MM.JJJJ (auch T.M.JJJJ); sonst None (T-140)."""
+    text = str(value or "").strip()
+    m = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ].*)?", text) or None
+    parts = (m.group(1), m.group(2), m.group(3)) if m else None
+    if parts is None:
+        m = re.fullmatch(r"(\d{1,2})\.(\d{1,2})\.(\d{4})", text)
+        parts = (m.group(3), m.group(2), m.group(1)) if m else None
+    if parts is None:
+        return None
+    try:
+        return date(int(parts[0]), int(parts[1]), int(parts[2]))
+    except ValueError:
+        return None
 
 
 def month_index(ym: str) -> int:
@@ -187,3 +204,65 @@ def month_summary(
         d["plan"] = round(d["plan"], 2)
         d["actual"] = round(d["actual"], 2)
     return {"month": ym, "totals": by_dir, "items": rows}
+
+
+def can_be_overdue(item: dict[str, Any]) -> bool:
+    """Kann der Posten überfällig sein? Nur mit Fälligkeitstag (oder Tage-Rhythmus) und höchstens monatlichem Rhythmus (T-119).
+
+    Posten ohne Fälligkeitstag und Rhythmen länger als ein Monat (vierteljährlich, jährlich, Monatsliste) gelten nie als überfällig.
+    """
+    rh = item.get("rhythm") or {}
+    if "days" in rh:
+        return True
+    if not item.get("due_day"):
+        return False
+    if "months" in rh:
+        return len(set(rh["months"])) >= 12
+    return int(rh.get("every", 1)) == 1
+
+
+def _open_kind(item: dict[str, Any], ym: str, today: date) -> tuple[str, int]:
+    """Art des offenen Rests eines Postens im Monat: ("expected" | "overdue" | "missed", Tage seit Fälligkeit)."""
+    cur = today.strftime("%Y-%m")
+    if ym > cur:
+        return "expected", 0
+    due = item_due_date(item, ym)
+    if can_be_overdue(item) and due < today:
+        return "overdue", (today - due).days
+    return ("expected", 0) if ym == cur else ("missed", 0)
+
+
+def month_status(summary: dict[str, Any], items: dict[str, dict[str, Any]], ym: str, today: date) -> dict[str, Any]:
+    """Status je Posten und Aufteilung der Summen für die Monatsansicht (T-119). Reine Anzeige: das Ist selbst bleibt unverändert.
+
+    Status je Zeile: booked (gebucht, Ist deckt den Plan), partial (Ist kleiner als Plan, Rest offen), expected (noch nicht fällig, kein Ist),
+    overdue (Fälligkeitstag vorbei, kein Ist), auto (gilt ab Fälligkeit automatisch als Ist, keine Bankbuchung), missed (vergangener Monat, kein Ist,
+    aber nicht überfällig-fähig). Künftige Monate: alles expected; vergangene Monate: nie expected.
+    Summen je Richtung: booked (Ist von gebucht und teilweise), auto (Ist automatisch), expected/overdue/missed (offener Rest, Plan minus Ist).
+    """
+    rows: dict[str, dict[str, Any]] = {}
+    totals: dict[str, dict[str, float]] = {}
+    counts = {k: 0 for k in ("booked", "partial", "expected", "overdue", "auto", "missed")}
+    for r in summary.get("items", []):
+        item = items.get(r["id"]) or {}
+        plan, actual = float(r["plan"] or 0.0), r.get("actual")
+        t = totals.setdefault(r["direction"], {"booked": 0.0, "auto": 0.0, "expected": 0.0, "overdue": 0.0, "missed": 0.0})
+        rest, kind, days = 0.0, None, 0
+        if actual is not None and (r.get("actual_auto") or r.get("actual_source") == "auto"):
+            status = "auto"
+            t["auto"] += actual
+        elif actual is not None and plan > 0 and actual < plan - 0.005:
+            status, rest = "partial", round(plan - actual, 2)
+            kind, days = _open_kind(item, ym, today)
+            t["booked"] += actual
+        elif actual is not None:
+            status = "booked"
+            t["booked"] += actual
+        else:
+            kind, days = _open_kind(item, ym, today)
+            status, rest = kind, plan
+        if kind:
+            t[kind] += rest
+        counts[status] += 1
+        rows[r["id"]] = {"status": status, "rest": rest, "open_kind": kind, "days": days, "open": status in ("partial", "expected", "overdue", "missed")}
+    return {"month": ym, "rows": rows, "counts": counts, "totals": {d: {k: round(v, 2) for k, v in t.items()} for d, t in totals.items()}}

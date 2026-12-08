@@ -43,6 +43,13 @@ def make_db():
              9: ("finanzcheck:actual_expense_month", "FinanzCheck Ist Ausgaben (Monat)"), 10: ("finanzcheck:plan_income_month", "FinanzCheck Plan Einnahmen (Monat)")}
     metas.update({11: ("finanzcheck:cat_lebensmittel_month", "FinanzCheck Ausgaben: Lebensmittel"),
                   12: ("finanzcheck:cat_baumarkt_und_garten_month", "FinanzCheck Ausgaben: Baumarkt und Garten")})
+    metas.update({13: ("finanzcheck:actual_income_month", "FinanzCheck Ist Einnahmen (Monat)"), 14: ("finanzcheck:accounts_assets", "FinanzCheck Guthaben auf Konten"),
+                  15: ("finanzcheck:accounts_liabilities", "FinanzCheck Schulden")})
+    metas.update({16: ("finanzcheck:budget_lebensmittel_month", "FinanzCheck Budget: Lebensmittel"),
+                  17: ("finanzcheck:budget_baumarkt_und_garten_month", "FinanzCheck Budget: Baumarkt und Garten"),
+                  18: ("finanzcheck:budget_alt_month", "FinanzCheck Budget: Altes Budget"),
+                  19: ("finanzcheck:class_aktien", "FinanzCheck Anlageklasse Aktien"), 20: ("finanzcheck:class_ohne_anlageklasse", "FinanzCheck Anlageklasse Ohne Anlageklasse"),
+                  21: ("finanzcheck:class_anleihen", "FinanzCheck Anlageklasse Anleihen")})
     for i, (sid, name) in metas.items():
         db.execute("INSERT INTO statistics_meta VALUES (?,?,?)", (i, sid, name))
     rows = []
@@ -55,6 +62,15 @@ def make_db():
     for y, m in ((2025, 11), (2026, 10), (2026, 11)):
         rows += [(8, ts(y, m, 1), 1000.0 + m), (10, ts(y, m, 1), 2000.0)]
     rows.append((9, ts(2026, 10, 1), 900.0))
+    rows += [(13, ts(2026, 10, 1), 2100.0)]  # Ist-Einnahmen nur im Oktober (Ist-Saldo nur dort)
+    for d, v in ((28, 120.0), (29, 130.0)):
+        rows += [(14, ts(2026, 11, d), v * 2), (15, ts(2026, 11, d), 300.0)]
+    # Budgets (T-133): Lebensmittel 1000 verfügbar (Oktober 800 ausgegeben, November 750), Baumarkt 200 im November (120 ausgegeben, Budget gilt seit November)
+    # und ein Budget ohne Wert im letzten Monat (nur Juni, veraltet); Anlageklassen (T-134): Aktien 60 %, Ohne 40 %, Anleihen veraltet
+    rows += [(16, ts(2026, 10, 1), 1000.0), (16, ts(2026, 11, 1), 1100.0), (17, ts(2026, 11, 1), 200.0), (18, ts(2026, 6, 1), 50.0)]
+    for d, v in ((28, 100.0), (29, 110.0)):
+        rows += [(19, ts(2026, 11, d), v * 0.6), (20, ts(2026, 11, d), v * 0.4)]
+    rows += [(21, ts(2026, 8, 1), 77.0)]
     for mid, t, val in rows:
         db.execute("INSERT INTO statistics (metadata_id,start_ts,mean,min,max) VALUES (?,?,?,?,?)", (mid, t, val, val, val))
     return db
@@ -124,6 +140,41 @@ class GrafanaSqlTests(unittest.TestCase):
         self.assertEqual(cols, ["metric", "value"])
         self.assertEqual(rows[0], ("Lebensmittel", 1550.0))   # größte zuerst: 800 + 750
         self.assertEqual(rows[1], ("Baumarkt und Garten", 120.0))
+
+    def test_saldo_and_liabilities_panels(self):
+        cols, rows = run(self.db, self.sql["Saldo je Monat (Einnahmen minus Ausgaben)"][0])
+        self.assertEqual(cols, ["time", "metric", "value"])
+        plan = {r[0][:7]: r[2] for r in rows if r[1] == "Saldo Plan"}
+        self.assertEqual(plan, {"2025-11": 2000.0 - 1011.0, "2026-10": 2000.0 - 1010.0, "2026-11": 2000.0 - 1011.0})
+        self.assertEqual([(r[0][:7], r[2]) for r in rows if r[1] == "Saldo Ist"], [("2026-10", 2100.0 - 900.0)])  # nur Monate mit Einnahmen und Ausgaben
+        self.assertEqual([r[0] for r in rows], sorted(r[0] for r in rows))
+        _, rows = run(self.db, self.sql["Guthaben und Schulden"][0])
+        self.assertEqual({r[1] for r in rows}, {"Guthaben auf Konten", "Schulden"})
+        self.assertEqual([r[2] for r in rows if r[1] == "Schulden"], [300.0, 300.0])
+
+    def test_budget_table_and_left(self):
+        cols, rows = run(self.db, self.sql["Budgets: ausgegeben und verbleibend"][0])
+        self.assertEqual(cols, ["Kategorie", "Monat", "Verfügbar", "Ausgegeben", "Verbleibend", "Verbraucht"])
+        by = {r[0]: r for r in rows}
+        self.assertEqual(set(by), {"Lebensmittel", "Baumarkt und Garten"})  # veraltetes Budget fehlt
+        self.assertEqual(by["Lebensmittel"][1:], ("2026-11-01 00:00:00", 1100.0, 750.0, 350.0, 68.0))  # letzter Monat, Übertrag steckt im verfügbaren Betrag
+        self.assertEqual(by["Baumarkt und Garten"][2:5], (200.0, 120.0, 80.0))
+        self.assertEqual([r[0] for r in rows], ["Lebensmittel", "Baumarkt und Garten"])  # höchster Verbrauch zuerst (68 %, 60 %)
+        cols, rows = run(self.db, self.sql["Budget verbleibend je Monat"][0])
+        self.assertEqual(cols, ["time", "metric", "value"])
+        leb = [(r[0][:7], r[2]) for r in rows if r[1] == "Lebensmittel"]
+        self.assertEqual(leb, [("2026-10", 1000.0 - 800.0), ("2026-11", 1100.0 - 750.0)])
+        self.assertEqual([r[2] for r in rows if r[1] == "Altes Budget"], [50.0])  # Monat ohne Ausgaben zählt mit 0 Ausgaben
+        self.assertEqual([r[0] for r in rows], sorted(r[0] for r in rows))
+
+    def test_asset_class_panels(self):
+        cols, rows = run(self.db, self.sql["Aufteilung nach Anlageklasse"][0])
+        self.assertEqual(cols, ["metric", "value"])
+        self.assertEqual({r[0]: round(r[1], 2) for r in rows}, {"Aktien": 66.0, "Ohne Anlageklasse": 44.0})  # letzte Werte, veraltete Klasse fehlt
+        self.assertEqual(rows[0][0], "Aktien")
+        cols, rows = run(self.db, self.sql["Anlageklasse im Zeitverlauf"][0])
+        self.assertEqual({r[1] for r in rows}, {"Aktien", "Ohne Anlageklasse", "Anleihen"})
+        self.assertEqual(cols, ["time", "metric", "value"])
 
     def test_year_comparison_pivot(self):
         cols, rows = run(self.db, self.sql["Ausgaben Plan im Jahresvergleich (je Monat)"][0])

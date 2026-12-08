@@ -18,7 +18,7 @@ from typing import Any
 
 from .bankstatement import assign_unique_keys, booking_key
 
-FIELDS = ("date", "valuta", "amount", "debit", "credit", "sign", "type", "counterparty", "payee", "payer", "purpose", "iban", "account", "bankcode", "status")
+FIELDS = ("date", "valuta", "amount", "debit", "credit", "sign", "type", "counterparty", "payee", "payer", "purpose", "iban", "account", "bankcode", "status", "own_iban", "balance")
 FIELD_LABELS = {
     "date": "Buchungsdatum",
     "valuta": "Wertstellung (optional)",
@@ -35,6 +35,8 @@ FIELD_LABELS = {
     "account": "Kontonummer Gegenseite (ohne IBAN)",
     "bankcode": "Bankleitzahl Gegenseite (ohne IBAN)",
     "status": "Status (vorgemerkt/gebucht)",
+    "own_iban": "Eigene IBAN (Auftragskonto, optional)",
+    "balance": "Saldo nach Buchung (optional)",
 }
 REQUIRED_ANY = ("amount", "debit", "credit")  # mindestens eine davon muss zugeordnet sein
 MAX_PREAMBLE = 40
@@ -60,6 +62,8 @@ ALIASES: dict[str, tuple[str, ...]] = {
     "account": ("kontonummer", "kontonr", "ktonr"),
     "bankcode": ("blz", "bankleitzahl"),
     "status": ("status", "info", "buchungsstatus", "umsatzstatus"),
+    "own_iban": ("ibanauftragskonto", "eigeneiban", "ibanauftraggeberkonto", "kontoiban"),
+    "balance": ("saldonachbuchung", "saldo", "kontostandnachbuchung", "balance", "saldoeur"),
 }
 # Umsätze mit diesem Status sind noch nicht endgültig gebucht und werden nicht importiert (sie ändern sich meist noch)
 PENDING = ("vorgemerkt", "pending", "reserviert", "ausstehend", "nichtgebucht")
@@ -248,6 +252,8 @@ def convert(rows: list[list[str]], header_row: int, fields: dict[str, Any], opti
     problems: list[str] = []
     skipped = 0
     pending = 0
+    balances: list[float | None] = []
+    own: set[str] = set()
     for n, row in enumerate(rows[header_row + 1 :], start=header_row + 2):
         if not any(row):
             continue
@@ -290,7 +296,31 @@ def convert(rows: list[list[str]], header_row: int, fields: dict[str, Any], opti
         }
         b["key"] = booking_key(b)
         out.append(b)
-    return {"bookings": out, "problems": problems, "skipped": skipped, "pending": pending}
+        if "own_iban" in fields:
+            mine = _clean_iban(_cell(row, fields["own_iban"]))
+            if mine:
+                own.add(mine)
+        if "balance" in fields:
+            bal = parse_amount(_cell(row, fields["balance"]))
+            balances.append(None if bal is None else (-bal if invert else bal))
+    res = {"bookings": out, "problems": problems, "skipped": skipped, "pending": pending, "own_iban": next(iter(own)) if len(own) == 1 else None,
+           "own_ibans": len(own)}
+    res.update(_saldo_check(out, balances))
+    return res
+
+
+def _saldo_check(bookings: list[dict[str, Any]], balances: list[float | None]) -> dict[str, Any]:
+    """Saldospalte Zeile für Zeile prüfen (T-110): Stand nach Buchung = Stand davor + Betrag. Die Reihenfolge der Datei (neueste zuerst oder
+    zuletzt) wird erkannt, indem beide ausprobiert werden. Ohne durchgehende Saldospalte: opening/closing/saldo_ok None."""
+    empty = {"opening": None, "closing": None, "saldo_ok": None}
+    if not bookings or len(balances) != len(bookings) or any(b is None for b in balances):
+        return empty
+    pairs = list(zip((b["amount"] for b in bookings), balances))
+    for seq in (pairs, pairs[::-1]):
+        if all(abs(seq[i - 1][1] + seq[i][0] - seq[i][1]) < 0.005 for i in range(1, len(seq))):
+            return {"opening": round(seq[0][1] - seq[0][0], 2), "closing": seq[-1][1], "saldo_ok": True}
+    seq = pairs if bookings[0]["date"] <= bookings[-1]["date"] else pairs[::-1]
+    return {"opening": round(seq[0][1] - seq[0][0], 2), "closing": seq[-1][1], "saldo_ok": False}
 
 
 LISTING_MAX = 300
@@ -334,7 +364,10 @@ def analyse(data: bytes, mapping: dict[str, Any] | None = None, profiles: list[d
         problems.append("Es ist keine Spalte für das Buchungsdatum zugeordnet.")
     if not any(f in fields for f in REQUIRED_ANY):
         problems.append("Es ist keine Spalte für den Betrag (oder Soll/Haben) zugeordnet.")
-    conv = {"bookings": [], "problems": [], "skipped": 0, "pending": 0}
+    for extra in ("own_iban", "balance"):  # Eigene IBAN und Saldo auch bei gemerkten Profilen nutzen (T-110)
+        if extra not in fields and extra in detected and detected[extra] not in fields.values():
+            fields[extra] = detected[extra]
+    conv = {"bookings": [], "problems": [], "skipped": 0, "pending": 0, "own_iban": None, "own_ibans": 0, "opening": None, "closing": None, "saldo_ok": None}
     if not problems:
         conv = convert(rows, hrow, fields, options)
         problems += conv["problems"][:10]
@@ -359,6 +392,11 @@ def analyse(data: bytes, mapping: dict[str, Any] | None = None, profiles: list[d
         "listing": listing(bk),
         "skipped": conv["skipped"],
         "pending": conv["pending"],
+        "own_iban": conv["own_iban"],
+        "own_ibans": conv["own_ibans"],
+        "opening": conv["opening"],
+        "closing": conv["closing"],
+        "saldo_ok": conv["saldo_ok"],
         "von": min((b["date"] for b in bk), default=None),
         "bis": max((b["date"] for b in bk), default=None),
         "summe": round(sum(b["amount"] for b in bk), 2),
@@ -389,9 +427,13 @@ def build_import(
         if not a.get("ok"):
             problems += [f"{name}: {p}" for p in (a.get("problems") or [a.get("error", "nicht lesbar")])]
             continue
-        reports.append({"datei": name, "von": a["von"], "bis": a["bis"], "anzahl": a["count"], "anfangssaldo": None,
-                        "endsaldo": None, "saldo_ok": None, "anschluss_ok": None, "format": "csv"})
-        bookings.extend({**x, "datei": name} for x in a["bookings"])
+        reports.append({"datei": name, "von": a["von"], "bis": a["bis"], "anzahl": a["count"], "anfangssaldo": a.get("opening"),
+                        "endsaldo": a.get("closing"), "saldo_ok": a.get("saldo_ok"), "anschluss_ok": None, "format": "csv", "own_iban": a.get("own_iban")})
+        bookings.extend({**x, "datei": name, "own_iban": a.get("own_iban")} for x in a["bookings"])
+        if a.get("saldo_ok") is False:
+            hinweise.append(f"{name}: Die Saldospalte passt nicht zu den Beträgen (Stand nach Buchung ≠ Stand davor + Betrag). Bitte Datei prüfen.")
+        if a.get("own_ibans", 0) > 1:
+            hinweise.append(f"{name}: enthält Umsätze mehrerer eigener Konten; das Konto muss von Hand gewählt werden")
         if a.get("pending"):
             hinweise.append(f"{name}: {a['pending']} vorgemerkte Umsätze übersprungen (noch nicht endgültig gebucht, beim nächsten Export dabei)")
     assign_unique_keys(bookings)

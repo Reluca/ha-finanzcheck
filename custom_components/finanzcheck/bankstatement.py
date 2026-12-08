@@ -14,10 +14,10 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 
-HEAD = re.compile(r"^(\d{2})\.(\d{2})\. (\d{2})\.(\d{2})\. (.+?) ([\d.]+,\d{2}) ([SH])$")
-BALANCE_OLD = re.compile(r"alter Kontostand vom (\d{2})\.(\d{2})\.(\d{4})")
-BALANCE_NEW = re.compile(r"neuer Kontostand vom (\d{2})\.(\d{2})\.(\d{4}) ([\d.]+,\d{2}) ([SH])")
-AMOUNT_LINE = re.compile(r"^([\d.]+,\d{2}) ([SH])$")
+HEAD = re.compile(r"^(\d{2})\.(\d{2})\.\s+(\d{2})\.(\d{2})\.\s+(.+?)\s+([\d.]+,\d{2})\s+([SH])$")
+BALANCE_OLD = re.compile(r"alter\s+Kontostand\s+vom\s+(\d{2})\.(\d{2})\.(\d{4})")
+BALANCE_NEW = re.compile(r"neuer\s+Kontostand\s+vom\s+(\d{2})\.(\d{2})\.(\d{4})\s+([\d.]+,\d{2})\s+([SH])")
+AMOUNT_LINE = re.compile(r"^([\d.]+,\d{2})\s+([SH])$")
 PAGE_BREAK = re.compile(r"^(Übertrag auf Blatt|Übertrag von Blatt)")
 RULE = re.compile(r"^─{10,}$")
 # Seitenkopf/-fuß des PDFs (gehört nicht zum Verwendungszweck, taucht je nach Leseprogramm an anderer Stelle auf)
@@ -40,6 +40,7 @@ class Statement:
     closing: float = 0.0
     bookings: list[dict[str, Any]] = field(default_factory=list)
     layout: str = ""
+    iban: str = ""  # eigene IBAN aus dem Kopf des Auszugs (leer, wenn nicht lesbar)
 
     def check(self) -> float:
         """Abweichung zwischen Endsaldo und Anfangssaldo + Summe der Buchungen (soll 0 sein)."""
@@ -82,8 +83,26 @@ def booking_key(b: dict[str, Any]) -> str:
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
 
 
+OWN_IBAN = re.compile(r"IBAN:\s*([A-Z]{2}\d{2}(?:\s*[A-Z0-9]{2,4}){3,8})\s+BIC")
+
+
+def _own_iban(text: str, stop: re.Pattern[str]) -> str:
+    """Eigene IBAN aus dem Kopf des Auszugs (vor dem Anfangssaldo), z. B. "IBAN: DE41 7606 ... BIC: ...". Leer, wenn nicht gefunden."""
+    head = text
+    m = stop.search(text)
+    if m:
+        head = text[: m.start()]
+    for hm in OWN_IBAN.finditer(head):
+        compact = re.sub(r"\s+", "", hm.group(1))
+        size = IBAN_LEN.get(compact[:2])
+        if size and len(compact) == size:
+            return compact
+    return ""
+
+
 def parse_statement(text: str) -> Statement:
     st = Statement()
+    st.iban = _own_iban(text, BALANCE_OLD)
     lines = [l.rstrip() for l in text.splitlines()]
     m = re.search(r"Nr\.\s*\n?(\d+)/(\d{4})", text)
     for i, l in enumerate(lines):
@@ -178,6 +197,7 @@ def is_sparkasse(text: str) -> bool:
 
 def parse_sparkasse(text: str) -> Statement:
     st = Statement()
+    st.iban = _own_iban(text, SP_OPEN)
     cur: dict[str, Any] | None = None
     block: list[str] = []
     in_entries = False
@@ -231,10 +251,75 @@ def parse_sparkasse(text: str) -> Statement:
     return st
 
 
+# --- Layout "Umsatzliste" (T-110): Umsatz-Export eines Kontos aus dem Online-Banking (PDF), kein Kontoauszug. Kopf "Filterparameter TT.MM.JJJJ - TT.MM.JJJJ ...",
+# "EUR+921,71(Endsaldo)" und am Ende "EUR+7.796,18(Startsaldo)"; je Umsatz: Gegenseite, IBAN, Zweck, Betrag mit Vorzeichen ("+11,75 EUR"), Datum.
+UL_FILTER = re.compile(r"Filterparameter\s+(\d{2})\.(\d{2})\.(\d{4})\s*-\s*(\d{2})\.(\d{2})\.(\d{4})")
+UL_END = re.compile(r"EUR\s*([+-]?[\d.]+,\d{2})\s*\(Endsaldo\)")
+UL_START = re.compile(r"EUR\s*([+-]?[\d.]+,\d{2})\s*\(Startsaldo\)")
+UL_AMOUNT = re.compile(r"^\s*([+-])([\d.]+,\d{2})\s*EUR\s*$")
+UL_DATE = re.compile(r"^(\d{2})\.(\d{2})\.(\d{4})$")
+UL_IBAN = re.compile(r"^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$")
+UL_NOISE = re.compile(r"^(Filterparameter\b|EUR\s*[+-]?[\d.]+,\d{2}\s*\((End|Start)saldo\)|BIC\s+\S+\s+Datum\b|IBAN\s+\S+\s+Uhrzeit\b|Kontoinhaber\b.*Abgefragt von|Umsätze$|Seite \d+ von \d+|Kundenportale)")
+
+
+def is_umsatzliste(text: str) -> bool:
+    return bool(UL_FILTER.search(text) and UL_END.search(text))
+
+
+def _ul_money(token: str) -> float:
+    return round(float(token.replace(".", "").replace(",", ".")), 2)
+
+
+def parse_umsatzliste(text: str) -> Statement:
+    """Umsatz-Export als PDF lesen. Anfangssaldo = Startsaldo, Endsaldo = Endsaldo des Exports (Stand zum Abruf), Zeitraum aus dem Filter."""
+    st = Statement()
+    mf = UL_FILTER.search(text)
+    if mf:
+        st.opening_date = f"{mf.group(3)}-{mf.group(2)}-{mf.group(1)}"
+        st.closing_date = f"{mf.group(6)}-{mf.group(5)}-{mf.group(4)}"
+    me, ms = UL_END.search(text), UL_START.search(text)
+    if me:
+        st.closing = _ul_money(me.group(1).lstrip("+"))
+        st.closing = -abs(st.closing) if me.group(1).startswith("-") else st.closing
+    if ms:
+        st.opening = _ul_money(ms.group(1).lstrip("+"))
+        st.opening = -abs(st.opening) if ms.group(1).startswith("-") else st.opening
+    mi = re.search(r"^IBAN\s+([A-Z]{2}\d{2}[A-Z0-9]{11,30})\s+Uhrzeit", text, re.M)
+    st.iban = mi.group(1) if mi else ""
+    block: list[str] = []
+    amount: float | None = None
+    for raw in text.splitlines():
+        s = raw.strip()
+        if not s or UL_NOISE.match(s):
+            continue
+        ma = UL_AMOUNT.match(raw)
+        if ma:
+            amount = _ul_money(ma.group(2)) * (-1 if ma.group(1) == "-" else 1)
+            continue
+        md = UL_DATE.match(s)
+        if md and amount is not None:
+            day = f"{md.group(3)}-{md.group(2)}-{md.group(1)}"
+            name = block[0] if block else ""
+            rest = block[1:]
+            iban = rest[0] if rest and UL_IBAN.match(rest[0]) else None
+            if iban:
+                rest = rest[1:]
+            b = {"date": day, "valuta": day, "amount": round(amount, 2), "type": "Umsatz", "counterparty": name,
+                 "purpose": re.sub(r"\s+", " ", " ".join(rest)).strip(), "iban": iban or _iban(rest)}
+            b["key"] = booking_key(b)
+            st.bookings.append(b)
+            block, amount = [], None
+            continue
+        block.append(s)
+    st.bookings.reverse()  # der Export steht absteigend, intern aufsteigend wie bei Auszügen
+    return st
+
+
 # Erkannte Layouts: (Kennung, Anzeigename, Erkennung, Parser). Neue Layouts hier ergänzen (siehe CONTRIBUTING).
 LAYOUTS = (
     ("vr", "VR-Bank", lambda t: bool(BALANCE_OLD.search(t)), parse_statement),
     ("sparkasse", "Sparkasse", is_sparkasse, parse_sparkasse),
+    ("umsatzliste", "Umsatzliste", is_umsatzliste, parse_umsatzliste),
 )
 UNKNOWN_LAYOUT = (
     "Dieses PDF-Layout wird nicht erkannt. PDF-Auszüge sind von Bank zu Bank und sogar zwischen Filialen derselben Bank unterschiedlich "
@@ -276,6 +361,11 @@ def pdf_text(data: bytes) -> str:
     return "\n".join((p.extract_text() or "") for p in reader.pages)
 
 
+def _de(value: float) -> str:
+    """Betrag mit deutschem Dezimalkomma für Hinweistexte."""
+    return f"{value:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
 def build_import(
     files: list[tuple[str, str]],
     existing: dict[str, Any] | None = None,
@@ -283,8 +373,9 @@ def build_import(
 ) -> dict[str, Any]:
     """Auszüge (Name, Text) prüfen und zu einer Importdatei zusammenführen.
 
-    Streng: Jeder Auszug muss auf den Cent aufgehen, mehrere müssen lückenlos aufeinander folgen. Bei Problemen wird
-    nichts zusammengeführt (payload None). Dateien, die gar kein bekanntes Kontoauszug-Layout haben, werden dagegen übersprungen und in `skipped`
+    Streng: Jeder Auszug muss auf den Cent aufgehen (Salden in sich stimmig); sonst wird nichts zusammengeführt (payload None).
+    Eine Lücke in der Kette (Anfangssaldo passt nicht zum Endsaldo des vorherigen Auszugs, vermutlich fehlt ein Auszug) lehnt nicht mehr ab (T-113):
+    sie wird als Hinweis und in `luecken` gemeldet (`anschluss_ok` False), die Auszüge werden importiert. Dateien, die gar kein bekanntes Kontoauszug-Layout haben, werden dagegen übersprungen und in `skipped`
     gemeldet (T-087); die übrigen Dateien laufen normal durch. Sind alle Dateien unlesbar, bleibt es bei der Ablehnung. `last` ({"date", "closing"}) ist der zuletzt importierte Auszug und erzeugt
     nur Hinweise (Lücke bei einem fehlenden Monat). `existing` ist eine noch nicht importierte Importdatei und wird ergänzt.
     """
@@ -294,6 +385,11 @@ def build_import(
     skipped: list[dict[str, str]] = []
     for name, text in files:
         layout, st = parse_any(text)
+        if layout is not None and st.bookings and (not st.opening_date or not st.closing_date):
+            # Layout erkannt, aber ein Saldo fehlt: das ist kein unbekanntes Layout (T-101), sondern ein Lesefehler.
+            fehlt = "Endsaldo" if st.opening_date else "Anfangssaldo"
+            skipped.append({"datei": name, "grund": f"{fehlt} nicht gefunden"})
+            continue
         if layout is None or not st.bookings or not st.opening_date or not st.closing_date:
             skipped.append({"datei": name, "grund": UNKNOWN_LAYOUT_SHORT})
             continue
@@ -303,27 +399,65 @@ def build_import(
         problems += [f"{s['datei']}: {UNKNOWN_LAYOUT}" for s in skipped]
     else:
         hinweise += [f"{s['datei']}: übersprungen ({s['grund']})" for s in skipped]
-    parsed.sort(key=lambda x: x[1].opening_date)
+    parsed.sort(key=lambda x: (x[1].opening_date, x[1].closing_date))
+    # Ketten je Konto (T-104): Zuordnung über die eigene IBAN im Auszug; ohne IBAN über die Salden (Endsaldo = Anfangssaldo des nächsten).
+    chains: list[dict[str, Any]] = []
+    periods: list[tuple[str, Statement]] = []  # Umsatz-Exporte (T-110): beliebiger Zeitraum, kein Anschluss an Auszüge
+    for name, st in parsed:
+        if st.layout == "umsatzliste":
+            periods.append((name, st))
+            continue
+        chain = next((c for c in chains if st.iban and c["iban"] == st.iban), None)
+        if chain is None and not st.iban:
+            chain = next((c for c in chains if abs(c["tail"].closing - st.opening) < 0.005 and c["tail"].closing_date <= st.opening_date), None)
+            if chain is None and len(chains) == 1:  # nur ein Konto bekannt: eine Lücke ist eine Lücke, kein zweites Konto
+                chain = chains[0]
+        if chain is None and st.iban:  # IBAN neu: ohne IBAN gelesene Kette übernehmen, wenn die Salden passen
+            chain = next((c for c in chains if not c["iban"] and abs(c["tail"].closing - st.opening) < 0.005), None)
+            if chain is not None:
+                chain["iban"] = st.iban
+        if chain is None:
+            chain = {"iban": st.iban, "tail": None, "items": []}
+            chains.append(chain)
+        chain["items"].append((name, st))
+        chain["tail"] = st
+    multi = len(chains) > 1
     reports: list[dict[str, Any]] = []
     bookings: list[dict[str, Any]] = []
-    prev: Statement | None = None
-    for name, st in parsed:
+    luecken: list[dict[str, Any]] = []
+    for n, chain in enumerate(chains, 1):
+        label = f" (Konto …{chain['iban'][-10:]})" if chain["iban"] else (f" (Kette {n})" if multi else "")
+        prev: Statement | None = None
+        for name, st in chain["items"]:
+            diff = st.check()
+            ok = abs(diff) < 0.005
+            link = prev is None or abs(prev.closing - st.opening) < 0.005
+            if not ok:
+                problems.append(f"{name}: Saldo weicht um {diff:+.2f} EUR ab")
+            if not link and prev is not None:
+                hinweise.append(f"{name}: Lücke in der Kette{label}: Der Anfangssaldo ({_de(st.opening)}) passt nicht zum Endsaldo ({_de(prev.closing)}) des vorherigen Auszugs "
+                                f"(bis {prev.closing_date}). Vermutlich fehlt ein Auszug zwischen {prev.closing_date} und {st.opening_date}; er lässt sich später nachimportieren.")
+                luecken.append({"datei": name, "konto": chain["iban"] or None, "kette": n if multi else None, "von": prev.closing_date, "bis": st.opening_date,
+                                "endsaldo_vorher": prev.closing, "anfangssaldo": st.opening})
+            if prev is None and last and not multi:
+                if st.opening_date == last.get("date") and abs(last.get("closing", 0) - st.opening) >= 0.005:
+                    hinweise.append(f"{name}: Anfangssaldo passt nicht zum Endsaldo des zuletzt importierten Auszugs ({last['date']})")
+                elif st.opening_date > last.get("date", ""):
+                    hinweise.append(f"{name}: Zwischen dem zuletzt importierten Auszug (bis {last['date']}) und diesem (ab {st.opening_date}) fehlt vermutlich ein Auszug")
+            reports.append({"datei": name, "von": st.opening_date, "bis": st.closing_date, "anzahl": len(st.bookings),
+                            "anfangssaldo": st.opening, "endsaldo": st.closing, "saldo_ok": ok, "anschluss_ok": link, "layout": st.layout,
+                            "own_iban": chain["iban"] or None, "kette": n if multi else None})
+            bookings.extend({**x, "datei": name, "own_iban": chain["iban"] or None} for x in st.bookings)
+            prev = st
+    for name, st in periods:
         diff = st.check()
-        ok = abs(diff) < 0.005
-        chain = prev is None or abs(prev.closing - st.opening) < 0.005
-        if not ok:
+        if abs(diff) >= 0.005:
             problems.append(f"{name}: Saldo weicht um {diff:+.2f} EUR ab")
-        if not chain:
-            problems.append(f"{name}: schließt nicht am vorherigen Auszug an")
-        if prev is None and last:
-            if st.opening_date == last.get("date") and abs(last.get("closing", 0) - st.opening) >= 0.005:
-                hinweise.append(f"{name}: Anfangssaldo passt nicht zum Endsaldo des zuletzt importierten Auszugs ({last['date']})")
-            elif st.opening_date > last.get("date", ""):
-                hinweise.append(f"{name}: Zwischen dem zuletzt importierten Auszug (bis {last['date']}) und diesem (ab {st.opening_date}) fehlt vermutlich ein Auszug")
-        reports.append({"datei": name, "von": st.opening_date, "bis": st.closing_date, "anzahl": len(st.bookings),
-                        "anfangssaldo": st.opening, "endsaldo": st.closing, "saldo_ok": ok, "anschluss_ok": chain, "layout": st.layout})
-        bookings.extend({**x, "datei": name} for x in st.bookings)
-        prev = st
+        reports.append({"datei": name, "von": st.opening_date, "bis": st.closing_date, "anzahl": len(st.bookings), "anfangssaldo": st.opening,
+                        "endsaldo": st.closing, "saldo_ok": abs(diff) < 0.005, "anschluss_ok": None, "layout": st.layout, "format": "pdf",
+                        "own_iban": st.iban or None, "kette": None})
+        bookings.extend({**x, "datei": name, "own_iban": st.iban or None} for x in st.bookings)
+    reports.sort(key=lambda r: (r["von"], r["datei"]))
     assign_unique_keys(bookings)
     payload = None
     if not problems:
@@ -338,4 +472,6 @@ def build_import(
         }
         if skipped:
             payload["skipped_files"] = skipped
-    return {"statements": reports, "problems": problems, "hinweise": hinweise, "skipped": skipped, "new": len(bookings), "payload": payload}
+        if luecken:
+            payload["luecken"] = luecken
+    return {"statements": reports, "problems": problems, "hinweise": hinweise, "skipped": skipped, "luecken": luecken, "new": len(bookings), "payload": payload}

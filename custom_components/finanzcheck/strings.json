@@ -78,6 +78,12 @@
       "accounts_total": {
         "name": "Account balances total"
       },
+      "accounts_assets": {
+        "name": "Account assets"
+      },
+      "accounts_liabilities": {
+        "name": "Liabilities"
+      },
       "net_worth": {
         "name": "Net worth"
       },
@@ -679,8 +685,8 @@
       }
     },
     "set_tax_relevant": {
-      "name": "Mark transaction as tax relevant",
-      "description": "Marks a transaction as tax relevant (or removes the mark).",
+      "name": "Mark transaction as tax relevant (shortcut)",
+      "description": "Shortcut kept from earlier versions: on = tax type \"Other\" set by hand, off = remove the mark (with an assignment: no tax type). Use set_booking_tax for all options.",
       "fields": {
         "id": {
           "name": "Transaction",
@@ -693,12 +699,98 @@
       }
     },
     "export_tax_year": {
-      "name": "Export tax relevant transactions of a year",
-      "description": "Returns all transactions marked tax relevant in a calendar year as CSV text (semicolon).",
+      "name": "Export tax year",
+      "description": "Returns the tax year (expenses with a tax type, booking date in the calendar year) as CSV text (semicolon) or as PDF (Base64), with gross, share and deductible amount per transaction.",
       "fields": {
         "year": {
           "name": "Year",
           "description": "Calendar year"
+        },
+        "format": {
+          "name": "Format",
+          "description": "csv (default) or pdf"
+        }
+      }
+    },
+    "get_tax_report": {
+      "name": "Get tax year report",
+      "description": "Returns the evaluation of a calendar year: totals per tax type, single transactions, hints (unmarked candidates, items without payment this year) and the tax types and assignments. Changes nothing.",
+      "fields": {
+        "year": {
+          "name": "Year",
+          "description": "Calendar year"
+        }
+      }
+    },
+    "save_tax_type": {
+      "name": "Create or rename tax type",
+      "description": "Creates a tax type for the tax year (without id) or renames an existing one. Names must be unique.",
+      "fields": {
+        "id": {
+          "name": "Tax type",
+          "description": "ID of the tax type to rename (empty = create new)"
+        },
+        "name": {
+          "name": "Name",
+          "description": "Name of the tax type"
+        }
+      }
+    },
+    "delete_tax_type": {
+      "name": "Delete tax type",
+      "description": "Deletes a tax type that is no longer used (no assignment, no marked transaction).",
+      "fields": {
+        "id": {
+          "name": "Tax type",
+          "description": "ID of the tax type"
+        }
+      }
+    },
+    "set_tax_link": {
+      "name": "Assign item or category to a tax type",
+      "description": "Marks all transactions of an item or category (also future ones) with a tax type; without a tax type the assignment is removed. A single mark on a transaction has priority.",
+      "fields": {
+        "kind": {
+          "name": "Kind",
+          "description": "item or category"
+        },
+        "target": {
+          "name": "Item or category",
+          "description": "ID of the item or category"
+        },
+        "type": {
+          "name": "Tax type",
+          "description": "ID of the tax type (empty = remove assignment)"
+        },
+        "share": {
+          "name": "Share deductible (%)",
+          "description": "0 to 100, default 100"
+        }
+      }
+    },
+    "set_booking_tax": {
+      "name": "Set tax data of a transaction",
+      "description": "Sets the tax type of a single transaction (mode type), removes it even if an assignment applies (mode off) or returns to the assignment (mode auto). Also the own share deductible and the receipt note. Omitted values stay unchanged.",
+      "fields": {
+        "id": {
+          "name": "Transaction",
+          "description": "ID of the transaction"
+        },
+        "mode": {
+          "name": "Mode",
+          "description": "auto, type or off"
+        },
+        "type": {
+          "name": "Tax type",
+          "description": "ID of the tax type (for mode type)"
+        },
+        "share": {
+          "name": "Share deductible (%)",
+          "description": "0 to 100 only for this transaction; empty = share of the assignment"
+        },
+        "note": {
+          "name": "Receipt note",
+          "description": "Free text, e.g. where the receipt is filed (empty = delete)"
         }
       }
     },
@@ -1166,7 +1258,51 @@
         },
         "parts": {
           "name": "Parts",
-          "description": "List of category (category ID), amount (signed like the transaction) and optional note."
+          "description": "List of category (category ID), amount (signed like the transaction) and optional note, item (fixed item ID) and contract (contract number)."
+        },
+        "collective": {
+          "name": "Collective debit",
+          "description": "Allows the transaction to have a fixed item already; it is replaced by the items of the parts."
+        }
+      }
+    },
+    "get_collective_split": {
+      "name": "Propose collective debit split",
+      "description": "Detects a collective debit (several contract numbers with amounts in the purpose, sum equal to the amount) and returns the proposed parts; changes nothing.",
+      "fields": {
+        "id": {
+          "name": "ID",
+          "description": "ID of the transaction."
+        }
+      }
+    },
+    "end_item_at_contract_end": {
+      "name": "End item at contract end",
+      "description": "Sets the end of a fixed item to the month of its contract end (field contract end). The plan stops after that month; remove the end in the item to undo.",
+      "fields": {
+        "id": {
+          "name": "ID",
+          "description": "ID of the fixed item."
+        }
+      }
+    },
+    "ignore_contract_end": {
+      "name": "Ignore expired contract",
+      "description": "Hides the alert \"contract expired\" for the current contract end of a fixed item. A changed contract end reports again.",
+      "fields": {
+        "id": {
+          "name": "ID",
+          "description": "ID of the fixed item."
+        }
+      }
+    },
+    "set_contract_end_auto": {
+      "name": "End items automatically at contract end",
+      "description": "Switches on or off that fixed items with an expired contract end get their end set automatically (default off).",
+      "fields": {
+        "enabled": {
+          "name": "Enabled",
+          "description": "True: end items automatically at contract end."
         }
       }
     },
@@ -1187,6 +1323,26 @@
         "pattern": {
           "name": "Pattern",
           "description": "Text that must appear in counterparty or purpose."
+        },
+        "pattern_in": {
+          "name": "Search in",
+          "description": "Where the pattern is searched: both (counterparty and purpose, default), counterparty or purpose."
+        },
+        "and_pattern": {
+          "name": "Also contains (AND)",
+          "description": "Optional second text; the rule only applies if the pattern and this text both occur. | separates alternatives."
+        },
+        "and_in": {
+          "name": "Search AND text in",
+          "description": "both, counterparty or purpose (default both)."
+        },
+        "not_pattern": {
+          "name": "Does not contain",
+          "description": "Optional text; the rule does not apply if it occurs. | separates several."
+        },
+        "not_in": {
+          "name": "Search exclusion in",
+          "description": "both, counterparty or purpose (default both)."
         },
         "category": {
           "name": "Category",
@@ -1217,6 +1373,26 @@
         "pattern": {
           "name": "Pattern",
           "description": "Text that must appear in counterparty or purpose."
+        },
+        "pattern_in": {
+          "name": "Search in",
+          "description": "Where the pattern is searched: both (counterparty and purpose, default), counterparty or purpose."
+        },
+        "and_pattern": {
+          "name": "Also contains (AND)",
+          "description": "Optional second text; the rule only applies if the pattern and this text both occur. | separates alternatives."
+        },
+        "and_in": {
+          "name": "Search AND text in",
+          "description": "both, counterparty or purpose (default both)."
+        },
+        "not_pattern": {
+          "name": "Does not contain",
+          "description": "Optional text; the rule does not apply if it occurs. | separates several."
+        },
+        "not_in": {
+          "name": "Search exclusion in",
+          "description": "both, counterparty or purpose (default both)."
         },
         "category": {
           "name": "Category",
@@ -1253,6 +1429,71 @@
     "suggest_rule": {
       "name": "Suggest rule",
       "description": "Suggests a rule for a transaction you assigned by hand (applies to similar transactions of the same counterparty). Changes nothing.",
+      "fields": {
+        "id": {
+          "name": "ID",
+          "description": "ID of the entry."
+        }
+      }
+    },
+    "preview_rule": {
+      "name": "Preview rule",
+      "description": "Shows which transactions a rule (not yet saved) would hit, how many it would change on \"Apply rules again\" and warnings (hits many transactions assigned otherwise, rule never reached). Changes nothing.",
+      "fields": {
+        "id": {
+          "name": "ID",
+          "description": "ID of the rule being edited; leave empty for a new rule."
+        },
+        "pattern": {
+          "name": "Pattern",
+          "description": "Text that must appear. | separates alternatives."
+        },
+        "pattern_in": {
+          "name": "Search in",
+          "description": "both, counterparty or purpose (default both)."
+        },
+        "and_pattern": {
+          "name": "Also contains (AND)",
+          "description": "Optional second text."
+        },
+        "and_in": {
+          "name": "Search AND text in",
+          "description": "both, counterparty or purpose (default both)."
+        },
+        "not_pattern": {
+          "name": "Does not contain",
+          "description": "Optional exclusion text."
+        },
+        "not_in": {
+          "name": "Search exclusion in",
+          "description": "both, counterparty or purpose (default both)."
+        },
+        "sign": {
+          "name": "Direction",
+          "description": "out = expenses, in = income, empty = all."
+        },
+        "category": {
+          "name": "Category",
+          "description": "ID of the category (only shown in the examples)."
+        },
+        "item": {
+          "name": "Item",
+          "description": "ID of the fixed item."
+        },
+        "limit": {
+          "name": "Examples",
+          "description": "Maximum number of example transactions (1 to 25, default 8)."
+        }
+      }
+    },
+    "get_rule_overview": {
+      "name": "Rule overview",
+      "description": "Per active rule: how many transactions match, in how many it is the first matching rule, and which rule or fixed item covers it. A rule with matches but no wins can never apply. Changes nothing.",
+      "fields": {}
+    },
+    "explain_booking": {
+      "name": "Explain assignment",
+      "description": "Explains why a transaction is assigned as it is: own rule (with the text that matched), fixed item (contract number, name or words and amount), default rule or own account. Changes nothing.",
       "fields": {
         "id": {
           "name": "ID",
@@ -1444,6 +1685,28 @@
         "without_account": {
           "name": "Without account",
           "description": "Deliberately import without account assignment when no account is known for files."
+        },
+        "set_balances": {
+          "name": "Set balances",
+          "description": "Also enter the closing balance of each statement as the account balance on the statement date (can be undone with the import)."
+        }
+      }
+    },
+    "import_depot_statements": {
+      "name": "Import securities statements",
+      "description": "Imports purchases, reinvestments and sales from the uploaded securities statements (PDF) in finanzcheck_import/depot_statements.json (dry run by default).",
+      "fields": {
+        "dry_run": {
+          "name": "Dry run",
+          "description": "Only check and report, write nothing."
+        },
+        "delete_file": {
+          "name": "Delete file",
+          "description": "Delete the import file after a successful import."
+        },
+        "create_positions": {
+          "name": "Create positions",
+          "description": "Creates positions for unknown ISINs in the sub-depot (otherwise these entries are skipped)."
         }
       }
     },
@@ -1590,6 +1853,30 @@
           "description": "Only count what would change."
         }
       }
+    },
+    "assign_bookings": {
+      "name": "Assign category to bookings",
+      "description": "Assigns a category to several bookings at once (like a manual assignment: the bookings are locked against rules). Bookings with a split are skipped.",
+      "fields": {
+        "ids": {
+          "name": "Bookings",
+          "description": "List of booking IDs."
+        },
+        "category": {
+          "name": "Category",
+          "description": "Category ID (empty removes the assignment)."
+        }
+      }
+    },
+    "suggest_transfers": {
+      "name": "Suggest transfers",
+      "description": "Finds possible transfers between your own accounts (same amount with opposite sign, a few days apart). Changes nothing.",
+      "fields": {}
+    },
+    "suggest_plans": {
+      "name": "Suggest savings plans",
+      "description": "Finds regular purchases or sales per position (same amount at even intervals) that could be a savings plan. Changes nothing.",
+      "fields": {}
     }
   }
 }

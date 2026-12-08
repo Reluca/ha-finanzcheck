@@ -22,7 +22,7 @@ from homeassistant.helpers.http import KEY_HASS, HomeAssistantView
 from homeassistant.requirements import async_process_requirements
 from homeassistant.util import dt as dt_util
 
-from . import bankstatement, bookings, cryptobak, csvimport, dataexport, paneldata, restore, structured
+from . import bankstatement, bookings, cryptobak, csvimport, dataexport, depotpdf, paneldata, restore, structured
 from .const import DOMAIN, PANEL_VERSION, currency, user_allowed
 
 PANEL_PATH = "finanzcheck"
@@ -135,6 +135,15 @@ async def _ensure_pypdf(hass: HomeAssistant) -> str | None:
     return None
 
 
+def _discard_pending(path: str) -> bool:
+    """Wartende Importdatei verwerfen (T-114): abgebrochene Uploads dürfen nicht in einen späteren Import einfließen. True, wenn eine Datei da war."""
+    try:
+        os.remove(path)
+        return True
+    except FileNotFoundError:
+        return False
+
+
 def _process_upload(files: list[tuple[str, bytes]], path: str, last: dict | None) -> dict:
     """Läuft im Executor: PDFs lesen, streng prüfen, Importdatei schreiben (ergänzt eine vorhandene)."""
     texts = [(name, bankstatement.pdf_text(data)) for name, data in files]
@@ -220,7 +229,7 @@ class UploadView(HomeAssistantView):
             while (part := await reader.next()) is not None:
                 if getattr(part, "filename", None):
                     files.append((part.filename, bytes(await part.read(decode=False))))
-                elif part.name in ("mapping", "preview"):
+                elif part.name in ("mapping", "preview", "replace"):
                     form[part.name] = (await part.text())[:20000]
         except Exception:  # noqa: BLE001
             return self.json({"ok": False, "error": "Der Upload konnte nicht gelesen werden"}, HTTPStatus.BAD_REQUEST)
@@ -231,6 +240,9 @@ class UploadView(HomeAssistantView):
             return self.json({"ok": False, "error": "Bitte entweder nur PDF-Dateien oder nur CSV-Dateien hochladen"}, HTTPStatus.BAD_REQUEST)
         runtime = _runtime(hass)
         path = hass.config.path("finanzcheck_import", "bookings.json")
+        if form.get("replace") == "1":
+            # Ein neuer Upload ersetzt die wartende Importdatei, er ergänzt sie nicht (T-114). Ohne `replace` (z. B. eigene Skripte) wird wie bisher ergänzt.
+            await hass.async_add_executor_job(_discard_pending, path)
         if not any(is_pdf) and structured.is_structured(files):
             try:
                 result = await hass.async_add_executor_job(_process_structured, files, path)
@@ -264,6 +276,80 @@ class UploadView(HomeAssistantView):
         except Exception as err:  # noqa: BLE001
             return self.json({"ok": False, "error": f"PDF konnte nicht gelesen werden ({type(err).__name__})"}, HTTPStatus.UNPROCESSABLE_ENTITY)
         return self.json({"ok": result["written"], **result}, HTTPStatus.OK if result["written"] else HTTPStatus.UNPROCESSABLE_ENTITY)
+
+
+    async def delete(self, request: Any) -> Any:
+        """Wartende Importdatei verwerfen: das Importfenster wurde ohne Import geschlossen (T-114)."""
+        hass: HomeAssistant = request.app[KEY_HASS]
+        if not user_allowed(hass, request.get("hass_user")):
+            return self.json({"ok": False, "error": "Nicht freigegeben"}, HTTPStatus.FORBIDDEN)
+        path = hass.config.path("finanzcheck_import", "bookings.json")
+        removed = await hass.async_add_executor_job(_discard_pending, path)
+        return self.json({"ok": True, "removed": removed})
+
+
+def _process_depot_upload(files: list[tuple[str, bytes]], path: str) -> dict:
+    """Läuft im Executor: Wertpapierabrechnungen (PDF) lesen, streng prüfen, Importdatei schreiben (T-136). Nicht lesbare Dateien werden gemeldet."""
+    texts: list[tuple[str, str]] = []
+    unreadable: list[dict[str, str]] = []
+    for name, data in files:
+        try:
+            texts.append((name, depotpdf.pdf_text(data)))
+        except Exception as err:  # noqa: BLE001 - eine kaputte Datei darf die anderen nicht verhindern
+            unreadable.append({"datei": name, "grund": f"PDF nicht lesbar ({type(err).__name__})"})
+    result = depotpdf.build_import(texts, None)
+    result["skipped"] = unreadable + result["skipped"]
+    payload = result.pop("payload")
+    if payload is not None:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, ensure_ascii=False, indent=1)
+    result["written"] = payload is not None
+    return result
+
+
+class DepotUploadView(HomeAssistantView):
+    """Wertpapierabrechnungen (PDF) hochladen (T-136). Schreibt finanzcheck_import/depot_statements.json; importiert wird danach im Panel."""
+
+    url = "/api/finanzcheck/depot_upload"
+    name = "api:finanzcheck:depot_upload"
+    requires_auth = True
+    max_body_size = 60 * 1024 * 1024
+
+    async def post(self, request: Any) -> Any:
+        hass: HomeAssistant = request.app[KEY_HASS]
+        if not user_allowed(hass, request.get("hass_user")):
+            return self.json({"ok": False, "error": "Nicht freigegeben"}, HTTPStatus.FORBIDDEN)
+        files: list[tuple[str, bytes]] = []
+        try:
+            reader = await request.multipart()
+            while (part := await reader.next()) is not None:
+                if getattr(part, "filename", None):
+                    files.append((part.filename, bytes(await part.read(decode=False))))
+        except Exception:  # noqa: BLE001
+            return self.json({"ok": False, "error": "Der Upload konnte nicht gelesen werden"}, HTTPStatus.BAD_REQUEST)
+        if not files:
+            return self.json({"ok": False, "error": "Keine Datei erhalten"}, HTTPStatus.BAD_REQUEST)
+        if not all(data.startswith(b"%PDF") for _, data in files):
+            return self.json({"ok": False, "error": "Bitte nur PDF-Dateien der Wertpapierabrechnung hochladen"}, HTTPStatus.BAD_REQUEST)
+        path = hass.config.path("finanzcheck_import", "depot_statements.json")
+        await hass.async_add_executor_job(_discard_pending, path)  # ein neuer Upload ersetzt die wartende Datei
+        if (error := await _ensure_pypdf(hass)) is not None:
+            return self.json({"ok": False, "error": error}, HTTPStatus.INTERNAL_SERVER_ERROR)
+        try:
+            result = await hass.async_add_executor_job(_process_depot_upload, files, path)
+        except Exception as err:  # noqa: BLE001
+            return self.json({"ok": False, "error": f"PDF konnte nicht gelesen werden ({type(err).__name__})"}, HTTPStatus.UNPROCESSABLE_ENTITY)
+        return self.json({"ok": result["written"], **result}, HTTPStatus.OK if result["written"] else HTTPStatus.UNPROCESSABLE_ENTITY)
+
+    async def delete(self, request: Any) -> Any:
+        """Wartende Datei verwerfen: das Prüffenster wurde ohne Import geschlossen."""
+        hass: HomeAssistant = request.app[KEY_HASS]
+        if not user_allowed(hass, request.get("hass_user")):
+            return self.json({"ok": False, "error": "Nicht freigegeben"}, HTTPStatus.FORBIDDEN)
+        path = hass.config.path("finanzcheck_import", "depot_statements.json")
+        removed = await hass.async_add_executor_job(_discard_pending, path)
+        return self.json({"ok": True, "removed": removed})
 
 
 class ExportView(HomeAssistantView):
@@ -397,6 +483,7 @@ async def async_register(hass: HomeAssistant) -> None:
         # Eigene Dashboard-Karte (nur JS, keine Daten; die Daten kommen per Admin-Websocket) automatisch auf allen Seiten laden
         frontend.add_extra_js_url(hass, f"{STATIC_URL}/cards.js?v={PANEL_VERSION}")
         hass.http.register_view(UploadView())
+        hass.http.register_view(DepotUploadView())
         hass.http.register_view(ExportView())
         hass.http.register_view(RestoreView())
         hass.data[_FLAG] = True

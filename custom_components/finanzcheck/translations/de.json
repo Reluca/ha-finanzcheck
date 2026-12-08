@@ -78,6 +78,12 @@
       "accounts_total": {
         "name": "Kontostände gesamt"
       },
+      "accounts_assets": {
+        "name": "Guthaben auf Konten"
+      },
+      "accounts_liabilities": {
+        "name": "Schulden"
+      },
       "net_worth": {
         "name": "Vermögen gesamt"
       },
@@ -679,8 +685,8 @@
       }
     },
     "set_tax_relevant": {
-      "name": "Umsatz als steuerrelevant markieren",
-      "description": "Markiert einen Umsatz als steuerrelevant (oder hebt die Markierung auf).",
+      "name": "Umsatz als steuerrelevant markieren (Abkürzung)",
+      "description": "Abkürzung aus früheren Versionen: ein = Steuerart „Sonstiges“ von Hand, aus = Markierung entfernen (bei einer Zuordnung: keine Steuerart). Alle Möglichkeiten bietet set_booking_tax.",
       "fields": {
         "id": {
           "name": "Umsatz",
@@ -693,12 +699,98 @@
       }
     },
     "export_tax_year": {
-      "name": "Steuerrelevante Umsätze eines Jahres exportieren",
-      "description": "Liefert alle steuerrelevant markierten Umsätze eines Kalenderjahres als CSV-Text (Semikolon).",
+      "name": "Steuerjahr exportieren",
+      "description": "Liefert das Steuerjahr (Ausgaben mit Steuerart, Buchungsdatum im Kalenderjahr) als CSV-Text (Semikolon) oder als PDF (Base64), mit Brutto, Anteil und absetzbarem Betrag je Buchung.",
       "fields": {
         "year": {
           "name": "Jahr",
           "description": "Kalenderjahr"
+        },
+        "format": {
+          "name": "Format",
+          "description": "csv (Standard) oder pdf"
+        }
+      }
+    },
+    "get_tax_report": {
+      "name": "Auswertung Steuerjahr abrufen",
+      "description": "Liefert die Auswertung eines Kalenderjahres: Summe je Steuerart, Einzelbuchungen, Hinweise (unmarkierte Kandidaten, Posten ohne Zahlung in diesem Jahr) sowie Steuerarten und Zuordnungen. Ändert nichts.",
+      "fields": {
+        "year": {
+          "name": "Jahr",
+          "description": "Kalenderjahr"
+        }
+      }
+    },
+    "save_tax_type": {
+      "name": "Steuerart anlegen oder umbenennen",
+      "description": "Legt eine Steuerart für das Steuerjahr an (ohne Kennung) oder benennt eine vorhandene um. Namen müssen eindeutig sein.",
+      "fields": {
+        "id": {
+          "name": "Steuerart",
+          "description": "Kennung der umzubenennenden Steuerart (leer = neu anlegen)"
+        },
+        "name": {
+          "name": "Name",
+          "description": "Name der Steuerart"
+        }
+      }
+    },
+    "delete_tax_type": {
+      "name": "Steuerart löschen",
+      "description": "Löscht eine Steuerart, die nirgends mehr verwendet wird (keine Zuordnung, kein markierter Umsatz).",
+      "fields": {
+        "id": {
+          "name": "Steuerart",
+          "description": "Kennung der Steuerart"
+        }
+      }
+    },
+    "set_tax_link": {
+      "name": "Posten oder Kategorie einer Steuerart zuordnen",
+      "description": "Markiert alle Umsätze eines Postens oder einer Kategorie (auch künftige) mit einer Steuerart; ohne Steuerart wird die Zuordnung entfernt. Eine Einzelmarkierung am Umsatz hat Vorrang.",
+      "fields": {
+        "kind": {
+          "name": "Art",
+          "description": "item (Posten) oder category (Kategorie)"
+        },
+        "target": {
+          "name": "Posten oder Kategorie",
+          "description": "Kennung des Postens oder der Kategorie"
+        },
+        "type": {
+          "name": "Steuerart",
+          "description": "Kennung der Steuerart (leer = Zuordnung entfernen)"
+        },
+        "share": {
+          "name": "Anteil absetzbar (%)",
+          "description": "0 bis 100, Standard 100"
+        }
+      }
+    },
+    "set_booking_tax": {
+      "name": "Steuerdaten eines Umsatzes setzen",
+      "description": "Setzt die Steuerart eines einzelnen Umsatzes (Modus type), entfernt sie auch bei zutreffender Zuordnung (Modus off) oder kehrt zur Zuordnung zurück (Modus auto). Außerdem den eigenen Anteil absetzbar und den Beleghinweis. Nicht angegebene Werte bleiben unverändert.",
+      "fields": {
+        "id": {
+          "name": "Umsatz",
+          "description": "Kennung des Umsatzes"
+        },
+        "mode": {
+          "name": "Modus",
+          "description": "auto, type oder off"
+        },
+        "type": {
+          "name": "Steuerart",
+          "description": "Kennung der Steuerart (bei Modus type)"
+        },
+        "share": {
+          "name": "Anteil absetzbar (%)",
+          "description": "0 bis 100 nur für diesen Umsatz; leer = Anteil der Zuordnung"
+        },
+        "note": {
+          "name": "Beleghinweis",
+          "description": "Freitext, z. B. Ablageort des Belegs (leer = löschen)"
         }
       }
     },
@@ -1166,7 +1258,51 @@
         },
         "parts": {
           "name": "Teile",
-          "description": "Liste aus category (Kategorie-Kennung), amount (mit Vorzeichen wie der Umsatz) und optional note."
+          "description": "Liste aus category (Kategorie-Kennung), amount (mit Vorzeichen wie der Umsatz) und optional note, item (Fixposten-Kennung) und contract (Vertragsnummer)."
+        },
+        "collective": {
+          "name": "Sammelabbuchung",
+          "description": "Erlaubt, dass der Umsatz schon einen Fixposten hat; er wird durch die Posten der Teile ersetzt."
+        }
+      }
+    },
+    "get_collective_split": {
+      "name": "Sammelabbuchung: Aufteilung vorschlagen",
+      "description": "Erkennt eine Sammelabbuchung (mehrere Vertragsnummern mit Beträgen im Verwendungszweck, Summe gleich dem Betrag) und liefert die vorgeschlagenen Teile; ändert nichts.",
+      "fields": {
+        "id": {
+          "name": "Kennung",
+          "description": "Kennung des Umsatzes."
+        }
+      }
+    },
+    "end_item_at_contract_end": {
+      "name": "Posten zum Vertragsende beenden",
+      "description": "Setzt das Ende eines Fixpostens auf den Monat seines Vertragsendes (Feld Vertragsende). Danach plant er nicht mehr; zum Rückgängigmachen das Ende im Posten entfernen.",
+      "fields": {
+        "id": {
+          "name": "Kennung",
+          "description": "Kennung des Fixpostens."
+        }
+      }
+    },
+    "ignore_contract_end": {
+      "name": "Abgelaufenen Vertrag ignorieren",
+      "description": "Blendet den Hinweis „Vertrag abgelaufen“ für das jetzige Vertragsende eines Fixpostens aus. Ein geändertes Vertragsende meldet sich wieder.",
+      "fields": {
+        "id": {
+          "name": "Kennung",
+          "description": "Kennung des Fixpostens."
+        }
+      }
+    },
+    "set_contract_end_auto": {
+      "name": "Posten zum Vertragsende automatisch beenden",
+      "description": "Schaltet ein oder aus, dass Fixposten mit abgelaufenem Vertragsende automatisch ein Ende bekommen (Standard aus).",
+      "fields": {
+        "enabled": {
+          "name": "Eingeschaltet",
+          "description": "Wahr: Posten zum Vertragsende automatisch beenden."
         }
       }
     },
@@ -1187,6 +1323,26 @@
         "pattern": {
           "name": "Muster",
           "description": "Text, der in Gegenseite oder Verwendungszweck vorkommen muss."
+        },
+        "pattern_in": {
+          "name": "Suchen in",
+          "description": "Wo das Muster gesucht wird: both (Gegenseite und Verwendungszweck, Standard), counterparty (nur Gegenseite) oder purpose (nur Verwendungszweck)."
+        },
+        "and_pattern": {
+          "name": "Zusätzlich enthält (UND)",
+          "description": "Optionaler zweiter Text; die Regel greift nur, wenn Muster und dieser Text vorkommen. Mit | trennst du Alternativen."
+        },
+        "and_in": {
+          "name": "UND-Text suchen in",
+          "description": "both, counterparty oder purpose (Standard both)."
+        },
+        "not_pattern": {
+          "name": "Enthält nicht",
+          "description": "Optionaler Text; die Regel greift nicht, wenn er vorkommt. Mit | trennst du mehrere."
+        },
+        "not_in": {
+          "name": "Ausschluss suchen in",
+          "description": "both, counterparty oder purpose (Standard both)."
         },
         "category": {
           "name": "Kategorie",
@@ -1217,6 +1373,26 @@
         "pattern": {
           "name": "Muster",
           "description": "Text, der in Gegenseite oder Verwendungszweck vorkommen muss."
+        },
+        "pattern_in": {
+          "name": "Suchen in",
+          "description": "Wo das Muster gesucht wird: both (Gegenseite und Verwendungszweck, Standard), counterparty (nur Gegenseite) oder purpose (nur Verwendungszweck)."
+        },
+        "and_pattern": {
+          "name": "Zusätzlich enthält (UND)",
+          "description": "Optionaler zweiter Text; die Regel greift nur, wenn Muster und dieser Text vorkommen. Mit | trennst du Alternativen."
+        },
+        "and_in": {
+          "name": "UND-Text suchen in",
+          "description": "both, counterparty oder purpose (Standard both)."
+        },
+        "not_pattern": {
+          "name": "Enthält nicht",
+          "description": "Optionaler Text; die Regel greift nicht, wenn er vorkommt. Mit | trennst du mehrere."
+        },
+        "not_in": {
+          "name": "Ausschluss suchen in",
+          "description": "both, counterparty oder purpose (Standard both)."
         },
         "category": {
           "name": "Kategorie",
@@ -1253,6 +1429,71 @@
     "suggest_rule": {
       "name": "Regel vorschlagen",
       "description": "Schlägt zu einem von Hand zugeordneten Umsatz eine Regel für ähnliche Umsätze derselben Gegenseite vor. Ändert nichts.",
+      "fields": {
+        "id": {
+          "name": "Kennung",
+          "description": "Kennung des Eintrags."
+        }
+      }
+    },
+    "preview_rule": {
+      "name": "Regel prüfen",
+      "description": "Zeigt, welche Umsätze eine (noch nicht gespeicherte) Regel treffen würde, wie viele sich bei „Regeln neu anwenden“ ändern und Warnungen (trifft viele anders zugeordnete Umsätze, Regel wird nie erreicht). Ändert nichts.",
+      "fields": {
+        "id": {
+          "name": "Kennung",
+          "description": "Kennung der Regel, die bearbeitet wird; bei einer neuen Regel leer lassen."
+        },
+        "pattern": {
+          "name": "Suchtext",
+          "description": "Text, der vorkommen muss. | trennt Alternativen."
+        },
+        "pattern_in": {
+          "name": "Suchen in",
+          "description": "both, counterparty oder purpose (Standard both)."
+        },
+        "and_pattern": {
+          "name": "Zusätzlich enthält (UND)",
+          "description": "Optionaler zweiter Text."
+        },
+        "and_in": {
+          "name": "UND-Text suchen in",
+          "description": "both, counterparty oder purpose (Standard both)."
+        },
+        "not_pattern": {
+          "name": "Enthält nicht",
+          "description": "Optionaler Ausschlusstext."
+        },
+        "not_in": {
+          "name": "Ausschluss suchen in",
+          "description": "both, counterparty oder purpose (Standard both)."
+        },
+        "sign": {
+          "name": "Richtung",
+          "description": "out = Ausgaben, in = Einnahmen, leer = alle."
+        },
+        "category": {
+          "name": "Kategorie",
+          "description": "Kennung der Kategorie (nur für die Beispiele)."
+        },
+        "item": {
+          "name": "Posten",
+          "description": "Kennung des Fixpostens."
+        },
+        "limit": {
+          "name": "Beispiele",
+          "description": "Höchstzahl der Beispiel-Umsätze (1 bis 25, Standard 8)."
+        }
+      }
+    },
+    "get_rule_overview": {
+      "name": "Regelübersicht",
+      "description": "Je aktiver Regel: wie viele Umsätze passen, bei wie vielen sie die erste passende Regel ist und welche Regel oder welcher Fixposten sie verdeckt. Eine Regel mit Treffern, aber ohne Geltung, kann nie greifen. Ändert nichts.",
+      "fields": {}
+    },
+    "explain_booking": {
+      "name": "Zuordnung erklären",
+      "description": "Erklärt, warum ein Umsatz so zugeordnet ist: eigene Regel (mit dem getroffenen Text), Fixposten (Vertragsnummer, Name oder Wörter und Betrag), Standardregel oder eigenes Konto. Ändert nichts.",
       "fields": {
         "id": {
           "name": "Kennung",
@@ -1444,6 +1685,28 @@
         "without_account": {
           "name": "Ohne Konto",
           "description": "Bewusst ohne Kontozuordnung importieren, wenn für Dateien kein Konto feststeht."
+        },
+        "set_balances": {
+          "name": "Kontostände setzen",
+          "description": "Trägt den Endsaldo jedes Auszugs zusätzlich als Kontostand zum Datum des Auszugs ein (mit dem Import rückgängig zu machen)."
+        }
+      }
+    },
+    "import_depot_statements": {
+      "name": "Wertpapierabrechnungen importieren",
+      "description": "Importiert Käufe, Wiederanlagen und Verkäufe aus den hochgeladenen Wertpapierabrechnungen (PDF) in finanzcheck_import/depot_statements.json (Standard: Probelauf).",
+      "fields": {
+        "dry_run": {
+          "name": "Probelauf",
+          "description": "Nur prüfen und berichten, nichts schreiben."
+        },
+        "delete_file": {
+          "name": "Datei löschen",
+          "description": "Löscht die Importdatei nach erfolgreichem Import."
+        },
+        "create_positions": {
+          "name": "Positionen anlegen",
+          "description": "Legt Positionen für unbekannte ISIN im Unterdepot an (sonst werden diese Buchungen übersprungen)."
         }
       }
     },
@@ -1590,6 +1853,30 @@
           "description": "Nur zählen, was sich ändern würde."
         }
       }
+    },
+    "assign_bookings": {
+      "name": "Kategorie zu Umsätzen zuordnen",
+      "description": "Ordnet mehreren Umsätzen auf einmal eine Kategorie zu (wie eine Handzuordnung: die Umsätze sind gegen Regeln gesperrt). Aufgeteilte Umsätze werden übersprungen.",
+      "fields": {
+        "ids": {
+          "name": "Umsätze",
+          "description": "Liste der Umsatz-IDs."
+        },
+        "category": {
+          "name": "Kategorie",
+          "description": "Kategorie-ID (leer entfernt die Zuordnung)."
+        }
+      }
+    },
+    "suggest_transfers": {
+      "name": "Umbuchungen vorschlagen",
+      "description": "Findet mögliche Umbuchungen zwischen eigenen Konten (gleicher Betrag mit Gegenvorzeichen, wenige Tage auseinander). Ändert nichts.",
+      "fields": {}
+    },
+    "suggest_plans": {
+      "name": "Sparpläne vorschlagen",
+      "description": "Findet regelmäßige Käufe oder Verkäufe je Position (gleicher Betrag in gleichmäßigem Abstand), die ein Sparplan sein könnten. Ändert nichts.",
+      "fields": {}
     }
   }
 }

@@ -27,7 +27,7 @@ const el = new Cls();
 el._hass = { callWS: async (m) => { sent.push(m); return m.type === "finanzcheck/data" ? data : { geaendert: 1, geprueft: 2, report: {}, booked: 0 }; } };
 await el.load();
 let bad = 0;
-for (const tab of ["overview", "month", "bookings", "items", "depot", "accounts", "import", "tools"]) {
+for (const tab of ["overview", "month", "bookings", "tax", "items", "depot", "accounts", "import", "tools"]) {
   el._tab = tab; el.render();
   const html = shadow.innerHTML;
   const problems = ["undefined", "NaN", "[object"].filter((p) => html.includes(p));
@@ -260,7 +260,7 @@ if (anyItem) {  // T-071: Fixposten im Schnellformular wird mitgesendet
   if (emptyPath) {
     const keepData = el._data; el._data = JSON.parse(fs.readFileSync(emptyPath, "utf-8"));
     if (!el._data.onboarding.empty) { bad++; console.log("Leere Daten sind nicht als leer erkannt"); }
-    for (const tab of ["overview", "month", "bookings", "items", "depot", "accounts", "import", "tools"]) {
+    for (const tab of ["overview", "month", "bookings", "tax", "items", "depot", "accounts", "import", "tools"]) {
       el._tab = tab; el.render();
       const hh = shadow.innerHTML;
       const pr = ["undefined", "NaN", "[object"].filter((x) => hh.includes(x));
@@ -541,7 +541,8 @@ if (anyItem) {  // T-071: Fixposten im Schnellformular wird mitgesendet
 let changeFn = null, clicked = false;
 ctx.document.createElement = () => ({ type: "", accept: "", multiple: false, files: [], addEventListener: (_e, fn) => { changeFn = fn; }, click: () => { clicked = true; } });
 const infos = [];
-el.showInfo = (title, html, right) => infos.push([title, html + (right || "")]);
+const closers = [];
+el.showInfo = (title, html, right, _cls, onClose) => { infos.push([title, html + (right || "")]); closers.push([title, onClose]); };
 el.toast = () => {};
 el.call = async (s, d) => ({ dry_run: true, neu: 3, umbuchungen: 1 });
 el._hass.fetchWithAuth = async (url, opt) => ({ json: async () => ({ ok: true, statements: [{ datei: "a.pdf", von: "2026-10-30", bis: "2026-11-27", anzahl: 3, saldo_ok: true, anschluss_ok: true }], hinweise: ["Lücke"], problems: [] }) });
@@ -556,6 +557,29 @@ el._hass.fetchWithAuth = async () => ({ json: async () => ({ ok: false, problems
 await el.uploadFiles([{ name: "a.pdf" }]);
 const rej = infos.find((x) => x[0].startsWith("Kontoauszug abgelehnt"));
 if (!rej || !rej[1].includes("Saldo weicht")) { bad++; console.log("Upload-Ablehnung falsch dargestellt"); }
+// T-114: Upload ersetzt (replace=1), Schließen des Importfensters ohne Import verwirft die wartende Importdatei (DELETE), von Hand abgelegte Datei bleibt
+{
+  const reqs = [];
+  el._hass.fetchWithAuth = async (url, opt) => { reqs.push(opt); return { json: async () => ({ ok: true, statements: [{ datei: "b.pdf", von: "2026-10-30", bis: "2026-11-27", anzahl: 3, saldo_ok: true, anschluss_ok: true }], hinweise: [], problems: [] }) }; };
+  closers.length = 0;
+  await el.uploadFiles([{ name: "b.pdf" }]);
+  if (!reqs[0] || reqs[0].method !== "POST" || !reqs[0].body.parts.some((p) => p[0] === "replace" && p[1] === "1")) { bad++; console.log("T-114: Upload muss replace=1 senden"); }
+  const win = closers.filter((c) => c[0] === "Kontoauszug geprüft").pop();
+  if (!win || typeof win[1] !== "function") { bad++; console.log("T-114: Importfenster hat keine Schließen-Aktion"); }
+  else {
+    await win[1]();
+    if (reqs.filter((r) => r.method === "DELETE").length !== 1) { bad++; console.log("T-114: Schließen muss die wartende Importdatei verwerfen (DELETE)"); }
+    await win[1]();
+    if (reqs.filter((r) => r.method === "DELETE").length !== 1) { bad++; console.log("T-114: Verwerfen darf nur einmal gesendet werden"); }
+  }
+  reqs.length = 0; closers.length = 0;
+  await el.do_bimport_dry();  // Probelauf einer von Hand abgelegten Importdatei: Schließen löscht sie nicht
+  const manual = closers.filter((c) => c[0] === "Kontoauszug geprüft").pop();
+  if (manual && manual[1]) await manual[1]();
+  if (reqs.some((r) => r.method === "DELETE")) { bad++; console.log("T-114: von Hand abgelegte Importdatei darf nicht verworfen werden"); }
+}
+// T-113: Lücke in der Kette erscheint als Hinweis im Ergebnis des Imports
+if (!el.gapsHtml([{ datei: "mar.pdf", von: "2026-01-30", bis: "2026-02-27" }]).includes("Lücke zwischen 30.01.2026 und 27.02.2026") || el.gapsHtml([]) !== "") { bad++; console.log("T-113: Lückenhinweis falsch"); }
 // CSV-Upload: Vorschau mit Spaltenzuordnung, Neu prüfen, Importdatei erstellen; gemischte Auswahl wird abgelehnt
 const toasts = [];
 el.toast = (m, isErr) => toasts.push([m, !!isErr]);
@@ -576,6 +600,7 @@ await el.do_csv_go();
 const sentMap = JSON.parse(bodies[bodies.length - 1].find((p) => p[0] === "mapping")[1]);
 if (JSON.stringify(sentMap) !== JSON.stringify({ fields: { date: 0, amount: 1, purpose: [2, 2] }, options: { date_order: "mdy", invert: true } })) { bad++; console.log("CSV: Zuordnung falsch gesendet", JSON.stringify(sentMap)); }
 if (bodies[bodies.length - 1].some((p) => p[0] === "preview")) { bad++; console.log("CSV: Import darf keine Vorschau sein"); }
+if (!bodies.every((b) => b.some((p) => p[0] === "replace" && p[1] === "1"))) { bad++; console.log("T-114: CSV-Uploads müssen replace=1 senden"); }
 const csvDone = infos.filter((x) => x[0] === "Kontoauszug geprüft").pop();
 if (!csvDone || !csvDone[1].includes("nicht geprüft")) { bad++; console.log("CSV-Ergebnis zeigt Saldo nicht als 'nicht geprüft'"); }
 await el.uploadFiles([{ name: "a.pdf" }, { name: "b.csv" }]);
@@ -599,7 +624,9 @@ if (!shadow.innerHTML.includes("Vormonat") || !shadow.innerHTML.includes("Nächs
 // Dashboard-Vorlage: echte Entitäts-IDs über den translation_key, Statistik-IDs, Gerüst
 el._hass = { ...el._hass, entities: { "sensor.fc_nw": { platform: "finanzcheck", translation_key: "net_worth" }, "sensor.fremd": { platform: "other", translation_key: "plan_income" } } };
 const dy = el.dashboardYaml();
-for (const must of ["entity: sensor.fc_nw", "entity: sensor.finanzcheck_plan_income", "entity: finanzcheck:net_worth", "entity: finanzcheck:actual_expense_month", "type: custom:finanzcheck-month-card", "type: statistics-graph", "views:"]) {
+for (const must of ["entity: sensor.fc_nw", "entity: sensor.finanzcheck_plan_income", "entity: finanzcheck:net_worth", "entity: finanzcheck:actual_expense_month", "type: custom:finanzcheck-month-card", "type: statistics-graph", "views:",
+  "type: conditional", "condition: numeric_state", "entity: sensor.finanzcheck_budget_over_count", "entity: sensor.finanzcheck_budget_warn_count", "entity: sensor.finanzcheck_item_alert_count", "entity: sensor.finanzcheck_price_alert_count",
+  "entity: sensor.finanzcheck_accounts_liabilities", "entity: finanzcheck:accounts_assets", "entity: finanzcheck:accounts_liabilities", "entity: finanzcheck:plan_income_month"]) {
   if (!dy.yaml.includes(must)) { bad++; console.log("Dashboard-Vorlage ohne:", must); }
 }
 if (dy.missing.includes("net_worth") || !dy.missing.includes("plan_income")) { bad++; console.log("Dashboard-Vorlage: fehlende Entitäten falsch erkannt:", dy.missing.join(",")); }

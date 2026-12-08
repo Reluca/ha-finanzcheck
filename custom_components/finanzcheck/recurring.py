@@ -11,7 +11,7 @@ from datetime import date, timedelta
 from typing import Any
 
 from . import rhythm
-from .bookings import fold, match_item, text_of
+from .bookings import fold, item_view, match_item, text_of
 
 AMOUNT_TOLERANCE = 0.075  # Betrag darf um 7,5 % vom mittleren Betrag abweichen
 # Rhythmus -> (Monate, erlaubte Abstände in Tagen, mindestens Vorkommen, höchstens Tage seit dem letzten)
@@ -95,14 +95,44 @@ def detect(bookings: dict[str, dict[str, Any]], rules: dict[str, dict[str, Any]]
     return out
 
 
+def contract_end_of(item: dict[str, Any]) -> date | None:
+    """Vertragsende des Postens (Feld `contract_end` im Zusatz) als Datum; Formate JJJJ-MM-TT und TT.MM.JJJJ, sonst None (T-140)."""
+    return rhythm.parse_day((item.get("extra") or {}).get("contract_end"))
+
+
+def expired_contract(item: dict[str, Any], today: date) -> date | None:
+    """Vertragsende, wenn der Vertrag abgelaufen ist und der Posten noch weiterplant (T-140): Vertragsende liegt vor heute, der Posten ist nicht
+    archiviert, hat einen Rhythmus, kein Ende (`end`), das Ende läge nicht vor dem Start und der Hinweis wurde für dieses Vertragsende nicht
+    ignoriert (`extra.contract_end_ignored`). Sonst None."""
+    end = contract_end_of(item)
+    if end is None or end >= today or item.get("archived") or item.get("end") or not item.get("rhythm"):
+        return None
+    if item.get("start") and end.strftime("%Y-%m") < item["start"]:
+        return None
+    if (item.get("extra") or {}).get("contract_end_ignored") == end.isoformat():
+        return None
+    return end
+
+
+def expired_contracts(items: dict[str, dict[str, Any]], today: date) -> list[dict[str, Any]]:
+    """Hinweise "Vertrag abgelaufen" für alle Posten (T-140): item, name, contract_end (JJJJ-MM-TT), end_month (JJJJ-MM, wird zum Ende des Postens)."""
+    out = []
+    for iid, it in items.items():
+        end = expired_contract(it, today)
+        if end is not None:
+            out.append({"kind": "contract_expired", "item": iid, "name": it.get("name"), "contract_end": end.isoformat(), "end_month": end.strftime("%Y-%m")})
+    out.sort(key=lambda a: (a["contract_end"], str(a.get("name"))))
+    return out
+
+
 def alerts(items: dict[str, dict[str, Any]], bookings: dict[str, dict[str, Any]], today: date, change_pct: float = 5.0, grace_days: int = 7) -> list[dict[str, Any]]:
     """Hinweise zu Fixposten (T-018): `amount_changed` (letzter gebuchter Betrag weicht um mehr als `change_pct` % vom Plan ab) und `missing`
     (im Vormonat fällig, aber nichts gebucht, und die Frist plus `grace_days` ist verstrichen), `notice` (Kündigungsfrist des Vertrags endet in höchstens
     30 Tagen; Felder `contract_end`, `notice_days` im `extra` des Postens) und `unexpected` (Umsatz mit dem Posten in einem Monat, in dem er nicht fällig
-    ist). Nur aktive Posten, nur Bank-Umsätze."""
+    ist) und `contract_expired` (Vertragsende liegt in der Vergangenheit, der Posten hat kein Ende, T-140). Nur aktive Posten, nur Bank-Umsätze."""
     by_item: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for b in bookings.values():
-        if b.get("item") and b.get("kind") != "transfer" and b.get("source") == "bank":
+    for b in item_view(bookings):  # auch Teile einer Sammelabbuchung mit Posten (T-142)
+        if b.get("kind") != "transfer" and b.get("source") == "bank":
             by_item[b["item"]].append(b)
     out: list[dict[str, Any]] = []
     this_ym = today.strftime("%Y-%m")
@@ -133,16 +163,17 @@ def alerts(items: dict[str, dict[str, Any]], bookings: dict[str, dict[str, Any]]
                 out.append({"kind": "missing", "item": iid, "name": it.get("name"), "month": prev_ym, "due": deadline.isoformat(), "planned": round(rhythm.amount_for(it, prev_ym) or 0, 2)})
         # Vertragsende und Kündigungsfrist (T-035): Hinweis, wenn die Kündigungsfrist in 30 Tagen endet oder gerade verstrichen ist
         ex = it.get("extra") or {}
+        end = contract_end_of(it)
         try:
-            end = date.fromisoformat(str(ex.get("contract_end") or ""))
             notice = int(ex.get("notice_days") or 0)
-        except ValueError:
-            end = None
+        except (TypeError, ValueError):
+            notice = 0
         if end and end >= today:
             deadline = end - timedelta(days=notice)
             left = (deadline - today).days
             if left <= 30:
                 out.append({"kind": "notice", "item": iid, "name": it.get("name"), "contract_end": end.isoformat(), "deadline": deadline.isoformat(), "days_left": left})
+    out.extend(expired_contracts({k: v for k, v in items.items() if v.get("rhythm")}, today))  # Vertrag abgelaufen, Posten plant weiter (T-140)
     # Unerwartete Zahlung (T-018): Umsatz mit Fixposten in einem Monat, in dem der Posten laut Rhythmus nicht fällig ist (letzte 45 Tage)
     for iid, bl in by_item.items():
         it = items.get(iid)

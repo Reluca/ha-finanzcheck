@@ -2,8 +2,8 @@
 
 English: [GRAFANA.en.md](GRAFANA.en.md)
 
-Das Grafana-Dashboard „FinanzCheck – Vermögen & Haushalt“ zeigt Vermögensverlauf, Depot je Inhaber und Depot, Plan gegen Ist, Ausgaben nach Kategorie und
-Jahresvergleich. Es liest die **Langzeitstatistik** der Integration (`finanzcheck:*`) **direkt aus der Datenbank von Home Assistant**. Es ist ein Extra für
+Das Grafana-Dashboard „FinanzCheck – Vermögen & Haushalt“ zeigt Vermögensverlauf, **Guthaben und Schulden getrennt**, Depot je Inhaber und Depot, Plan gegen Ist,
+**Saldo je Monat (Einnahmen minus Ausgaben)**, **Budgets (ausgegeben und verbleibend)**, **Aufteilung nach Anlageklasse**, Ausgaben nach Kategorie und Jahresvergleich. Es liest die **Langzeitstatistik** der Integration (`finanzcheck:*`) **direkt aus der Datenbank von Home Assistant**. Es ist ein Extra für
 Fortgeschrittene; das Panel und das HA-Dashboard ([DASHBOARD.md](DASHBOARD.md)) brauchen es nicht.
 
 ## Voraussetzungen
@@ -31,6 +31,13 @@ Fortgeschrittene; das Panel und das HA-Dashboard ([DASHBOARD.md](DASHBOARD.md)) 
    (oder wie bei dir eingestellt), User und Passwort wie oben → *Save & test* muss „Database Connection OK“ melden.
 3. **Dashboard importieren:** Grafana → Dashboards → New → **Import** → die JSON-Datei hochladen. Im Feld **MariaDB** die Datenquelle aus Schritt 2 auswählen → Import.
 4. Zeitbereich oben rechts passend wählen (zum Beispiel „Letzte 12 Monate“).
+
+## Was das Dashboard zeigt und was fehlt
+Neu in dieser Fassung: **Guthaben und Schulden** (getrennt, Schulden rot) und **Saldo je Monat** (Plan, und Ist für Monate mit erfassten Einnahmen und Ausgaben). Die Reihen für Guthaben und Schulden gibt es ab Version 0.19.0; für ältere Zeiträume einmal im Panel **Statistik neu aufbauen**. Dabei ändert sich auch der Verlauf **Kontostände gesamt** und **Vermögen gesamt**, wenn du Schulden eingetragen hast: Sie werden jetzt abgezogen (früher fälschlich addiert).
+
+Ab Version 0.19.0 (Dashboard-Version 7) kommen dazu: **Budgets: ausgegeben und verbleibend** (Tabelle mit dem letzten Monat im gewählten Zeitraum: verfügbar inklusive Übertrag, ausgegeben, verbleibend, Prozent verbraucht; daneben **Budget verbleibend je Monat**, unter 0 ist das Budget überschritten) und **Aufteilung nach Anlageklasse** (Kreisdiagramm der letzten Werte und gestapelter Verlauf). Dafür gibt es die neuen Reihen `finanzcheck:budget_<kategorie>_month` und `finanzcheck:class_<anlageklasse>`; für ältere Zeiträume einmal im Panel **Statistik neu aufbauen**. Eine Kategorie ohne Anlageklasse erscheint als „Ohne Anlageklasse“. Die Tafeln erscheinen erst, wenn Budgets (Reiter Posten, Budgets) bzw. Anlageklassen an den Positionen eingetragen sind.
+
+Bewusst **nicht** enthalten: Renditen (IZF/TWR) und Jahresanalyse.
 
 ## Weitere Reihen
 Neben den Reihen des Dashboards gibt es weitere Statistik-IDs (Konten je Konto, Depot je Inhaber, laufende Ausgaben je Monat). Eine vollständige Liste steht in [API.md](API.md). Eigene Panels lassen sich mit denselben SQL-Abfragen anlegen (Tabellen `statistics_meta` und `statistics`, Filter `statistic_id LIKE 'finanzcheck:%'`). Die Sensoren der Budget- und Hinweiszähler (`budget_over_count` u. a.) sind **keine** Statistik-Reihen; sie stehen im normalen Zustandsverlauf von Home Assistant.

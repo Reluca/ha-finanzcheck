@@ -62,15 +62,50 @@ def stat(title: str, stat_id: str, x: int, desc: str, color_mode: str = "value",
                   "graphMode": "area", "textMode": "value", "justifyMode": "auto"})
 
 
-def ts(title: str, x: int, y: int, w: int, sql: str, desc: str = "", stacked: bool = False, bars: bool = False, time_from: str | None = None) -> dict:
+def colors(**by_name: str) -> list[dict]:
+    """Feste Farben je Reihe (Name wie in der Legende), z. B. Schulden rot, Guthaben grün."""
+    return [{"matcher": {"id": "byName", "options": n}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": c}}]} for n, c in by_name.items()]
+
+
+def ts(title: str, x: int, y: int, w: int, sql: str, desc: str = "", stacked: bool = False, bars: bool = False, time_from: str | None = None,
+       overrides: list[dict] | None = None) -> dict:
     custom = {"drawStyle": "bars" if bars else "line", "lineWidth": 2, "fillOpacity": 25 if (stacked or bars) else 10, "showPoints": "never",
               "stacking": {"mode": "normal" if stacked else "none", "group": "A"}, "spanNulls": True}
-    fc = {"defaults": {"unit": "currencyEUR", "decimals": 0, "custom": custom}, "overrides": []}
+    fc = {"defaults": {"unit": "currencyEUR", "decimals": 0, "custom": custom}, "overrides": overrides or []}
     p = panel("timeseries", title, x, y, w, 9, [target(sql)], desc, fc,
               {"legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull"]}, "tooltip": {"mode": "multi", "sort": "desc"}})
     if time_from:
         p["timeFrom"] = time_from
     return p
+
+
+def _saldo(kind: str, label: str) -> str:
+    inc, exp = f"finanzcheck:{kind}_income_month", f"finanzcheck:{kind}_expense_month"
+    return (f"SELECT FROM_UNIXTIME(s.start_ts) AS time, '{label}' AS metric,\n"
+            f"  SUM(CASE WHEN m.statistic_id = '{inc}' THEN s.mean ELSE -s.mean END) AS value\n"
+            f"{FROM}\nWHERE m.statistic_id IN ('{inc}','{exp}')\n  AND $__unixEpochFilter(s.start_ts)\n"
+            f"GROUP BY s.start_ts\nHAVING COUNT(DISTINCT m.statistic_id) = 2")
+
+
+BUDGET_JOIN = ("LEFT JOIN statistics_meta mc ON mc.statistic_id = REPLACE(m.statistic_id, 'finanzcheck:budget_', 'finanzcheck:cat_')\n"
+               "LEFT JOIN statistics c ON c.metadata_id = mc.id AND c.start_ts = s.start_ts")
+FRESH_MONTH = "AND s.start_ts >= $__unixEpochTo() - 3024000"  # Monatsreihen: nur Budgets, die im letzten Monat noch geführt wurden (35 Tage)
+
+# Budgets (T-133): verfügbar = finanzcheck:budget_<kategorie>_month, ausgegeben = finanzcheck:cat_<kategorie>_month (gleicher Namensteil)
+BUDGET_TABLE_SQL = ("SELECT REPLACE(m.name, 'FinanzCheck Budget: ', '') AS Kategorie, FROM_UNIXTIME(s.start_ts) AS Monat, s.mean AS Verfügbar,\n"
+                    "  COALESCE(c.mean, 0) AS Ausgegeben, s.mean - COALESCE(c.mean, 0) AS Verbleibend,\n"
+                    "  ROUND(COALESCE(c.mean, 0) / s.mean * 100, 0) AS Verbraucht\n"
+                    f"{FROM}\n{BUDGET_JOIN}\n"
+                    f"WHERE m.statistic_id REGEXP '^finanzcheck:budget_'\n  {LAST}\n  {FRESH_MONTH}\n  AND s.mean > 0\nORDER BY Verbraucht DESC")
+BUDGET_LEFT_SQL = ("SELECT FROM_UNIXTIME(s.start_ts) AS time, REPLACE(m.name, 'FinanzCheck Budget: ', '') AS metric,\n"
+                   "  s.mean - COALESCE(c.mean, 0) AS value\n"
+                   f"{FROM}\n{BUDGET_JOIN}\n"
+                   "WHERE m.statistic_id REGEXP '^finanzcheck:budget_'\n  AND $__unixEpochFilter(s.start_ts)\nORDER BY s.start_ts ASC")
+CLASS_PIE_SQL = (f"SELECT REPLACE(m.name, 'FinanzCheck Anlageklasse ', '') AS metric, s.mean AS value\n{FROM}\n"
+                 f"WHERE m.statistic_id REGEXP '^finanzcheck:class_'\n  {LAST}\n  {FRESH}\n  AND s.mean > 0\nORDER BY value DESC")
+
+
+SALDO_SQL = _saldo("plan", "Saldo Plan") + "\nUNION ALL\n" + _saldo("actual", "Saldo Ist") + "\nORDER BY time ASC"
 
 
 def build() -> dict:
@@ -108,6 +143,12 @@ def build() -> dict:
               fc={"defaults": {"unit": "currencyEUR", "decimals": 2}, "overrides": [{"matcher": {"id": "byName", "options": "Stand"}, "properties": [{"id": "unit", "value": "dateTimeAsLocal"}]}]},
               options={"showHeader": True, "footer": {"show": True, "reducer": ["sum"], "fields": ["Wert"]}}),
 
+        ts("Guthaben und Schulden", 0, 40, 12, series_sql("m.statistic_id IN ('finanzcheck:accounts_assets','finanzcheck:accounts_liabilities')"),
+           "Guthaben auf Konten und Schulden (Konten mit Verbindlichkeit) getrennt, beides als positiver Betrag. Das Vermögen gesamt zieht die Schulden ab. "
+           "Die Reihen gibt es ab Version 0.19.5; ältere Werte entstehen mit „Statistik neu aufbauen“.", overrides=colors(**{"Guthaben auf Konten": "green", "Schulden": "red"})),
+        ts("Saldo je Monat (Einnahmen minus Ausgaben)", 12, 40, 12, SALDO_SQL,
+           "Plan: geplante Einnahmen minus geplante Ausgaben je Monat. Ist: nur für Monate, in denen Ist-Beträge für Einnahmen und Ausgaben erfasst sind. "
+           "Sparen und Vorsorge zählen nicht als Ausgaben.", bars=True, time_from="13M", overrides=colors(**{"Saldo Plan": "blue", "Saldo Ist": "orange"})),
         ts("Wofür geht das Geld pro Monat? (nach Kategorie)", 0, 49, 16, cat_sql("m.statistic_id REGEXP '^finanzcheck:cat_'"),
            "Alle Abgänge vom Konto je Kategorie (Fixposten und laufende Ausgaben, ohne Umbuchungen auf eigene Konten; Erstattungen mindern). "
            "Bank-Umsätze werden über Posten oder Regeln einer Kategorie zugeordnet.", stacked=True, bars=True, time_from="13M"),
@@ -122,6 +163,23 @@ def build() -> dict:
            "Gerechnet ab dem Startdatum der Gewinnrechnung: offen (Depotwert minus Einstand), realisiert (Verkäufe) und die Summe. Davor ist der Wert 0. „Seit Kauf“ addiert dazu den manuell eingetragenen historischen Gewinn/Verlust je Position."),
         ts("Gewinne/Verluste je Depot (seit Kauf)", 12, 67, 12, series_sql("m.statistic_id REGEXP '^finanzcheck:depotgainall_'"),
            "Je Depot: offen (Depotwert minus Einstand) plus realisiert plus der manuell eingetragene historische Gewinn/Verlust. Die Kurve beginnt am Startdatum der Gewinnrechnung."),
+        panel("table", "Budgets: ausgegeben und verbleibend", 0, 76, 12, 9, [target(BUDGET_TABLE_SQL, "table")],
+              "Je Kategorie mit Budget der letzte Monat im gewählten Zeitraum: verfügbar (Budget plus Übertrag), ausgegeben, verbleibend (negativ = überschritten) und Prozent verbraucht. "
+              "Aus den Reihen budget_<Kategorie>_month (ab Version 0.19.0, „Statistik neu aufbauen“) und cat_<Kategorie>_month.",
+              fc={"defaults": {"unit": "currencyEUR", "decimals": 0}, "overrides": [
+                  {"matcher": {"id": "byName", "options": "Monat"}, "properties": [{"id": "unit", "value": "dateTimeAsLocal"}]},
+                  {"matcher": {"id": "byName", "options": "Verbraucht"}, "properties": [{"id": "unit", "value": "percent"}, {"id": "custom.cellOptions", "value": {"type": "color-text"}},
+                   {"id": "thresholds", "value": {"mode": "absolute", "steps": [{"color": "green", "value": None}, {"color": "orange", "value": 80}, {"color": "red", "value": 100.01}]}},
+                   {"id": "color", "value": {"mode": "thresholds"}}]}]},
+              options={"showHeader": True}),
+        ts("Budget verbleibend je Monat", 12, 76, 12, BUDGET_LEFT_SQL,
+           "Verfügbares Budget minus Ausgaben je Kategorie und Monat; unter 0 ist das Budget überschritten. Monate ohne Ausgaben zählen mit 0 Ausgaben.", bars=True, time_from="13M"),
+        panel("piechart", "Aufteilung nach Anlageklasse", 0, 85, 8, 9, [target(CLASS_PIE_SQL, "table")],
+              "Aktueller Depotwert je Anlageklasse (Feld „Anlageklasse“ der Position, leer = „Ohne Anlageklasse“). Reihen class_<Anlageklasse> ab Version 0.19.0, „Statistik neu aufbauen“.",
+              options={"pieType": "donut", "legend": {"displayMode": "table", "placement": "right", "values": ["value", "percent"]},
+                       "reduceOptions": {"values": True, "calcs": [], "fields": "/^value$/"}, "tooltip": {"mode": "single"}}),
+        ts("Anlageklasse im Zeitverlauf", 8, 85, 16, rx("^finanzcheck:class_").replace("REPLACE(m.name, 'FinanzCheck ', '')", "REPLACE(m.name, 'FinanzCheck Anlageklasse ', '')"),
+           "Depotwert je Anlageklasse über die Zeit, gestapelt (die Summe ist der Depotwert).", stacked=True),
         panel("table", "Ausgaben Plan im Jahresvergleich (je Monat)", 0, 58, 24, 9,
               [target("SELECT DATE_FORMAT(FROM_UNIXTIME(s.start_ts), '%m') AS Monat,\n"
                       "  SUM(CASE WHEN YEAR(FROM_UNIXTIME(s.start_ts)) = YEAR(FROM_UNIXTIME($__unixEpochTo())) - 2 THEN s.mean END) AS Vorvorjahr,\n"
@@ -139,7 +197,7 @@ def build() -> dict:
         "__requires": [{"type": "grafana", "id": "grafana", "name": "Grafana", "version": "9.0.0"},
                        {"type": "datasource", "id": "mysql", "name": "MySQL", "version": "1.0.0"}],
         "title": "FinanzCheck – Vermögen & Haushalt", "uid": "finanzcheck-vermoegen",
-        "tags": ["finanzcheck", "home-assistant", "privat"], "timezone": "browser", "schemaVersion": 39, "version": 5,
+        "tags": ["finanzcheck", "home-assistant", "privat"], "timezone": "browser", "schemaVersion": 39, "version": 7,
         "refresh": "1h", "time": {"from": "now-6M", "to": "now"}, "editable": True, "graphTooltip": 1,
         "annotations": {"list": []}, "templating": {"list": []}, "panels": panels,
     }

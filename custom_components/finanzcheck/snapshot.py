@@ -37,7 +37,8 @@ def compute(store: Any, today: date) -> dict[str, Any]:
 
     start = getattr(store, "pnl_start", None)
     pf = depot.portfolio(store.positions, list(store.transactions.values()), store.prices, None, start)["totals"]
-    acc_total = accounts.summary(store.accounts, store.balances)["total"]
+    acc_sum = accounts.summary(store.accounts, store.balances)
+    acc_total = acc_sum["total"]
     dates = [d for hist in store.prices.values() for d in hist]
     live = {
         pid: v for pid, v in getattr(store, "price_live", {}).items()
@@ -70,6 +71,8 @@ def compute(store: Any, today: date) -> dict[str, Any]:
         "portfolio_hist": pf["hist_pnl"],
         "portfolio_gain_all": pf["gain_total"],
         "accounts_total": acc_total,
+        "accounts_assets": acc_sum["assets"],
+        "accounts_liabilities": acc_sum["liabilities"],
         "net_worth": round(pf["value"] + acc_total, 2),
         "pending_confirm": sum(1 for t in store.transactions.values() if t.get("status") == "auto"),
         "price_date": date.fromisoformat(max(dates)) if dates else None,

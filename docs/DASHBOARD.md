@@ -22,18 +22,33 @@ eigenen Home-Assistant-Dashboard sehen will, kann die mitgelieferte Vorlage verw
 
 Für ein **vorhandenes** Dashboard nur den Block ab `- title: FinanzCheck` unter `views:` einfügen.
 
+### Was die Vorlage zeigt (und was bewusst fehlt)
+
+Von oben nach unten, auf dem Handy untereinander (nur Standardkarten, helles und dunkles Design folgen Home Assistant):
+
+1. **Budget-Ampel:** eine Kachel, rot („Budgets überschritten“), gelb („Budgets ab 80 % verbraucht“) oder grün („Budgets im Rahmen“), aus den Sensoren `budget_over_count` und `budget_warn_count`.
+2. **Hinweise:** Zähler für Budgets, **Hinweise zu Fixposten** (`item_alert_count`: Betrag geändert, ausgeblieben, Kündigungsfrist, unerwartet, Vertrag abgelaufen) und **Kursalarme** (`price_alert_count`).
+3. **Monatskarte** (Ausgaben nach Kategorie, Monat für Monat blättern).
+4. **Aktueller Monat:** Einnahmen und Ausgaben (Plan und Ist), laufende Ausgaben, **Saldo** (Plan).
+5. **Vermögen und Schulden:** Vermögen gesamt, **Guthaben auf Konten** und **Schulden** getrennt, Kontostände nach Abzug der Schulden, Depotwerte.
+6. **Verläufe:** Vermögen, Guthaben und Schulden, **Einnahmen und Ausgaben je Monat (Plan)**, Ausgaben je Monat (Plan und Ist).
+
+Bewusst **nicht** enthalten: Jahresanalyse, Kalender & Prognose, Renditen (IZF/TWR). Sie sind im Panel zu sehen und würden die Übersicht überladen. Der **Status der Posten im Monat** (gebucht, erwartet, überfällig) steht nur im Panel (Reiter Monat); dafür gibt es noch keinen Sensor.
+
 ### Enthaltene Karten und ihre Voraussetzungen
 
 | Karte | Art | Voraussetzung |
 |---|---|---|
 | `custom:finanzcheck-month-card` (Ausgaben nach Kategorie, Monat für Monat blättern) | eigene Karte **dieser Integration** | Keine. Die Integration lädt sie selbst, es ist **keine Ressource und kein HACS-Frontend-Paket** nötig. Die Daten sieht nur ein **Administrator**. |
-| `entities` (Monats- und Vermögenswerte) | Home-Assistant-Standard | Keine. Zeigt die Sensoren der Integration; vor dem ersten Eintragen von Daten stehen dort 0 oder leere Werte. |
-| `statistics-graph` (Verlauf Vermögen, Plan/Ist je Monat) | Home-Assistant-Standard | Der **Recorder** ist aktiv (Standard) und es gibt **Langzeitstatistik von echten Daten**. Sie entsteht automatisch kurz nach jeder Änderung; sonst im Panel „Statistik neu aufbauen“. Während **Demo-Daten** aktiv sind, wird keine Statistik geschrieben, die Verlaufsdiagramme bleiben dann leer. Funktioniert mit jeder Recorder-Datenbank (auch SQLite). |
+| `vertical-stack` mit `conditional`- und `tile`-Karten (Budget-Ampel) | Home-Assistant-Standard | Keine. Es ist immer genau eine Kachel sichtbar. Die Bedingungen nutzen die Zähler-Sensoren; sind sie nicht verfügbar, bleibt der Bereich leer. |
+| `entities` (Hinweise, Monats- und Vermögenswerte) | Home-Assistant-Standard | Keine. Zeigt die Sensoren der Integration; vor dem ersten Eintragen von Daten stehen dort 0 oder leere Werte. |
+| `statistics-graph` (Verlauf Vermögen, Guthaben und Schulden, Einnahmen/Ausgaben, Plan/Ist je Monat) | Home-Assistant-Standard | Der **Recorder** ist aktiv (Standard) und es gibt **Langzeitstatistik von echten Daten**. Sie entsteht automatisch kurz nach jeder Änderung; sonst im Panel „Statistik neu aufbauen“. Während **Demo-Daten** aktiv sind, wird keine Statistik geschrieben, die Verlaufsdiagramme bleiben dann leer. Funktioniert mit jeder Recorder-Datenbank (auch SQLite). |
 
 Es werden keine Karten von Drittanbietern (Mushroom, ApexCharts, Mini-Graph usw.) verwendet. Wer diese mag, kann die Sensoren und die Statistik-IDs `finanzcheck:*`
 (Übersicht in [RECHENREGELN.md](RECHENREGELN.md), Abschnitt „Sensoren und Statistik“) selbst darin verwenden.
 
 ### Wenn etwas fehlt
 - **„Entitäten nicht gefunden“** unter der Vorlage: Die Entitäten sind noch nicht angelegt oder wurden umbenannt. Einstellungen → Geräte & Dienste → FinanzCheck → Entitäten prüfen und die IDs in der Vorlage anpassen.
-- **Diagramme leer**: siehe Zeile `statistics-graph` oben.
+- **Diagramme leer**: siehe Zeile `statistics-graph` oben. Die Reihen **Guthaben auf Konten** und **Schulden** gibt es ab Version 0.19.0; ältere Werte entstehen mit „Statistik neu aufbauen“.
+- **Kontostände und Vermögen sind bei Schulden jetzt niedriger als früher im Diagramm**: Die Statistik `accounts_total` und `net_worth` zieht Schulden (Konten mit Verbindlichkeit) ab, wie der Sensor. Bis zu dieser Version wurden Schulden im Verlauf fälschlich addiert; „Statistik neu aufbauen“ korrigiert die alten Werte.
 - **Monatskarte zeigt „Für dich nicht freigegeben“**: Der angemeldete Benutzer ist kein Administrator.

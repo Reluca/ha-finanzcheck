@@ -2,8 +2,8 @@
 
 Deutsch: [GRAFANA.md](GRAFANA.md)
 
-The Grafana dashboard “FinanzCheck – Vermögen & Haushalt” shows net worth history, portfolio per owner and per depot, plan vs. actual, spending by category and a
-year comparison. It reads the integration's **long-term statistics** (`finanzcheck:*`) **directly from the Home Assistant database**. It is an extra for advanced
+The Grafana dashboard “FinanzCheck – Vermögen & Haushalt” shows net worth history, **assets and liabilities separately**, portfolio per owner and per depot, plan vs. actual,
+**balance per month (income minus expenses)**, **budgets (spent and remaining)**, **split by asset class**, spending by category and a year comparison. It reads the integration's **long-term statistics** (`finanzcheck:*`) **directly from the Home Assistant database**. It is an extra for advanced
 users; the panel and the HA dashboard ([DASHBOARD.en.md](DASHBOARD.en.md)) do not need it.
 
 ## Requirements
@@ -31,6 +31,13 @@ users; the panel and the HA dashboard ([DASHBOARD.en.md](DASHBOARD.en.md)) do no
    user and password as above → *Save & test* must report “Database Connection OK”.
 3. **Import the dashboard:** Grafana → Dashboards → New → **Import** → upload the JSON file. In the **MariaDB** field choose the data source from step 2 → Import.
 4. Pick a suitable time range at the top right (for example “Last 12 months”).
+
+## What the dashboard shows and what is missing
+New in this version: **assets and liabilities** (separate, liabilities in red) and **balance per month** (plan, and actual for months with recorded income and expenses). The assets and liabilities series exist from version 0.19.0; for older periods use **Rebuild statistics** once in the panel. This also changes the history of **account balances total** and **net worth** if you have entered liabilities: they are now subtracted (they were wrongly added before).
+
+From version 0.19.0 (dashboard version 7) there are also: **Budgets: spent and remaining** (table with the last month of the selected range: available including carry-over, spent, remaining, percent used; next to it **Budget remaining per month**, below 0 the budget is exceeded) and **Split by asset class** (pie chart of the latest values and a stacked history). They use the new series `finanzcheck:budget_<category>_month` and `finanzcheck:class_<asset_class>`; for older periods use **Rebuild statistics** once in the panel. Positions without an asset class appear as “Ohne Anlageklasse” (“No asset class”). The panels show data only once budgets (Items tab, Budgets) or asset classes on the positions have been entered.
+
+**Not** included on purpose: returns (IRR/TWR) and year analysis.
 
 ## More series
 Besides the dashboard's series there are more statistic IDs (per account, portfolio per owner, running expenses per month). The complete list is in [API.en.md](API.en.md). You can build your own panels with the same SQL queries (tables `statistics_meta` and `statistics`, filter `statistic_id LIKE 'finanzcheck:%'`). The budget and alert counters (`budget_over_count` etc.) are **not** statistic series; they are in Home Assistant's normal state history.

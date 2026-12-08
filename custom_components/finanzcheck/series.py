@@ -1,10 +1,14 @@
 """Verlaufsreihen für die Langzeitstatistik (ohne Home-Assistant-Abhängigkeit).
 
 Tägliche Reihen (Wert am Tagesende):
-  accounts_total   Summe der Kontostände (letzter bekannter Stand <= Tag)
+  accounts_total   Summe der Kontostände (letzter bekannter Stand <= Tag); Verbindlichkeiten (Schulden) zählen negativ, wie beim Sensor
+  accounts_assets  Summe der Guthaben (Konten ohne Verbindlichkeit)
+  accounts_liabilities  Summe der Schulden (Konten mit Verbindlichkeit, als positiver Betrag)
   portfolio_value  Depotwert (Bestand am Tag x letzter bekannter Kurs <= Tag)
   net_worth        Summe aus beiden
+  class_<anlageklasse>  Depotwert je Anlageklasse (Feld asset_class der Position, leer = "Ohne Anlageklasse"), T-134
 Monatliche Reihen (Wert am Monatsersten):
+  budget_<kategorie>_month verfügbares Budget (inkl. Übertrag) je Monat, T-133; die Ausgaben stehen in cat_<kategorie>_month
   plan_<richtung>_month    geplanter Betrag je Richtung
   actual_<richtung>_month  erfasster Ist-Betrag (nur Monate mit mindestens einem Ist-Wert)
 
@@ -30,6 +34,8 @@ DIRECTION_NAMES = {
 }
 STAT_NAMES = {
     "accounts_total": "FinanzCheck Kontostände gesamt",
+    "accounts_assets": "FinanzCheck Guthaben auf Konten",
+    "accounts_liabilities": "FinanzCheck Schulden",
     "portfolio_value": "FinanzCheck Depotwert",
     "portfolio_cost": "FinanzCheck Depot Einstand",
     "portfolio_unrealized": "FinanzCheck Depot Gewinn/Verlust (offen)",
@@ -49,8 +55,21 @@ def owner_slug(label: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", ascii_.lower()).strip("_") or "ohne_inhaber"
 
 
-def stat_names(depots: dict[str, dict[str, Any]], accounts: dict[str, dict[str, Any]]) -> dict[str, str]:
-    """Anzeigenamen aller Statistik-Schlüssel (feste und dynamische je Depot/Inhaber/Konto)."""
+def class_label(position: dict[str, Any]) -> str:
+    return (position.get("asset_class") or "").strip() or "Ohne Anlageklasse"
+
+
+def class_slugs(positions: dict[str, dict[str, Any]]) -> dict[str, str]:
+    """Anlageklassen der aktiven Positionen: Slug (Teil der Statistik-ID) -> Name (T-134). Namen mit gleichem Slug fallen zusammen."""
+    out: dict[str, str] = {}
+    for p in positions.values():
+        if not p.get("archived"):
+            out.setdefault(owner_slug(class_label(p)), class_label(p))
+    return out
+
+
+def stat_names(depots: dict[str, dict[str, Any]], accounts: dict[str, dict[str, Any]], positions: dict[str, dict[str, Any]] | None = None) -> dict[str, str]:
+    """Anzeigenamen aller Statistik-Schlüssel (feste und dynamische je Depot/Inhaber/Konto/Anlageklasse)."""
     names = dict(STAT_NAMES)
     for did, d in depots.items():
         names[f"depot_{did}"] = f"FinanzCheck Depot {d.get('name', did)}"
@@ -58,6 +77,8 @@ def stat_names(depots: dict[str, dict[str, Any]], accounts: dict[str, dict[str, 
         names[f"depotgainall_{did}"] = f"FinanzCheck Gewinn/Verlust seit Kauf {d.get('name', did)}"
     for label in {depot.owner_label(depots, did) for did in list(depots) + [None]}:
         names[f"owner_{owner_slug(label)}"] = f"FinanzCheck Inhaber {label}"
+    for slug, label in class_slugs(positions or {}).items():
+        names[f"class_{slug}"] = f"FinanzCheck Anlageklasse {label}"
     for aid, a in accounts.items():
         names[f"account_{aid}"] = f"FinanzCheck Konto {a.get('name', aid)}"
     return names
@@ -83,6 +104,8 @@ def compute_daily(
     acc_keys = {aid: [d for d, _ in lst] for aid, lst in acc_hist.items()}
     active_pos = [pid for pid, p in positions.items() if not p.get("archived")]
     price_keys = {pid: sorted(prices.get(pid, {})) for pid in active_pos}
+    classes = class_slugs(positions)
+    pos_class = {pid: owner_slug(class_label(positions[pid])) for pid in active_pos}
     tx_by_pos: dict[str, list[dict[str, Any]]] = {pid: [] for pid in active_pos}
     for t in tx:
         if t["position"] in tx_by_pos:
@@ -93,7 +116,7 @@ def compute_daily(
         return {}
     day = date.fromisoformat(min(starts))
     out: dict[str, list[tuple[date, float]]] = {
-        "accounts_total": [], "portfolio_value": [], "portfolio_cost": [],
+        "accounts_total": [], "accounts_assets": [], "accounts_liabilities": [], "portfolio_value": [], "portfolio_cost": [],
         "portfolio_unrealized": [], "portfolio_realized": [], "portfolio_gain_total": [], "net_worth": [],
     }
 
@@ -107,16 +130,22 @@ def compute_daily(
             hist_by_depot[p_.get("depot") or ""] = hist_by_depot.get(p_.get("depot") or "", 0.0) + float(p_["hist_pnl"])
     while day <= last:
         iso = day.isoformat()
-        total = 0.0
+        total = assets = liabilities = 0.0
         for aid, lst in acc_hist.items():
             i = bisect_right(acc_keys[aid], iso)
             bal = lst[i - 1][1] if i else 0.0
-            total += bal
+            if accounts[aid].get("liability"):  # Schuld: Stand ist der Schuldbetrag, in der Summe negativ (wie accounts.summary und der Sensor)
+                total -= bal
+                liabilities += bal
+            else:
+                total += bal
+                assets += bal
             add(f"account_{aid}", day, bal)
         value = cost = realized = 0.0
         by_depot: dict[str, float] = {}
         by_depot_cost: dict[str, float] = {}
         by_owner: dict[str, float] = {}
+        by_class: dict[str, float] = {}
         by_depot_real: dict[str, float] = {}
         for pid in active_pos:
             held = [t for t in tx_by_pos[pid] if t["date"] <= iso]
@@ -142,7 +171,10 @@ def compute_daily(
             by_depot[did or ""] = by_depot.get(did or "", 0.0) + v
             label = depot.owner_label(depots, did)
             by_owner[label] = by_owner.get(label, 0.0) + v
+            by_class[pos_class[pid]] = by_class.get(pos_class[pid], 0.0) + v
         add("accounts_total", day, total)
+        add("accounts_assets", day, assets)
+        add("accounts_liabilities", day, liabilities)
         add("portfolio_value", day, value)
         add("portfolio_cost", day, cost)
         add("portfolio_unrealized", day, value - cost)
@@ -159,6 +191,8 @@ def compute_daily(
                     add(f"depotgainall_{did}", day, by_depot.get(did, 0.0) - by_depot_cost.get(did, 0.0) + by_depot_real.get(did, 0.0) + hist_by_depot.get(did, 0.0))
         for label in {depot.owner_label(depots, did) for did in list(depots) + [None]}:
             add(f"owner_{owner_slug(label)}", day, by_owner.get(label, 0.0))
+        for slug in classes:
+            add(f"class_{slug}", day, by_class.get(slug, 0.0))
         day += timedelta(days=1)
     return out
 
@@ -171,6 +205,7 @@ def compute_monthly(
     bank_actuals: dict[str, float] | None = None,
     variable_by_month: dict[str, float] | None = None,
     category_month: dict[str, dict[str, Any]] | None = None,
+    budget_month: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, list[tuple[date, float]]]:
     out: dict[str, list[tuple[date, float]]] = {}
     for ym, value in (variable_by_month or {}).items():
@@ -182,6 +217,11 @@ def compute_monthly(
             y_, m_ = rhythm.parse_ym(ym)
             if (y_, m_) <= (today.year, today.month):
                 out.setdefault(f"cat_{slug}_month", []).append((date(y_, m_, 1), value))
+    for slug, entry in (budget_month or {}).items():  # T-133: verfügbares Budget je Monat
+        for ym, value in sorted(entry["months"].items()):
+            y_, m_ = rhythm.parse_ym(ym)
+            if (y_, m_) <= (today.year, today.month):
+                out.setdefault(f"budget_{slug}_month", []).append((date(y_, m_, 1), value))
     starts = [
         i.get("start") or i["amounts"][0]["from"]
         for i in items.values()

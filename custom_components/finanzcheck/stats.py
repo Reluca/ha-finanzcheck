@@ -11,7 +11,7 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
-from . import bookings, series
+from . import bookings, budget, series
 from .const import DOMAIN, currency
 
 
@@ -27,6 +27,7 @@ async def async_rebuild(hass: HomeAssistant, store: Any) -> dict[str, int]:
     today = dt_util.now().date()
     cur = currency(hass)
     cat_month = bookings.spending_by_category_month(store.bookings, store.categories)
+    budget_month = budget.month_series(store.categories, cat_month, today)
     all_series = {
         **series.compute_daily(
             store.accounts, store.balances, store.positions, store.transactions, store.prices, today, store.depots,
@@ -35,10 +36,12 @@ async def async_rebuild(hass: HomeAssistant, store: Any) -> dict[str, int]:
         **series.compute_monthly(
             store.items, store.actuals, today, store.categories,
             bookings.bank_actuals(store.bookings, store.items), bookings.variable_expense_by_month(store.bookings), cat_month,
+            budget_month,
         ),
     }
-    names = series.stat_names(store.depots, store.accounts)
+    names = series.stat_names(store.depots, store.accounts, store.positions)
     names.update(bookings.category_month_names(cat_month))
+    names.update(budget.month_series_names(budget_month))
     counts: dict[str, int] = {}
     for key, points in all_series.items():
         if not points:

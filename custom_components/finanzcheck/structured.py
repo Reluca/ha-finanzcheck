@@ -32,6 +32,7 @@ class Account:
     closing_date: str | None = None
     bookings: list[dict[str, Any]] = field(default_factory=list)
     pending: int = 0
+    merged: bool = False
 
     def check(self) -> float | None:
         """Abweichung zwischen Endsaldo und Anfangssaldo + Umsätze (None, wenn Salden fehlen)."""
@@ -54,7 +55,7 @@ def detect(data: bytes) -> str | None:
     """"camt053", "mt940" oder None (Format nicht erkannt)."""
     head = data[:4096]
     text = decode(head)
-    if "<" in text and ("camt.053" in text or "BkToCstmrStmt" in text or "<Stmt" in text or "<Document" in text):
+    if "<" in text and ("camt.053" in text or "camt.052" in text or "BkToCstmrStmt" in text or "BkToCstmrAcctRpt" in text or "<Stmt" in text or "<Document" in text):
         return "camt053"
     if re.search(r"^\s*:20:", decode(data[:20000]), re.M) and re.search(r"^\s*:6[02][FM]:", decode(data), re.M):
         return "mt940"
@@ -132,9 +133,9 @@ def parse_camt053(data: bytes) -> list[Account]:
         root = ET.fromstring(data)
     except ET.ParseError as err:
         raise ValueError(f"Kein gültiges XML ({err})") from None
-    stmts = [e for e in root.iter() if _local(e.tag) == "Stmt"]
+    stmts = [e for e in root.iter() if _local(e.tag) in ("Stmt", "Rpt")]  # CAMT.053 = Stmt, CAMT.052 (Tagesumsätze, T-110) = Rpt
     if not stmts:
-        raise ValueError("Keine Kontoauszüge (Stmt) in der Datei gefunden")
+        raise ValueError("Keine Kontoauszüge (Stmt) und keine Umsatzberichte (Rpt) in der Datei gefunden")
     accounts: list[Account] = []
     for st in stmts:
         acc = Account(iban=_text(st, "Acct", "Id", "IBAN") or _text(st, "Acct", "Id", "Othr", "Id"))
@@ -191,6 +192,16 @@ TAG = re.compile(r"^:(\d{2}[A-Z]?):(.*)$")
 IBAN_RX = re.compile(r"\b([A-Z]{2}\d{2}[A-Z0-9]{11,30})\b")
 
 
+def iban_from_account(blz: str, number: str, country: str = "DE") -> str:
+    """Deutsche IBAN aus Bankleitzahl (8 Stellen) und Kontonummer (bis 10 Stellen), z. B. MT940 `:25:76069559/0002670259`. Sonst leer."""
+    blz, number = re.sub(r"\D", "", blz), re.sub(r"\D", "", number)
+    if country != "DE" or len(blz) != 8 or not number or len(number) > 10:
+        return ""
+    bban = blz + number.zfill(10)
+    check = 98 - int(bban + "131400") % 97
+    return f"DE{check:02d}{bban}"
+
+
 def _mt_date(yymmdd: str) -> str:
     """"261103" -> "2026-11-03" (Jahr 00-79 = 2000er, sonst 1900er)."""
     yy = int(yymmdd[:2])
@@ -245,7 +256,9 @@ def parse_mt940(data: bytes) -> list[Account]:
         elif cur is None:
             continue
         elif tag == "25":
-            cur.iban = (IBAN_RX.search(value.replace(" ", "")) or [None, value.strip()[:34]])[1] or ""
+            raw25 = value.replace(" ", "").strip()
+            m25 = re.match(r"^(\d{8})/(\d{1,10})", raw25)  # BLZ/Kontonummer statt IBAN (T-110): IBAN berechnen
+            cur.iban = (IBAN_RX.search(raw25) or [None, ""])[1] or (iban_from_account(m25.group(1), m25.group(2)) if m25 else raw25[:34])
         elif tag in ("60F", "60M"):
             cur.opening, cur.opening_date = _mt_balance(value)
         elif tag in ("62F", "62M"):
@@ -304,6 +317,27 @@ def is_structured(files: list[tuple[str, bytes]]) -> bool:
     return bool(files) and all(detect(d) is not None for _, d in files)
 
 
+def merge_blocks(accounts: list[Account], name: str, problems: list[str]) -> list[Account]:
+    """Mehrere aufeinanderfolgende Blöcke desselben Kontos (z. B. MT940 mit einem Block je Tag, T-110) zu einem Konto zusammenfassen:
+    Anfangssaldo des ersten, Endsaldo des letzten Blocks. Schließt ein Block nicht am vorherigen an, wird das als Problem gemeldet."""
+    out: list[Account] = []
+    for acc in accounts:
+        prev = out[-1] if out else None
+        if prev is not None and acc.iban and acc.iban == prev.iban:
+            if prev.closing is not None and acc.opening is not None and abs(prev.closing - acc.opening) >= 0.005:
+                problems.append(f"{name}: Block ab {acc.opening_date} schließt nicht an den vorherigen an (Konto {acc.iban[-4:]})")
+            diff = acc.check()
+            if diff is not None and abs(diff) >= 0.005:
+                problems.append(f"{name}: Saldo weicht um {diff:+.2f} EUR ab (Block ab {acc.opening_date})")
+            prev.bookings += acc.bookings
+            prev.pending += acc.pending
+            prev.closing, prev.closing_date = acc.closing, acc.closing_date
+            prev.merged = True
+            continue
+        out.append(acc)
+    return out
+
+
 def build_import(files: list[tuple[str, bytes]], existing: dict[str, Any] | None = None) -> dict[str, Any]:
     """CAMT.053-/MT940-Dateien prüfen und zu einer Importdatei zusammenführen (wie `bankstatement.build_import`).
 
@@ -321,6 +355,7 @@ def build_import(files: list[tuple[str, bytes]], existing: dict[str, Any] | None
         except ValueError as err:
             skipped.append({"datei": name, "grund": str(err)})
             continue
+        accounts = merge_blocks(accounts, name, problems)
         total = 0
         oks: list[bool] = []
         checked = True
@@ -331,6 +366,10 @@ def build_import(files: list[tuple[str, bytes]], existing: dict[str, Any] | None
             diff = acc.check()
             if diff is None:
                 checked = False
+            elif acc.merged:
+                oks.append(abs(diff) < 0.005)  # Block-Salden wurden in merge_blocks einzeln geprüft; hier die Gesamtsumme
+                if abs(diff) >= 0.005 and not any(name in p and "Block" in p for p in problems):
+                    problems.append(f"{name}: Saldo weicht um {diff:+.2f} EUR ab (Konto {acc.iban[-4:]})")
             else:
                 oks.append(abs(diff) < 0.005)
                 if abs(diff) >= 0.005:

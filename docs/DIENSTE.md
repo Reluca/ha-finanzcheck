@@ -28,8 +28,13 @@ Alle Dienste liegen unter der Domain `finanzcheck` und sind in Home Assistant un
 | [`get_benchmark`](#get_benchmark) | Depot mit Vergleichswert vergleichen |
 | [`get_allocation`](#get_allocation) | Aufteilung und Kursalarme abrufen |
 | [`get_year_analysis`](#get_year_analysis) | Jahresanalyse abrufen |
-| [`set_tax_relevant`](#set_tax_relevant) | Umsatz als steuerrelevant markieren |
-| [`export_tax_year`](#export_tax_year) | Steuerrelevante Umsätze eines Jahres exportieren |
+| [`set_tax_relevant`](#set_tax_relevant) | Umsatz als steuerrelevant markieren (Abkürzung) |
+| [`export_tax_year`](#export_tax_year) | Steuerjahr exportieren |
+| [`get_tax_report`](#get_tax_report) | Auswertung Steuerjahr abrufen |
+| [`save_tax_type`](#save_tax_type) | Steuerart anlegen oder umbenennen |
+| [`delete_tax_type`](#delete_tax_type) | Steuerart löschen |
+| [`set_tax_link`](#set_tax_link) | Posten oder Kategorie einer Steuerart zuordnen |
+| [`set_booking_tax`](#set_booking_tax) | Steuerdaten eines Umsatzes setzen |
 | [`get_outlook`](#get_outlook) | Kalender, Prognose und Ausreißer abrufen |
 | [`set_budget`](#set_budget) | Budget setzen |
 | [`get_budgets`](#get_budgets) | Budgets abrufen |
@@ -54,14 +59,24 @@ Alle Dienste liegen unter der Domain `finanzcheck` und sind in Home Assistant un
 | [`update_booking`](#update_booking) | Umsatz ändern |
 | [`delete_booking`](#delete_booking) | Umsatz löschen |
 | [`split_booking`](#split_booking) | Umsatz aufteilen |
+| [`get_collective_split`](#get_collective_split) | Sammelabbuchung: Aufteilung vorschlagen |
+| [`end_item_at_contract_end`](#end_item_at_contract_end) | Posten zum Vertragsende beenden |
+| [`ignore_contract_end`](#ignore_contract_end) | Abgelaufenen Vertrag ignorieren |
+| [`set_contract_end_auto`](#set_contract_end_auto) | Posten zum Vertragsende automatisch beenden |
 | [`unsplit_booking`](#unsplit_booking) | Aufteilung aufheben |
 | [`add_rule`](#add_rule) | Regel anlegen |
 | [`update_rule`](#update_rule) | Regel ändern |
 | [`delete_rule`](#delete_rule) | Regel löschen |
 | [`suggest_rule`](#suggest_rule) | Regel vorschlagen |
+| [`preview_rule`](#preview_rule) | Regel prüfen |
+| [`get_rule_overview`](#get_rule_overview) | Regelübersicht |
+| [`explain_booking`](#explain_booking) | Zuordnung erklären |
 | [`suggest_categories`](#suggest_categories) | Kategorien vorschlagen |
+| [`suggest_transfers`](#suggest_transfers) | Umbuchungen vorschlagen |
+| [`suggest_plans`](#suggest_plans) | Sparpläne vorschlagen |
 | [`set_learn_threshold`](#set_learn_threshold) | Schwelle für Kategorievorschläge |
 | [`set_default_account`](#set_default_account) | Standardkonto für Umsätze |
+| [`assign_bookings`](#assign_bookings) | Kategorie zu Umsätzen zuordnen |
 | [`assign_booking_account`](#assign_booking_account) | Konto zu Umsätzen zuordnen |
 | [`add_partial_payment`](#add_partial_payment) | Teilzahlung erfassen |
 | [`undo_partial_payment`](#undo_partial_payment) | Teilzahlung rückgängig |
@@ -79,6 +94,7 @@ Alle Dienste liegen unter der Domain `finanzcheck` und sind in Home Assistant un
 | [`undo_import`](#undo_import) | Import rückgängig machen |
 | [`forget_deleted_bookings`](#forget_deleted_bookings) | Gelöschte Umsätze vergessen |
 | [`import_bookings`](#import_bookings) | Umsätze importieren |
+| [`import_depot_statements`](#import_depot_statements) | Wertpapierabrechnungen importieren |
 | [`post_transfers`](#post_transfers) | Umbuchungen verbuchen |
 
 ## add_category
@@ -362,7 +378,7 @@ Keine Felder.
 
 ## set_tax_relevant
 
-**Umsatz als steuerrelevant markieren** – Markiert einen Umsatz als steuerrelevant (oder hebt die Markierung auf).
+**Umsatz als steuerrelevant markieren (Abkürzung)** – Abkürzung aus früheren Versionen: ein = Steuerart „Sonstiges“ von Hand, aus = Markierung entfernen (bei einer Zuordnung: keine Steuerart). Alle Möglichkeiten bietet set_booking_tax.
 
 | Feld | Typ | Beschreibung |
 |---|---|---|
@@ -371,11 +387,60 @@ Keine Felder.
 
 ## export_tax_year
 
-**Steuerrelevante Umsätze eines Jahres exportieren** – Liefert alle steuerrelevant markierten Umsätze eines Kalenderjahres als CSV-Text (Semikolon).
+**Steuerjahr exportieren** – Liefert das Steuerjahr (Ausgaben mit Steuerart, Buchungsdatum im Kalenderjahr) als CSV-Text (Semikolon) oder als PDF (Base64), mit Brutto, Anteil und absetzbarem Betrag je Buchung.
 
 | Feld | Typ | Beschreibung |
 |---|---|---|
 | **`year`** | Zahl | Kalenderjahr |
+| `format` | Auswahl | csv (Standard) oder pdf |
+
+## get_tax_report
+
+**Auswertung Steuerjahr abrufen** – Liefert die Auswertung eines Kalenderjahres: Summe je Steuerart, Einzelbuchungen, Hinweise (unmarkierte Kandidaten, Posten ohne Zahlung in diesem Jahr) sowie Steuerarten und Zuordnungen. Ändert nichts.
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`year`** | Zahl | Kalenderjahr |
+
+## save_tax_type
+
+**Steuerart anlegen oder umbenennen** – Legt eine Steuerart für das Steuerjahr an (ohne Kennung) oder benennt eine vorhandene um. Namen müssen eindeutig sein.
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| `id` | Text | Kennung der umzubenennenden Steuerart (leer = neu anlegen) |
+| **`name`** | Text | Name der Steuerart |
+
+## delete_tax_type
+
+**Steuerart löschen** – Löscht eine Steuerart, die nirgends mehr verwendet wird (keine Zuordnung, kein markierter Umsatz).
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`id`** | Text | Kennung der Steuerart |
+
+## set_tax_link
+
+**Posten oder Kategorie einer Steuerart zuordnen** – Markiert alle Umsätze eines Postens oder einer Kategorie (auch künftige) mit einer Steuerart; ohne Steuerart wird die Zuordnung entfernt. Eine Einzelmarkierung am Umsatz hat Vorrang.
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`kind`** | Auswahl | item (Posten) oder category (Kategorie) |
+| **`target`** | Text | Kennung des Postens oder der Kategorie |
+| `type` | Text | Kennung der Steuerart (leer = Zuordnung entfernen) |
+| `share` | Zahl | 0 bis 100, Standard 100 |
+
+## set_booking_tax
+
+**Steuerdaten eines Umsatzes setzen** – Setzt die Steuerart eines einzelnen Umsatzes (Modus type), entfernt sie auch bei zutreffender Zuordnung (Modus off) oder kehrt zur Zuordnung zurück (Modus auto). Außerdem den eigenen Anteil absetzbar und den Beleghinweis. Nicht angegebene Werte bleiben unverändert.
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`id`** | Text | Kennung des Umsatzes |
+| `mode` | Auswahl | auto, type oder off |
+| `type` | Text | Kennung der Steuerart (bei Modus type) |
+| `share` | Zahl | 0 bis 100 nur für diesen Umsatz; leer = Anteil der Zuordnung |
+| `note` | Text | Freitext, z. B. Ablageort des Belegs (leer = löschen) |
 
 ## get_outlook
 
@@ -625,7 +690,40 @@ Keine Felder.
 | Feld | Typ | Beschreibung |
 |---|---|---|
 | **`id`** | Text | Kennung des Umsatzes. |
-| **`parts`** | Objekt (JSON/YAML) | Liste aus category (Kategorie-Kennung), amount (mit Vorzeichen wie der Umsatz) und optional note. |
+| **`parts`** | Objekt (JSON/YAML) | Liste aus category (Kategorie-Kennung), amount (mit Vorzeichen wie der Umsatz) und optional note, item (Fixposten-Kennung) und contract (Vertragsnummer). |
+| `collective` | Ja/Nein | Erlaubt, dass der Umsatz schon einen Fixposten hat; er wird durch die Posten der Teile ersetzt. |
+
+## get_collective_split
+
+**Sammelabbuchung: Aufteilung vorschlagen** – Erkennt eine Sammelabbuchung (mehrere Vertragsnummern mit Beträgen im Verwendungszweck, Summe gleich dem Betrag) und liefert die vorgeschlagenen Teile; ändert nichts.
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`id`** | Text | Kennung des Umsatzes. |
+
+## end_item_at_contract_end
+
+**Posten zum Vertragsende beenden** – Setzt das Ende eines Fixpostens auf den Monat seines Vertragsendes (Feld Vertragsende). Danach plant er nicht mehr; zum Rückgängigmachen das Ende im Posten entfernen.
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`id`** | Text | Kennung des Fixpostens. |
+
+## ignore_contract_end
+
+**Abgelaufenen Vertrag ignorieren** – Blendet den Hinweis „Vertrag abgelaufen“ für das jetzige Vertragsende eines Fixpostens aus. Ein geändertes Vertragsende meldet sich wieder.
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`id`** | Text | Kennung des Fixpostens. |
+
+## set_contract_end_auto
+
+**Posten zum Vertragsende automatisch beenden** – Schaltet ein oder aus, dass Fixposten mit abgelaufenem Vertragsende automatisch ein Ende bekommen (Standard aus).
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`enabled`** | Ja/Nein | Wahr: Posten zum Vertragsende automatisch beenden. |
 
 ## unsplit_booking
 
@@ -642,6 +740,11 @@ Keine Felder.
 | Feld | Typ | Beschreibung |
 |---|---|---|
 | **`pattern`** | Text | Text, der in Gegenseite oder Verwendungszweck vorkommen muss. (Beispiel: `edeka`) |
+| `pattern_in` | Auswahl | Wo das Muster gesucht wird: both (Gegenseite und Verwendungszweck, Standard), counterparty (nur Gegenseite) oder purpose (nur Verwendungszweck). |
+| `and_pattern` | Text | Optionaler zweiter Text; die Regel greift nur, wenn Muster und dieser Text vorkommen. Mit | trennst du Alternativen. |
+| `and_in` | Auswahl | both, counterparty oder purpose (Standard both). |
+| `not_pattern` | Text | Optionaler Text; die Regel greift nicht, wenn er vorkommt. Mit | trennst du mehrere. |
+| `not_in` | Auswahl | both, counterparty oder purpose (Standard both). |
 | `category` | Text | Kennung oder Name der Kategorie. |
 | `item` | Text | Kennung des Fixpostens. |
 | `sign` | Auswahl | out = nur Ausgaben, in = nur Einnahmen. |
@@ -655,6 +758,11 @@ Keine Felder.
 |---|---|---|
 | **`id`** | Text | Kennung des Eintrags. |
 | `pattern` | Text | Text, der in Gegenseite oder Verwendungszweck vorkommen muss. |
+| `pattern_in` | Auswahl | Wo das Muster gesucht wird: both (Gegenseite und Verwendungszweck, Standard), counterparty (nur Gegenseite) oder purpose (nur Verwendungszweck). |
+| `and_pattern` | Text | Optionaler zweiter Text; die Regel greift nur, wenn Muster und dieser Text vorkommen. Mit | trennst du Alternativen. |
+| `and_in` | Auswahl | both, counterparty oder purpose (Standard both). |
+| `not_pattern` | Text | Optionaler Text; die Regel greift nicht, wenn er vorkommt. Mit | trennst du mehrere. |
+| `not_in` | Auswahl | both, counterparty oder purpose (Standard both). |
 | `category` | Text | Kennung oder Name der Kategorie. |
 | `item` | Text | Kennung des Fixpostens. |
 | `sign` | Auswahl | out = nur Ausgaben, in = nur Einnahmen. |
@@ -677,9 +785,53 @@ Keine Felder.
 |---|---|---|
 | **`id`** | Text | Kennung des Eintrags. |
 
+## preview_rule
+
+**Regel prüfen** – Zeigt, welche Umsätze eine (noch nicht gespeicherte) Regel treffen würde, wie viele sich bei „Regeln neu anwenden“ ändern und Warnungen (trifft viele anders zugeordnete Umsätze, Regel wird nie erreicht). Ändert nichts.
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| `id` | Text | Kennung der Regel, die bearbeitet wird; bei einer neuen Regel leer lassen. |
+| **`pattern`** | Text | Text, der vorkommen muss. | trennt Alternativen. |
+| `pattern_in` | Auswahl | both, counterparty oder purpose (Standard both). |
+| `and_pattern` | Text | Optionaler zweiter Text. |
+| `and_in` | Auswahl | both, counterparty oder purpose (Standard both). |
+| `not_pattern` | Text | Optionaler Ausschlusstext. |
+| `not_in` | Auswahl | both, counterparty oder purpose (Standard both). |
+| `sign` | Auswahl | out = Ausgaben, in = Einnahmen, leer = alle. |
+| `category` | Text | Kennung der Kategorie (nur für die Beispiele). |
+| `item` | Text | Kennung des Fixpostens. |
+| `limit` | Zahl | Höchstzahl der Beispiel-Umsätze (1 bis 25, Standard 8). |
+
+## get_rule_overview
+
+**Regelübersicht** – Je aktiver Regel: wie viele Umsätze passen, bei wie vielen sie die erste passende Regel ist und welche Regel oder welcher Fixposten sie verdeckt. Eine Regel mit Treffern, aber ohne Geltung, kann nie greifen. Ändert nichts.
+
+Keine Felder.
+
+## explain_booking
+
+**Zuordnung erklären** – Erklärt, warum ein Umsatz so zugeordnet ist: eigene Regel (mit dem getroffenen Text), Fixposten (Vertragsnummer, Name oder Wörter und Betrag), Standardregel oder eigenes Konto. Ändert nichts.
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`id`** | Text | Kennung des Eintrags. |
+
 ## suggest_categories
 
 **Kategorien vorschlagen** – Schlägt Regeln aus bisherigen Zuordnungen vor: gleiche Gegenseite mehrfach gleich zugeordnet, aber weitere Umsätze noch offen. Ändert nichts.
+
+Keine Felder.
+
+## suggest_transfers
+
+**Umbuchungen vorschlagen** – Findet mögliche Umbuchungen zwischen eigenen Konten (gleicher Betrag mit Gegenvorzeichen, wenige Tage auseinander). Ändert nichts.
+
+Keine Felder.
+
+## suggest_plans
+
+**Sparpläne vorschlagen** – Findet regelmäßige Käufe oder Verkäufe je Position (gleicher Betrag in gleichmäßigem Abstand), die ein Sparplan sein könnten. Ändert nichts.
 
 Keine Felder.
 
@@ -698,6 +850,15 @@ Keine Felder.
 | Feld | Typ | Beschreibung |
 |---|---|---|
 | `account` | Text | Konto-ID oder leer. |
+
+## assign_bookings
+
+**Kategorie zu Umsätzen zuordnen** – Ordnet mehreren Umsätzen auf einmal eine Kategorie zu (wie eine Handzuordnung: die Umsätze sind gegen Regeln gesperrt). Aufgeteilte Umsätze werden übersprungen.
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`ids`** | Objekt (JSON/YAML) | Liste der Umsatz-IDs. |
+| `category` | Text | Kategorie-ID (leer entfernt die Zuordnung). |
 
 ## assign_booking_account
 
@@ -854,6 +1015,17 @@ Keine Felder.
 | `account` | Text | Konto-ID für alle Dateien dieses Imports (sonst Erkennung über die eigene IBAN oder file_accounts). |
 | `file_accounts` | Objekt (JSON/YAML) | Zuordnung Dateiname → Konto-ID. |
 | `without_account` | Ja/Nein | Bewusst ohne Kontozuordnung importieren, wenn für Dateien kein Konto feststeht. |
+| `set_balances` | Ja/Nein | Trägt den Endsaldo jedes Auszugs zusätzlich als Kontostand zum Datum des Auszugs ein (mit dem Import rückgängig zu machen). |
+
+## import_depot_statements
+
+**Wertpapierabrechnungen importieren** – Importiert Käufe, Wiederanlagen und Verkäufe aus den hochgeladenen Wertpapierabrechnungen (PDF) in finanzcheck_import/depot_statements.json (Standard: Probelauf).
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| `dry_run` | Ja/Nein | Nur prüfen und berichten, nichts schreiben. |
+| `delete_file` | Ja/Nein | Löscht die Importdatei nach erfolgreichem Import. |
+| `create_positions` | Ja/Nein | Legt Positionen für unbekannte ISIN im Unterdepot an (sonst werden diese Buchungen übersprungen). |
 
 ## post_transfers
 

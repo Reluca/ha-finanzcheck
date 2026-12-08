@@ -157,8 +157,8 @@ class Export(unittest.TestCase):
         data = {"bookings": {"b1": split(b_(), [{"category": "food", "amount": -60.0}, {"category": "drug", "amount": -40.0, "note": "x"}]), "b2": b_()}}
         tables = dx.build_tables(data)
         header, rows = tables["buchungsteile"]
-        self.assertEqual(header, ["booking", "id", "amount", "category", "note"])
-        self.assertEqual(rows, [["b1", "s1", -60.0, "food", ""], ["b1", "s2", -40.0, "drug", "x"]])
+        self.assertEqual(header, ["booking", "id", "amount", "category", "note", "item", "contract"])
+        self.assertEqual(rows, [["b1", "s1", -60.0, "food", "", "", ""], ["b1", "s2", -40.0, "drug", "x", "", ""]])
         import io, json, zipfile
         z = zipfile.ZipFile(io.BytesIO(dx.build_zip(data, "2026-12-05T10:00:00+01:00", "x")))
         self.assertIn("csv/buchungsteile.csv", z.namelist())

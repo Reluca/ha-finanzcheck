@@ -17,6 +17,7 @@ from . import accounts as accounts_logic
 from . import bookings as booking_logic
 from . import migrations
 from . import rhythm
+from . import taxyear
 from .const import STORAGE_KEY, STORAGE_VERSION
 
 _LOGGER = logging.getLogger(__name__)
@@ -82,6 +83,13 @@ class FinanzStore:
         self.rules = data.get("rules", {})
         self.accounts = data.get("accounts", {})
         self.balances = data.get("balances", {})
+        self._upgrade_tax()
+
+    def _upgrade_tax(self) -> None:
+        """Alte Markierung `tax_relevant` (T-039) wird zur Steuerart "Sonstiges" (T-115); nur wenn es etwas zu übernehmen gibt, wird gespeichert."""
+        if any("tax_relevant" in b for b in self.bookings.values()):
+            taxyear.upgrade_legacy(self.bookings, self.settings.setdefault("tax", {}), self.language)
+            self._save()
 
     def _backup_before_migration(self, from_version: int) -> None:
         """Kopie der Datendatei neben der Hauptdatei, bevor Migrationsschritte laufen."""
@@ -100,6 +108,8 @@ class FinanzStore:
         try:
             for k in keys:
                 setattr(self, k, copy.deepcopy(data.get(k) or {}))
+            if any("tax_relevant" in b for b in self.bookings.values()):  # Export aus einer älteren Version (T-115)
+                taxyear.upgrade_legacy(self.bookings, self.settings.setdefault("tax", {}), self.language)
             self._save()
         except Exception:
             for k, v in before.items():
@@ -176,7 +186,8 @@ class FinanzStore:
 
     def apply_import(self, add: list[dict[str, Any]], remove: list[str], stats: dict[str, int] | None = None,
                      skipped: list[dict[str, Any]] | None = None, now: str | None = None, files: list[dict[str, Any]] | None = None,
-                     possible: list[dict[str, Any]] | None = None, assign: dict[str, str] | None = None) -> int:
+                     possible: list[dict[str, Any]] | None = None, assign: dict[str, str] | None = None,
+                     set_balances: list[dict[str, Any]] | None = None) -> int:
         """Umsätze übernehmen. Jeder Import bekommt eine Kennung (`import_id` an den Umsätzen) und einen Protokolleintrag;
         zusammengeführte manuelle Einträge werden darin aufbewahrt, damit der Import rückgängig gemacht werden kann."""
         iid = _new_id()
@@ -186,13 +197,69 @@ class FinanzStore:
         assigned = [bid for bid in (assign or {}) if bid in self.bookings]  # vorhandene Umsätze ohne Konto, die das Konto ergänzt bekommen (T-081)
         for bid in assigned:
             self.bookings[bid]["own_account"] = assign[bid]
+        done: list[dict[str, Any]] = []  # gesetzte Kontostände (T-106) mit altem Wert, damit Rückgängig sie zurücknehmen kann
+        for b in set_balances or []:
+            if b["account"] in self.accounts:
+                done.append({"account": b["account"], "date": b["date"], "value": b["value"], "prev": self.balances.get(b["account"], {}).get(b["date"])})
+                self.balances.setdefault(b["account"], {})[b["date"]] = b["value"]
         log = self.settings.setdefault("import_log", [])
         log.append({"id": iid, "time": now or datetime.now().isoformat(timespec="minutes"), "added": len(add), "stats": dict(stats or {}),
                     "skipped": (skipped or [])[:30], "merged": merged, "files": list(files or []), "possible": (possible or [])[:30],
-                    "assigned": assigned})
+                    "assigned": assigned, "balances": done})
         del log[: -self.IMPORT_LOG_MAX]
         self._save()
         return len(add)
+
+    def apply_depot_import(self, add: list[dict[str, Any]], new_positions: list[dict[str, Any]], stats: dict[str, int] | None = None,
+                           now: str | None = None, files: list[dict[str, Any]] | None = None) -> str:
+        """Buchungen aus Wertpapierabrechnungen übernehmen (T-136). Neue Positionen und Buchungen tragen die Kennung des Imports (`import_id`);
+        der Protokolleintrag (kind "depot") erlaubt Rückgängig. `add[i]["position"]` ist eine Positions-ID oder eine Referenz "new:<n>" aus `new_positions`."""
+        iid = _new_id()
+        refs: dict[str, str] = {}
+        created: list[str] = []
+        for np in new_positions:
+            if np["depot"] not in self.depots:
+                raise KeyError(f"Depot {np['depot']} unbekannt")
+            pid = _new_id()
+            self.positions[pid] = {"archived": False, "name": np["name"], "isin": np["isin"], "depot": np["depot"], "ud": np["ud"], "import_id": iid}
+            refs[np["ref"]] = pid
+            created.append(pid)
+        tids: list[str] = []
+        for a in add:
+            pid = refs.get(a["position"], a["position"])
+            if pid not in self.positions:
+                raise KeyError(f"Position {pid} unbekannt")
+            tid = _new_id()
+            self.transactions[tid] = {"status": "confirmed", "plan_id": None, "slot": a.get("slot"), "position": pid, "date": a["date"], "side": a["side"],
+                                      "units": a["units"], "price": a["price"], "fees": a.get("fees", 0.0), "note": a.get("note", ""), "import_id": iid,
+                                      **({"tax": a["tax"]} if a.get("tax") is not None else {})}
+            tids.append(tid)
+        log = self.settings.setdefault("import_log", [])
+        log.append({"id": iid, "kind": "depot", "time": now or datetime.now().isoformat(timespec="minutes"), "added": len(tids), "stats": dict(stats or {}),
+                    "skipped": [], "merged": {}, "files": list(files or []), "possible": [], "assigned": [], "balances": [], "positions": created})
+        del log[: -self.IMPORT_LOG_MAX]
+        self._save()
+        return iid
+
+    def _undo_depot_import(self, entry: dict[str, Any], dry_run: bool) -> dict[str, int]:
+        iid = entry["id"]
+        tids = [tid for tid, t in self.transactions.items() if t.get("import_id") == iid]
+        gone = set(tids)
+        used = {t.get("position") for tid, t in self.transactions.items() if tid not in gone}
+        planned = {p.get("position") for p in self.plans.values()} | {p.get("to_position") for p in self.plans.values()}
+        pids = [pid for pid in entry.get("positions", []) if pid in self.positions and pid not in used and pid not in planned
+                and not self.prices.get(pid) and not self.positions[pid].get("distributions")]
+        info = {"entfernt": len(tids), "positionen_entfernt": len(pids), "depot": 1, "staende_zurueck": 0, "konto_zurueckgesetzt": 0, "bearbeitet": 0, "verbucht": 0,
+                "manuell_wiederhergestellt": 0, "positionen_behalten": sum(1 for pid in entry.get("positions", []) if pid in self.positions) - len(pids)}
+        if dry_run:
+            return info
+        for tid in tids:
+            del self.transactions[tid]
+        for pid in pids:
+            del self.positions[pid]
+        entry["undone"] = datetime.now().isoformat(timespec="minutes")
+        self._save()
+        return info
 
     def import_log(self) -> list[dict[str, Any]]:
         return self.settings.get("import_log", [])
@@ -205,9 +272,12 @@ class FinanzStore:
             raise KeyError(f"Import {iid} unbekannt (oder schon aus dem Protokoll gefallen)")
         if entry.get("undone"):
             raise KeyError("Dieser Import wurde schon rückgängig gemacht")
+        if entry.get("kind") == "depot":
+            return self._undo_depot_import(entry, dry_run)
         ids = [bid for bid, b in self.bookings.items() if b.get("import_id") == iid]
         assigned = [bid for bid in entry.get("assigned", []) if bid in self.bookings]
-        info = {"konto_zurueckgesetzt": len(assigned), "entfernt": len(ids), "bearbeitet": sum(1 for i in ids if self.bookings[i].get("locked")),
+        bal = [b for b in entry.get("balances", []) if self.balances.get(b["account"], {}).get(b["date"]) == b["value"]]  # nur unveränderte Stände
+        info = {"staende_zurueck": len(bal), "konto_zurueckgesetzt": len(assigned), "entfernt": len(ids), "bearbeitet": sum(1 for i in ids if self.bookings[i].get("locked")),
                 "verbucht": sum(1 for i in ids if self.bookings[i].get("posted")),
                 "manuell_wiederhergestellt": len(entry.get("merged", {}))}
         if dry_run:
@@ -217,6 +287,12 @@ class FinanzStore:
         for bid in assigned:
             self.bookings[bid].pop("own_account", None)
         entry["assigned"] = []
+        for b in bal:  # in umgekehrter Reihenfolge: alter Wert zurück bzw. Eintrag entfernen
+            if b.get("prev") is None:
+                self.balances.get(b["account"], {}).pop(b["date"], None)
+            else:
+                self.balances[b["account"]][b["date"]] = b["prev"]
+        entry["balances"] = []
         for bid, rec in entry.get("merged", {}).items():
             self.bookings.setdefault(bid, rec)
         entry["merged"] = {}
@@ -251,9 +327,24 @@ class FinanzStore:
             del mem[: -self.DELETED_MAX]
         self._save()
 
+    @staticmethod
+    def _tidy_rule(rule: dict[str, Any]) -> None:
+        """Felder von "Suchen in", UND-Text und Ausschluss (T-124) bereinigen: unbekannter Bereich wird "both", ein leerer Zusatz- oder
+        Ausschlusstext entfällt samt seinem Bereich. Regeln aus früheren Versionen ohne diese Felder bleiben unverändert gültig."""
+        rule["pattern_in"] = booking_logic.rule_scope(rule.get("pattern_in"))
+        for text_key, scope_key in booking_logic.RULE_TEXT_FIELDS:
+            text = str(rule.get(text_key) or "").strip()
+            if booking_logic._parts(text):
+                rule[text_key], rule[scope_key] = text, booking_logic.rule_scope(rule.get(scope_key))
+            else:
+                rule.pop(text_key, None)
+                rule.pop(scope_key, None)
+
     def add_rule(self, **fields: Any) -> str:
         rid = _new_id()
-        self.rules[rid] = {"archived": False, **fields}
+        rule = {"archived": False, **fields}
+        self._tidy_rule(rule)
+        self.rules[rid] = rule
         self._save()
         return rid
 
@@ -261,6 +352,7 @@ class FinanzStore:
         if rid not in self.rules:
             raise KeyError(f"Regel {rid} unbekannt")
         self.rules[rid].update(fields)
+        self._tidy_rule(self.rules[rid])
         self._save()
 
     def move_rule(self, rid: str, direction: str) -> bool:
@@ -590,6 +682,7 @@ class FinanzStore:
             parts = [f"{n} {w}" for n, w in ((use["umsaetze"], "Umsätze"), (use["posten"], "Posten"), (use["regeln"], "Regeln"), (use["budget"], "Budget")) if n]
             raise ValueError("Die Kategorie wird noch verwendet (" + ", ".join(parts) + "). Zuerst in eine andere Kategorie zusammenführen.")
         del self.categories[cid]
+        (self.settings.get("tax") or {}).get("links", {}).pop(f"category:{cid}", None)  # Steuer-Zuordnung (T-115) der gelöschten Kategorie
         self._save()
 
     def merge_categories(self, source: str, target: str, dry_run: bool = True) -> dict[str, Any]:
@@ -630,13 +723,125 @@ class FinanzStore:
                 if k in src:
                     dst[k] = src[k]
         del self.categories[source]
+        taxyear.move_category_link(self.settings.get("tax"), source, target)  # Steuer-Zuordnung (T-115) geht mit
         self._save()
         return out
 
+    # Steuerjahr (T-115, T-116)
+    @property
+    def tax(self) -> dict[str, Any]:
+        """Steuerarten und Zuordnungen (schreibend nur über die tax_*-Methoden)."""
+        return self.settings.get("tax") or {}
+
+    def tax_save_type(self, tid: str | None, name: str) -> str:
+        tid = taxyear.save_type(self.settings.setdefault("tax", {}), self.language, tid, name)
+        self._save()
+        return tid
+
+    def tax_delete_type(self, tid: str) -> None:
+        taxyear.delete_type(self.settings.setdefault("tax", {}), self.language, tid, self.bookings)
+        self._save()
+
+    def tax_set_link(self, kind: str, target: str, tid: str | None, share: Any = 100.0) -> None:
+        if kind == "item" and target not in self.items:
+            raise KeyError(f"Posten {target} unbekannt")
+        if kind == "category" and target not in self.categories:
+            raise KeyError(f"Kategorie {target} unbekannt")
+        taxyear.set_link(self.settings.setdefault("tax", {}), self.language, kind, target, tid, share)
+        self._save()
+
+    def set_booking_tax(self, bid: str, mode: str | None = None, tid: str | None = None, share: Any = "keep", note: str | None = None) -> None:
+        """Steuer-Felder eines Umsatzes: mode "auto" (nach Zuordnung), "type" (Steuerart `tid` von Hand) oder "off" (keine Steuerart); share None = Anteil der Zuordnung,
+        Zahl 0 bis 100 = eigener Anteil; note = Beleghinweis (leer = löschen). Nicht übergebene Angaben bleiben unverändert."""
+        b = self.bookings.get(bid)
+        if b is None:
+            raise KeyError(f"Umsatz {bid} unbekannt")
+        if mode == "type":
+            if tid not in taxyear.types_of(self.tax, self.language):
+                raise KeyError(f"Steuerart {tid} unbekannt")
+            if b.get("kind") == "transfer":
+                raise ValueError("Umbuchungen zählen nicht im Steuerjahr")
+        new_share = b.get("tax_share") if share == "keep" else (None if share is None else taxyear.clean_share(share))
+        if mode == "type":
+            b["tax_type"] = tid
+            b.pop("tax_off", None)
+        elif mode == "off":
+            b.pop("tax_type", None)
+            b["tax_off"] = True
+        elif mode == "auto":
+            b.pop("tax_type", None)
+            b.pop("tax_off", None)
+        if new_share is None:
+            b.pop("tax_share", None)
+        else:
+            b["tax_share"] = new_share
+        if note is not None:
+            note = " ".join(str(note).split())[: taxyear.NOTE_MAX]
+            if note:
+                b["tax_note"] = note
+            else:
+                b.pop("tax_note", None)
+        self._save()
+
     # Posten
+    @staticmethod
+    def _tidy_extra(fields: dict[str, Any]) -> None:
+        """Vertragsende im Zusatz als JJJJ-MM-TT ablegen, wenn es lesbar ist (auch TT.MM.JJJJ); Unlesbares bleibt unverändert (T-140)."""
+        extra = fields.get("extra")
+        if isinstance(extra, dict) and extra.get("contract_end"):
+            day = rhythm.parse_day(extra["contract_end"])
+            if day is not None:
+                fields["extra"] = {**extra, "contract_end": day.isoformat()}
+
+    def end_item_at_contract_end(self, iid: str) -> str:
+        """Posten zum Vertragsende beenden (T-140): `end` = Monat des Vertragsendes. Gibt den Monat zurück."""
+        it = self.items.get(iid)
+        if it is None:
+            raise KeyError(f"Posten {iid} unbekannt")
+        end = rhythm.parse_day((it.get("extra") or {}).get("contract_end"))
+        if end is None:
+            raise ValueError("Der Posten hat kein lesbares Vertragsende (JJJJ-MM-TT oder TT.MM.JJJJ)")
+        ym = end.strftime("%Y-%m")
+        if it.get("start") and ym < it["start"]:
+            raise ValueError("Das Vertragsende liegt vor dem Start des Postens")
+        it["end"] = ym
+        self._save()
+        return ym
+
+    def ignore_contract_end(self, iid: str) -> None:
+        """Hinweis "Vertrag abgelaufen" für das jetzige Vertragsende ausblenden (T-140); ein geändertes Vertragsende meldet sich wieder."""
+        it = self.items.get(iid)
+        if it is None:
+            raise KeyError(f"Posten {iid} unbekannt")
+        end = rhythm.parse_day((it.get("extra") or {}).get("contract_end"))
+        if end is None:
+            raise ValueError("Der Posten hat kein lesbares Vertragsende (JJJJ-MM-TT oder TT.MM.JJJJ)")
+        it["extra"] = {**(it.get("extra") or {}), "contract_end_ignored": end.isoformat()}
+        self._save()
+
+    def apply_contract_end_auto(self, today: Any) -> list[str]:
+        """Ist die Einstellung "Posten zum Vertragsende automatisch beenden" an (Standard aus), setzt sie `end` bei Posten mit abgelaufenem Vertrag (T-140).
+        Je Vertragsende nur einmal (`extra.contract_end_auto` merkt es): wer das Ende im Posten wieder entfernt, behält den Posten aktiv. Gibt die Posten zurück."""
+        if not self.settings.get("contract_end_auto"):
+            return []
+        from . import recurring  # spät, damit store.py ohne recurring ladbar bleibt
+
+        done = []
+        for iid, it in self.items.items():
+            end = recurring.expired_contract(it, today)
+            if end is None or (it.get("extra") or {}).get("contract_end_auto") == end.isoformat():
+                continue
+            it["end"] = end.strftime("%Y-%m")
+            it["extra"] = {**(it.get("extra") or {}), "contract_end_auto": end.isoformat()}
+            done.append(iid)
+        if done:
+            self._save()
+        return done
+
     def add_item(self, amount: float, amount_from: str, **fields: Any) -> str:
         if fields["category"] not in self.categories:
             raise KeyError(f"Kategorie {fields['category']} unbekannt")
+        self._tidy_extra(fields)
         iid = _new_id()
         self.items[iid] = {
             "archived": False,
@@ -650,6 +855,7 @@ class FinanzStore:
     def update_item(self, iid: str, **fields: Any) -> None:
         if iid not in self.items:
             raise KeyError(f"Posten {iid} unbekannt")
+        self._tidy_extra(fields)
         self.items[iid].update(fields)
         if fields.get("start"):
             rhythm.align_first_amount(self.items[iid], fields["start"])

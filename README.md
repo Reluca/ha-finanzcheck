@@ -59,30 +59,16 @@ Alle Bilder zeigen erfundene Daten (Demo- oder Testdaten, keine echten Konten od
 
 | | |
 |---|---|
-| ![Übersicht](docs/images/overview.png)<br>**Übersicht** mit Summen, Vermögensverlauf und Depot | ![Monat](docs/images/month.png)<br>**Monat:** Plan und Ist je Posten |
-| ![Umsätze](docs/images/bookings.png)<br>**Umsätze** mit Kategorien und Sortierung | ![Posten](docs/images/items.png)<br>**Posten** und Kategorien |
-| ![Depot](docs/images/depot.png)<br>**Depot** mit Positionen, Gewinn/Verlust nach FIFO | ![Konten](docs/images/accounts.png)<br>**Konten** mit Verlauf |
-| ![Willkommen](docs/images/welcome.png)<br>**Willkommenskarte** bei leerer Installation | ![CSV-Import](docs/images/csv-mapping.png)<br>**CSV-Import:** Spalten zuordnen |
-| ![Kurse per CSV](docs/images/csv-prices.png)<br>**Kurse per CSV** mit Probelauf | ![Optionen](docs/images/options.png)<br>**Optionen** der Integration |
-| ![Geführte Einrichtung](docs/images/wizard.png)<br>**Geführte Einrichtung** (Schritt für Schritt) | ![Import](docs/images/import.png)<br>**Import:** Kontoauszug, Importprotokoll, Kurse |
-| ![Einstellungen](docs/images/settings.png)<br>**Einstellungen:** Regeln, Einrichtung, Export, Wartung | ![Umsatz aufteilen](docs/images/split.png)<br>**Umsatz aufteilen** auf mehrere Kategorien |
-| ![Vorschläge](docs/images/learn.png)<br>**Vorschläge aus Zuordnungen** (lokal gelernt) | ![Erkennen und Hinweise](docs/images/recurring.png)<br>**Erkennen & Hinweise** zu Fixposten |
-| ![Budgets](docs/images/budgets.png)<br>**Budgets** mit Ampel | ![Kalender und Prognose](docs/images/outlook.png)<br>**Kalender & Prognose** |
-| ![Jahresanalyse](docs/images/year.png)<br>**Jahresanalyse** | ![Renditen](docs/images/returns.png)<br>**Renditen** und Vergleichswert |
-| ![Verlauf](docs/images/position-history.png)<br>**Verlauf einer Position** mit Rendite und Kostenvergleich | ![Aufteilung](docs/images/allocation.png)<br>**Aufteilung & Kursalarme** |
-| ![Import mit Konto](docs/images/import-konto.png)<br>**Kontoauszug prüfen** mit Konto der Umsätze | ![Übersprungene Datei](docs/images/import-skipped.png)<br>**Nicht lesbare Datei** wird übersprungen |
-| ![Import erfolgreich](docs/images/import-done.png)<br>**Import erfolgreich** | ![Symbol wählen](docs/images/icon-picker.png)<br>**Symbol wählen** mit Suche |
-| ![Frühere Umsätze](docs/images/assign-items.png)<br>**Frühere Umsätze zuordnen** | ![Kategorie bearbeiten](docs/images/category-edit.png)<br>**Kategorie bearbeiten:** Zusammenführen, Löschen |
-| ![Verschlüsselter Export](docs/images/export-enc.png)<br>**Verschlüsselter Export** | |
+| ![Übersicht](docs/images/overview.png)<br>**Übersicht** mit Summen, Vermögensverlauf und Depot | ![Monat](docs/images/month.png)<br>**Monat:** Plan und Ist je Posten mit Status |
+| ![Umsätze](docs/images/bookings.png)<br>**Umsätze** mit Kategorien und Sortierung | ![Dashboard](docs/images/dashboard.png)<br>**Dashboard** aus der Vorlage (siehe unten) |
+| ![Steuerjahr](docs/images/steuerjahr.png)<br>**Steuerjahr:** Auswertung je Steuerart mit Anteil und Export | |
 
+Weitere Bilder und Abläufe (Import, Einstellungen, Budgets, Kalender, Renditen, Dialoge) stehen im [Benutzerhandbuch](docs/HANDBUCH.md); alle Bilder liegen in [docs/images](docs/images).
 
 ## Ansicht in Home Assistant
 - **Panel in der Seitenleiste:** funktioniert sofort nach der Installation.
 - **Eigenes Dashboard:** Im Panel unter *Einstellungen* → *Ansicht in Home Assistant* → *Dashboard-Vorlage anzeigen* kopieren und im Raw-Editor einfügen. Nur Standardkarten von Home Assistant und die mitgelieferte Monatskarte, **nichts aus HACS nötig**. Voraussetzungen je Karte: [DASHBOARD.md](docs/DASHBOARD.md).
 - **Grafana (optional):** fertige Datei [`grafana/FinanzCheck-Grafana.json`](grafana/FinanzCheck-Grafana.json); braucht Grafana und MariaDB/MySQL als Recorder-Datenbank. Anleitung: [GRAFANA.md](docs/GRAFANA.md).
-
-![Dashboard aus der Vorlage](docs/images/dashboard.png)
-*Dashboard aus der Vorlage mit Monatskarte, Entitätskarten und Verlaufsdiagrammen (Demo-Daten).*
 
 ## Dokumentation
 - [**Benutzerhandbuch**](docs/HANDBUCH.md) – was du in welchem Reiter mit welcher Schaltfläche tun kannst, mit typischen Abläufen

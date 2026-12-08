@@ -113,12 +113,12 @@ class ImportBuildTests(unittest.TestCase):
         self.assertEqual(res["new"], 5)
         self.assertEqual(len(res["payload"]["bookings"]), 5)
 
-    def test_gap_between_statements_is_rejected(self):
-        broken = RAW2.replace("3.947,80 H", "3.000,00 H")  # Anfangssaldo passt nicht zum Vormonat und nicht zu den Buchungen
+    def test_unbalanced_statement_is_rejected(self):
+        broken = RAW2.replace("3.947,80 H", "3.000,00 H")  # Anfangssaldo passt nicht zu den Buchungen des Auszugs: echter Fehler (T-113: Lücke allein lehnt nicht ab)
         res = bs.build_import([("jan.pdf", RAW), ("feb.pdf", broken)])
         self.assertIsNone(res["payload"])
         self.assertTrue(any("Saldo weicht" in p for p in res["problems"]))
-        self.assertTrue(any("schließt nicht" in p for p in res["problems"]))
+        self.assertFalse(any("schließt nicht" in p for p in res["problems"]))  # die Lücke ist nur ein Hinweis
 
     def test_foreign_text_is_rejected(self):
         res = bs.build_import([("x.pdf", "Das ist kein Kontoauszug")])
@@ -287,10 +287,11 @@ class AusschlusswoerterTests(unittest.TestCase):
         self.assertEqual(words, {"anna", "ben", "clara", "mustermann"})  # "xy" ist zu kurz
 
     def test_name_zieht_keinen_posten_an(self):
-        b = bk_(counterparty="Musterbeitrag Dauerauftrag", purpose="von Anna", amount=-99.0)  # Name nicht zusammenhängend im Text
-        self.assertEqual(bk.match_item(b, self.ITEMS4), "i_x")  # ohne Ausschluss: zwei Wörter, Treffer
+        b = bk_(counterparty="Musterbeitrag Dauerauftrag", purpose="von Anna", amount=-10.0)  # Name nicht zusammenhängend im Text
+        self.assertEqual(bk.match_item(b, self.ITEMS4), "i_x")  # ohne Ausschluss: zwei Wörter und passender Betrag (T-118), Treffer
+        self.assertIsNone(bk.match_item({**b, "amount": -99.0}, self.ITEMS4))  # T-118: nur über Namenswörter und mit falschem Betrag kein Treffer
         bk.set_extra_generic({"anna"})
-        self.assertIsNone(bk.match_item(b, self.ITEMS4))  # "anna" ist nur ein Vorname: ein Wort genügt nicht
+        self.assertIsNone(bk.match_item({**b, "amount": -99.0}, self.ITEMS4))  # "anna" ist nur ein Vorname: ein Wort genügt nicht
 
 
 class StemMatchTests(unittest.TestCase):
@@ -588,7 +589,7 @@ class SigFooterTests(unittest.TestCase):
         b = bk_(purpose="Rechnung 4711 Kontonummer 123456", counterparty="Shop")
         clean = bk_(purpose="Rechnung 4711", counterparty="Shop")
         self.assertEqual(bk.booking_sig(b), bk.booking_sig(clean))
-        old = ""
+        old = "\x08"
         old_sig = bk._sig(b, bk.SIG_FOOTER_V0)
         self.assertNotEqual(old_sig, bk.booking_sig(b))      # früher blieb der Fuß in der Signatur
         self.assertIn("Kontonummer", old_sig)
@@ -625,6 +626,77 @@ class SigFooterTests(unittest.TestCase):
         nb = bk_(key="neu2", purpose="Rechnung 9999", counterparty="Shop", amount=-12.5)
         gone = [{"key": "x", "sig": bk._sig(bk_(purpose="Rechnung 4711 Kontonummer 1", counterparty="Shop", amount=-12.5), bk.SIG_FOOTER_V0), "date": nb["date"]}]
         self.assertEqual(len(bk.plan_import({}, [nb], {}, {}, {}, lambda n: None, gone)["add"]), 1)
+
+
+class MehrfachLeerzeichenTests(unittest.TestCase):
+    """T-101: Auszüge, bei denen Felder durch mehrere Leerzeichen getrennt sind (erfundene Texte)."""
+
+    @staticmethod
+    def wide(text):
+        import re
+        text = re.sub(r"(neuer|alter) Kontostand vom", r"\1   Kontostand   vom", text)
+        text = re.sub(r"(vom \d{2}\.\d{2}\.\d{4}) ([\d.]+,\d{2}) ([SH])", r"\1      \2    \3", text)
+        text = re.sub(r"(?m)^(\d{2}\.\d{2}\.) (\d{2}\.\d{2}\.) (.+?) ([\d.]+,\d{2}) ([SH])$", r"\1  \2   \3   \4  \5", text)
+        return re.sub(r"(?m)^([\d.]+,\d{2}) ([SH])$", r"\1   \2", text)
+
+    def test_wide_spacing_reconciles(self):
+        raw = self.wide(RAW)
+        self.assertNotEqual(raw, RAW)
+        st = bs.parse_statement(raw)
+        self.assertEqual((st.opening, st.closing, len(st.bookings)), (1000.0, 3947.8, 4))
+        self.assertEqual(st.check(), 0.0)
+        self.assertEqual([b["amount"] for b in st.bookings], [b["amount"] for b in bs.parse_statement(RAW).bookings])
+
+    def test_wide_spacing_imports_and_chains(self):
+        res = bs.build_import([("feb.pdf", self.wide(RAW2)), ("jan.pdf", self.wide(RAW))])
+        self.assertEqual(res["problems"], [])
+        self.assertEqual(res["skipped"], [])
+        self.assertTrue(all(r["saldo_ok"] and r["anschluss_ok"] for r in res["statements"]))
+
+    def test_missing_closing_balance_is_named(self):
+        raw = RAW.replace("neuer Kontostand vom 30.01.2026 3.947,80 H", "")
+        res = bs.build_import([("x.pdf", raw)])
+        self.assertIsNone(res["payload"])
+        self.assertEqual(res["skipped"][0]["grund"], "Endsaldo nicht gefunden")
+
+
+class KettenJeKontoTests(unittest.TestCase):
+    """T-104: Anschlussprüfung je Konto (erfundene Auszüge zweier Konten in einem Import)."""
+
+    A = "IBAN: DE02 1203 0000 0000 2020 51 BIC: BYLADEM1001\n"
+    B = "IBAN: DE89 3704 0044 0532 0130 00 BIC: COBADEFF\n"
+
+    @staticmethod
+    def with_iban(text, iban):
+        return text.replace("alter Kontostand vom", iban + "alter Kontostand vom", 1)
+
+    def test_own_iban_is_read(self):
+        self.assertEqual(bs.parse_statement(self.with_iban(RAW, self.A)).iban, "DE02120300000000202051")
+        self.assertEqual(bs.parse_statement(RAW).iban, "")
+
+    def test_two_accounts_in_any_order(self):
+        files = [("b_jan.pdf", self.with_iban(RAW, self.B)), ("a_feb.pdf", self.with_iban(RAW2, self.A)),
+                 ("a_jan.pdf", self.with_iban(RAW, self.A)), ("b_feb.pdf", self.with_iban(RAW2, self.B))]
+        res = bs.build_import(files)
+        self.assertEqual(res["problems"], [])
+        by = {r["datei"]: r for r in res["statements"]}
+        self.assertEqual(by["a_jan.pdf"]["own_iban"], "DE02120300000000202051")
+        self.assertEqual(by["b_feb.pdf"]["own_iban"], "DE89370400440532013000")
+        self.assertTrue(all(r["anschluss_ok"] for r in res["statements"]))
+        self.assertEqual({b["own_iban"] for b in res["payload"]["bookings"] if b["datei"] == "b_jan.pdf"}, {"DE89370400440532013000"})
+
+    def test_gap_in_one_chain_is_named_and_other_chain_untouched(self):
+        raw_b = self.with_iban(RAW, self.B)
+        a_bad = self.with_iban(RAW2, self.A)  # Konto A hat keinen Januar: Februar schließt nicht an den (fehlenden) Vorgänger an
+        res = bs.build_import([("a_feb.pdf", a_bad), ("b_jan.pdf", raw_b)])
+        self.assertEqual(res["problems"], [])  # jede Kette für sich beginnt am ersten Auszug, keine Lücke erkennbar
+        res = bs.build_import([("a_jan.pdf", self.with_iban(RAW, self.A)), ("a_feb.pdf", a_bad.replace("3.947,80 H", "3.900,00 H", 1)), ("b_jan.pdf", raw_b)])
+        self.assertTrue(any("a_feb.pdf" in p for p in res["problems"]))
+        self.assertFalse(any("b_jan.pdf" in p for p in res["problems"]))
+
+    def test_without_iban_balances_link_chains(self):
+        res = bs.build_import([("x.pdf", RAW2), ("y.pdf", RAW)])
+        self.assertEqual(res["problems"], [])
 
 
 if __name__ == "__main__":

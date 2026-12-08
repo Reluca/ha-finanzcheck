@@ -10,6 +10,7 @@ nicht vom Folgemonat abgezogen (der Übertrag ist nie negativ); jeder Monat begi
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
 from .bookings import category_slug
@@ -66,3 +67,32 @@ def status(categories: dict[str, dict[str, Any]], spend: dict[str, dict[str, Any
         out.append({"id": cid, "name": cat["name"], **st, "history": hist})
     out.sort(key=lambda r: ({"over": 0, "warn": 1, "ok": 2}[r["level"]], -(r["percent"] or 0), r["name"]))
     return out
+
+
+def month_series(categories: dict[str, dict[str, Any]], spend: dict[str, dict[str, Any]], today: date) -> dict[str, dict[str, Any]]:
+    """Verfügbarer Betrag (Budget plus Übertrag) je Monat für die Langzeitstatistik (T-133), gleiche Rechnung wie `category_status`.
+
+    Nur Kategorien mit Budget (nicht archiviert, keine Einnahmen). Erster Monat: `budget_from`, sonst der erste Monat mit Ausgaben in der Kategorie,
+    sonst der laufende Monat; letzter Monat: der laufende. Rückgabe: {slug: {"name": Kategoriename, "months": {"YYYY-MM": verfügbar}}} (Schlüssel wie
+    bei `bookings.spending_by_category_month`, damit sich Ausgegeben und Verfügbar in der Statistik über den Namensteil zuordnen lassen)."""
+    now = month_index(f"{today.year:04d}-{today.month:02d}")
+    out: dict[str, dict[str, Any]] = {}
+    for cat in categories.values():
+        if cat.get("archived") or cat.get("direction") == "income" or not (cat.get("budget") or 0) > 0:
+            continue
+        slug = category_slug(cat["name"])
+        spent_months = sorted((spend.get(slug) or {}).get("months", {}))
+        first = cat.get("budget_from") or (spent_months[0] if spent_months else _ym(now))
+        months: dict[str, float] = {}
+        for i in range(month_index(first), now + 1):
+            st = category_status(cat, spend, _ym(i))
+            if st is not None:
+                months[_ym(i)] = st["available"]
+        if months:
+            entry = out.setdefault(slug, {"name": cat["name"], "months": {}})
+            entry["months"].update(months)  # zwei Kategorien mit gleichem Namensteil: spätere überschreiben dieselben Monate
+    return out
+
+
+def month_series_names(bm: dict[str, dict[str, Any]]) -> dict[str, str]:
+    return {f"budget_{slug}_month": f"FinanzCheck Budget: {e['name']}" for slug, e in bm.items()}
