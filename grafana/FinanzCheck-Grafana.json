@@ -32,7 +32,7 @@
  ],
  "timezone": "browser",
  "schemaVersion": 39,
- "version": 7,
+ "version": 8,
  "refresh": "1h",
  "time": {
   "from": "now-6M",
@@ -44,7 +44,34 @@
   "list": []
  },
  "templating": {
-  "list": []
+  "list": [
+   {
+    "name": "fix",
+    "label": "Fixkosten-Kategorien",
+    "type": "query",
+    "datasource": {
+     "type": "mysql",
+     "uid": "${DS_MARIADB}"
+    },
+    "query": "SELECT '(keine)' AS __text, '__keine__' AS __value\nUNION ALL\nSELECT REPLACE(m.name, 'FinanzCheck Ausgaben: ', '') AS __text, m.statistic_id AS __value\nFROM statistics_meta m WHERE m.statistic_id REGEXP '^finanzcheck:cat_'",
+    "definition": "SELECT '(keine)' AS __text, '__keine__' AS __value\nUNION ALL\nSELECT REPLACE(m.name, 'FinanzCheck Ausgaben: ', '') AS __text, m.statistic_id AS __value\nFROM statistics_meta m WHERE m.statistic_id REGEXP '^finanzcheck:cat_'",
+    "multi": true,
+    "includeAll": false,
+    "refresh": 2,
+    "sort": 1,
+    "hide": 0,
+    "current": {
+     "selected": true,
+     "text": [
+      "(keine)"
+     ],
+     "value": [
+      "__keine__"
+     ]
+    },
+    "description": "Kategorien, die als Fixkosten gelten (Kategorien mit Posten, Sparen, Vorsorge). Einmal wählen und das Dashboard speichern."
+   }
+  ]
  },
  "panels": [
   {
@@ -55,7 +82,7 @@
    "gridPos": {
     "x": 0,
     "y": 0,
-    "w": 4,
+    "w": 3,
     "h": 4
    },
    "datasource": {
@@ -114,9 +141,9 @@
    "title": "Depotwert",
    "description": "Bestand x letzter bekannter Kurs, alle aktiven Positionen.",
    "gridPos": {
-    "x": 4,
+    "x": 3,
     "y": 0,
-    "w": 4,
+    "w": 3,
     "h": 4
    },
    "datasource": {
@@ -175,9 +202,9 @@
    "title": "Kontostände",
    "description": "Summe der letzten bekannten Stände aller aktiven Konten.",
    "gridPos": {
-    "x": 8,
+    "x": 6,
     "y": 0,
-    "w": 4,
+    "w": 3,
     "h": 4
    },
    "datasource": {
@@ -236,9 +263,9 @@
    "title": "Einstand Depot",
    "description": "Kostenbasis nach FIFO ab dem Startdatum der Gewinnrechnung (Bestand zum Kurs dieses Tages, danach echte Käufe).",
    "gridPos": {
-    "x": 12,
+    "x": 9,
     "y": 0,
-    "w": 4,
+    "w": 3,
     "h": 4
    },
    "datasource": {
@@ -294,12 +321,12 @@
   {
    "id": 5,
    "type": "stat",
-   "title": "Gewinn/Verlust offen",
-   "description": "Depotwert minus Einstand, gerechnet ab dem Startdatum der Gewinnrechnung (Entität „Gewinnrechnung ab“). Davor ist der Wert 0.",
+   "title": "Gewinn/Verlust seit Kauf",
+   "description": "Offen plus realisiert plus der manuell eingetragene historische Gewinn/Verlust, gerechnet ab dem Startdatum der Gewinnrechnung (Entität „Gewinnrechnung ab“).",
    "gridPos": {
-    "x": 16,
+    "x": 12,
     "y": 0,
-    "w": 4,
+    "w": 3,
     "h": 4
    },
    "datasource": {
@@ -314,7 +341,7 @@
       "uid": "${DS_MARIADB}"
      },
      "format": "time_series",
-     "rawSql": "SELECT FROM_UNIXTIME(s.start_ts) AS time, REPLACE(m.name, 'FinanzCheck ', '') AS metric, s.mean AS value\nFROM statistics s JOIN statistics_meta m ON m.id = s.metadata_id\nWHERE m.statistic_id = 'finanzcheck:portfolio_unrealized'\n  AND $__unixEpochFilter(s.start_ts)\nORDER BY s.start_ts ASC",
+     "rawSql": "SELECT FROM_UNIXTIME(s.start_ts) AS time, REPLACE(m.name, 'FinanzCheck ', '') AS metric, s.mean AS value\nFROM statistics s JOIN statistics_meta m ON m.id = s.metadata_id\nWHERE m.statistic_id = 'finanzcheck:portfolio_gain_all'\n  AND $__unixEpochFilter(s.start_ts)\nORDER BY s.start_ts ASC",
      "rawQuery": true,
      "editorMode": "code"
     }
@@ -359,12 +386,77 @@
   {
    "id": 6,
    "type": "stat",
+   "title": "Gewinn/Verlust im Monat",
+   "description": "Veränderung des Gewinns seit Kauf im laufenden Monat (Käufe und Verkäufe heben sich heraus). Braucht Statistik ab dem letzten Tag des Vormonats.",
+   "gridPos": {
+    "x": 15,
+    "y": 0,
+    "w": 3,
+    "h": 4
+   },
+   "datasource": {
+    "type": "mysql",
+    "uid": "${DS_MARIADB}"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "mysql",
+      "uid": "${DS_MARIADB}"
+     },
+     "format": "time_series",
+     "rawSql": "WITH daily AS (\n  SELECT s.start_ts AS ts, s.mean AS v, DATE_FORMAT(FROM_UNIXTIME(s.start_ts), '%Y-%m') AS ym\n  FROM statistics s JOIN statistics_meta m ON m.id = s.metadata_id\n  WHERE m.statistic_id = 'finanzcheck:portfolio_gain_all' AND $__unixEpochFilter(s.start_ts)),\nlast_day AS (SELECT ym, MAX(ts) AS ts FROM daily GROUP BY ym),\nends AS (SELECT l.ym AS ym, l.ts AS ts, d.v AS v FROM last_day l JOIN daily d ON d.ts = l.ts)\nSELECT FROM_UNIXTIME(ts) AS time, 'Ergebnis im Monat' AS metric, v - LAG(v) OVER (ORDER BY ym) AS value\nFROM ends\nORDER BY ts",
+     "rawQuery": true,
+     "editorMode": "code"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "currencyEUR",
+     "decimals": 0,
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "#c62828",
+        "value": null
+       },
+       {
+        "color": "#2e7d32",
+        "value": 0
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "area",
+    "textMode": "value",
+    "justifyMode": "auto"
+   }
+  },
+  {
+   "id": 7,
+   "type": "stat",
    "title": "Ausgaben Plan (laufender Monat)",
    "description": "Geplante Ausgaben des aktuellen Monats.",
    "gridPos": {
-    "x": 20,
+    "x": 18,
     "y": 0,
-    "w": 4,
+    "w": 3,
     "h": 4
    },
    "datasource": {
@@ -418,7 +510,68 @@
    }
   },
   {
-   "id": 7,
+   "id": 8,
+   "type": "stat",
+   "title": "Ausgaben Ist (laufender Monat)",
+   "description": "Bisher bezahlte Ausgaben-Posten des aktuellen Monats (ohne Sparen und Vorsorge).",
+   "gridPos": {
+    "x": 21,
+    "y": 0,
+    "w": 3,
+    "h": 4
+   },
+   "datasource": {
+    "type": "mysql",
+    "uid": "${DS_MARIADB}"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "mysql",
+      "uid": "${DS_MARIADB}"
+     },
+     "format": "time_series",
+     "rawSql": "SELECT FROM_UNIXTIME(s.start_ts) AS time, REPLACE(m.name, 'FinanzCheck ', '') AS metric, s.mean AS value\nFROM statistics s JOIN statistics_meta m ON m.id = s.metadata_id\nWHERE m.statistic_id = 'finanzcheck:actual_expense_month'\n  AND $__unixEpochFilter(s.start_ts)\nORDER BY s.start_ts ASC",
+     "rawQuery": true,
+     "editorMode": "code"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "currencyEUR",
+     "decimals": 0,
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "#7e57c2",
+        "value": null
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "area",
+    "textMode": "value",
+    "justifyMode": "auto"
+   }
+  },
+  {
+   "id": 9,
    "type": "timeseries",
    "title": "Vermögensverlauf",
    "description": "Tageswerte aus Kontoständen, Buchungen und Kursen. Vor dem ersten Eintrag ist der Verlauf leer.",
@@ -478,7 +631,7 @@
    }
   },
   {
-   "id": 8,
+   "id": 10,
    "type": "piechart",
    "title": "Aufteilung aktuell",
    "description": "Letzte Werte je Depot und Konto.",
@@ -533,10 +686,10 @@
    }
   },
   {
-   "id": 9,
+   "id": 11,
    "type": "timeseries",
    "title": "Depotwert je Inhaber",
-   "description": "Gemeinschaftsdepots erscheinen als eigener Inhaber (Anna+Ben).",
+   "description": "Gemeinschaftsdepots erscheinen als eigener Inhaber (z. B. Anna+Ben).",
    "gridPos": {
     "x": 0,
     "y": 13,
@@ -593,7 +746,7 @@
    }
   },
   {
-   "id": 10,
+   "id": 12,
    "type": "timeseries",
    "title": "Depotwert je Depot",
    "description": "",
@@ -653,10 +806,10 @@
    }
   },
   {
-   "id": 11,
+   "id": 13,
    "type": "timeseries",
    "title": "Plan vs. Ist: Ausgaben je Monat",
-   "description": "Ist nur für Monate, in denen Ist-Beträge erfasst wurden.",
+   "description": "Ist nur für Monate, in denen Ist-Beträge erfasst wurden (zugeordnete Umsätze oder von Hand eingetragen).",
    "gridPos": {
     "x": 0,
     "y": 22,
@@ -714,13 +867,74 @@
    "timeFrom": "13M"
   },
   {
-   "id": 12,
+   "id": 14,
+   "type": "timeseries",
+   "title": "Plan vs. Ist: Einnahmen, Sparen, Vorsorge je Monat",
+   "description": "Plan und Ist (aus zugeordneten Umsätzen) je Richtung. Ist nur für Monate mit erfassten Beträgen.",
+   "gridPos": {
+    "x": 12,
+    "y": 22,
+    "w": 12,
+    "h": 9
+   },
+   "datasource": {
+    "type": "mysql",
+    "uid": "${DS_MARIADB}"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "mysql",
+      "uid": "${DS_MARIADB}"
+     },
+     "format": "time_series",
+     "rawSql": "SELECT FROM_UNIXTIME(s.start_ts) AS time, REPLACE(m.name, 'FinanzCheck ', '') AS metric, s.mean AS value\nFROM statistics s JOIN statistics_meta m ON m.id = s.metadata_id\nWHERE m.statistic_id REGEXP '^finanzcheck:(plan|actual)_(income|saving|provision)_month$'\n  AND $__unixEpochFilter(s.start_ts)\nORDER BY s.start_ts ASC",
+     "rawQuery": true,
+     "editorMode": "code"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "currencyEUR",
+     "decimals": 0,
+     "custom": {
+      "drawStyle": "bars",
+      "lineWidth": 2,
+      "fillOpacity": 25,
+      "showPoints": "never",
+      "stacking": {
+       "mode": "none",
+       "group": "A"
+      },
+      "spanNulls": true
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "table",
+     "placement": "bottom",
+     "calcs": [
+      "lastNotNull"
+     ]
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "timeFrom": "13M"
+  },
+  {
+   "id": 15,
    "type": "timeseries",
    "title": "Einnahmen, Ausgaben, Sparen, Vorsorge (Plan je Monat)",
    "description": "",
    "gridPos": {
-    "x": 12,
-    "y": 22,
+    "x": 0,
+    "y": 31,
     "w": 12,
     "h": 9
    },
@@ -775,225 +989,13 @@
    "timeFrom": "13M"
   },
   {
-   "id": 13,
-   "type": "timeseries",
-   "title": "Kontostände je Konto",
-   "description": "",
-   "gridPos": {
-    "x": 0,
-    "y": 31,
-    "w": 12,
-    "h": 9
-   },
-   "datasource": {
-    "type": "mysql",
-    "uid": "${DS_MARIADB}"
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "datasource": {
-      "type": "mysql",
-      "uid": "${DS_MARIADB}"
-     },
-     "format": "time_series",
-     "rawSql": "SELECT FROM_UNIXTIME(s.start_ts) AS time, REPLACE(m.name, 'FinanzCheck ', '') AS metric, s.mean AS value\nFROM statistics s JOIN statistics_meta m ON m.id = s.metadata_id\nWHERE m.statistic_id REGEXP '^finanzcheck:account_'\n  AND $__unixEpochFilter(s.start_ts)\nORDER BY s.start_ts ASC",
-     "rawQuery": true,
-     "editorMode": "code"
-    }
-   ],
-   "fieldConfig": {
-    "defaults": {
-     "unit": "currencyEUR",
-     "decimals": 0,
-     "custom": {
-      "drawStyle": "line",
-      "lineWidth": 2,
-      "fillOpacity": 10,
-      "showPoints": "never",
-      "stacking": {
-       "mode": "none",
-       "group": "A"
-      },
-      "spanNulls": true
-     }
-    },
-    "overrides": []
-   },
-   "options": {
-    "legend": {
-     "displayMode": "table",
-     "placement": "bottom",
-     "calcs": [
-      "lastNotNull"
-     ]
-    },
-    "tooltip": {
-     "mode": "multi",
-     "sort": "desc"
-    }
-   }
-  },
-  {
-   "id": 14,
-   "type": "table",
-   "title": "Aktuelle Werte je Depot und Konto",
-   "description": "",
-   "gridPos": {
-    "x": 12,
-    "y": 31,
-    "w": 12,
-    "h": 9
-   },
-   "datasource": {
-    "type": "mysql",
-    "uid": "${DS_MARIADB}"
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "datasource": {
-      "type": "mysql",
-      "uid": "${DS_MARIADB}"
-     },
-     "format": "table",
-     "rawSql": "SELECT REPLACE(m.name, 'FinanzCheck ', '') AS Name, s.mean AS Wert, FROM_UNIXTIME(s.start_ts) AS Stand\nFROM statistics s JOIN statistics_meta m ON m.id = s.metadata_id\nWHERE m.statistic_id REGEXP '^finanzcheck:(depot|account)_'\n  AND s.start_ts = (SELECT MAX(s2.start_ts) FROM statistics s2 WHERE s2.metadata_id = s.metadata_id AND s2.start_ts <= $__unixEpochTo())\n  AND s.start_ts >= $__unixEpochTo() - 259200\nORDER BY Wert DESC",
-     "rawQuery": true,
-     "editorMode": "code"
-    }
-   ],
-   "fieldConfig": {
-    "defaults": {
-     "unit": "currencyEUR",
-     "decimals": 2
-    },
-    "overrides": [
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "Stand"
-      },
-      "properties": [
-       {
-        "id": "unit",
-        "value": "dateTimeAsLocal"
-       }
-      ]
-     }
-    ]
-   },
-   "options": {
-    "showHeader": true,
-    "footer": {
-     "show": true,
-     "reducer": [
-      "sum"
-     ],
-     "fields": [
-      "Wert"
-     ]
-    }
-   }
-  },
-  {
-   "id": 15,
-   "type": "timeseries",
-   "title": "Guthaben und Schulden",
-   "description": "Guthaben auf Konten und Schulden (Konten mit Verbindlichkeit) getrennt, beides als positiver Betrag. Das Vermögen gesamt zieht die Schulden ab. Die Reihen gibt es ab Version 0.19.5; ältere Werte entstehen mit „Statistik neu aufbauen“.",
-   "gridPos": {
-    "x": 0,
-    "y": 40,
-    "w": 12,
-    "h": 9
-   },
-   "datasource": {
-    "type": "mysql",
-    "uid": "${DS_MARIADB}"
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "datasource": {
-      "type": "mysql",
-      "uid": "${DS_MARIADB}"
-     },
-     "format": "time_series",
-     "rawSql": "SELECT FROM_UNIXTIME(s.start_ts) AS time, REPLACE(m.name, 'FinanzCheck ', '') AS metric, s.mean AS value\nFROM statistics s JOIN statistics_meta m ON m.id = s.metadata_id\nWHERE m.statistic_id IN ('finanzcheck:accounts_assets','finanzcheck:accounts_liabilities')\n  AND $__unixEpochFilter(s.start_ts)\nORDER BY s.start_ts ASC",
-     "rawQuery": true,
-     "editorMode": "code"
-    }
-   ],
-   "fieldConfig": {
-    "defaults": {
-     "unit": "currencyEUR",
-     "decimals": 0,
-     "custom": {
-      "drawStyle": "line",
-      "lineWidth": 2,
-      "fillOpacity": 10,
-      "showPoints": "never",
-      "stacking": {
-       "mode": "none",
-       "group": "A"
-      },
-      "spanNulls": true
-     }
-    },
-    "overrides": [
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "Guthaben auf Konten"
-      },
-      "properties": [
-       {
-        "id": "color",
-        "value": {
-         "mode": "fixed",
-         "fixedColor": "green"
-        }
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "Schulden"
-      },
-      "properties": [
-       {
-        "id": "color",
-        "value": {
-         "mode": "fixed",
-         "fixedColor": "red"
-        }
-       }
-      ]
-     }
-    ]
-   },
-   "options": {
-    "legend": {
-     "displayMode": "table",
-     "placement": "bottom",
-     "calcs": [
-      "lastNotNull"
-     ]
-    },
-    "tooltip": {
-     "mode": "multi",
-     "sort": "desc"
-    }
-   }
-  },
-  {
    "id": 16,
    "type": "timeseries",
    "title": "Saldo je Monat (Einnahmen minus Ausgaben)",
    "description": "Plan: geplante Einnahmen minus geplante Ausgaben je Monat. Ist: nur für Monate, in denen Ist-Beträge für Einnahmen und Ausgaben erfasst sind. Sparen und Vorsorge zählen nicht als Ausgaben.",
    "gridPos": {
     "x": 12,
-    "y": 40,
+    "y": 31,
     "w": 12,
     "h": 9
    },
@@ -1081,8 +1083,156 @@
   {
    "id": 17,
    "type": "timeseries",
-   "title": "Wofür geht das Geld pro Monat? (nach Kategorie)",
-   "description": "Alle Abgänge vom Konto je Kategorie (Fixposten und laufende Ausgaben, ohne Umbuchungen auf eigene Konten; Erstattungen mindern). Bank-Umsätze werden über Posten oder Regeln einer Kategorie zugeordnet.",
+   "title": "Fixkosten gegen laufende Ausgaben je Monat",
+   "description": "Fixkosten, Sparen und Vorsorge (Ist der Posten) gegen laufende Ausgaben (Umsätze ohne Posten), gestapelt. Die Summe ist alles, was vom Konto abgeht, ohne Umbuchungen auf eigene Konten.",
+   "gridPos": {
+    "x": 0,
+    "y": 40,
+    "w": 12,
+    "h": 9
+   },
+   "datasource": {
+    "type": "mysql",
+    "uid": "${DS_MARIADB}"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "mysql",
+      "uid": "${DS_MARIADB}"
+     },
+     "format": "time_series",
+     "rawSql": "SELECT FROM_UNIXTIME(s.start_ts) AS time,\n  CASE WHEN m.statistic_id = 'finanzcheck:variable_expense_month' THEN 'Laufende Ausgaben' ELSE 'Fixkosten, Sparen, Vorsorge' END AS metric,\n  SUM(s.mean) AS value\nFROM statistics s JOIN statistics_meta m ON m.id = s.metadata_id\nWHERE m.statistic_id IN ('finanzcheck:variable_expense_month','finanzcheck:actual_expense_month','finanzcheck:actual_saving_month','finanzcheck:actual_provision_month')\n  AND $__unixEpochFilter(s.start_ts)\nGROUP BY s.start_ts, metric\nORDER BY s.start_ts ASC",
+     "rawQuery": true,
+     "editorMode": "code"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "currencyEUR",
+     "decimals": 0,
+     "custom": {
+      "drawStyle": "bars",
+      "lineWidth": 2,
+      "fillOpacity": 25,
+      "showPoints": "never",
+      "stacking": {
+       "mode": "normal",
+       "group": "A"
+      },
+      "spanNulls": true
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Fixkosten, Sparen, Vorsorge"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "blue"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Laufende Ausgaben"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "purple"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "legend": {
+     "displayMode": "table",
+     "placement": "bottom",
+     "calcs": [
+      "lastNotNull"
+     ]
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "timeFrom": "13M"
+  },
+  {
+   "id": 18,
+   "type": "timeseries",
+   "title": "Sparquote je Monat",
+   "description": "Anteil von Sparen und Vorsorge (Ist) an den Einnahmen (Ist) je Monat. Nur Monate mit erfassten Einnahmen.",
+   "gridPos": {
+    "x": 12,
+    "y": 40,
+    "w": 12,
+    "h": 9
+   },
+   "datasource": {
+    "type": "mysql",
+    "uid": "${DS_MARIADB}"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "mysql",
+      "uid": "${DS_MARIADB}"
+     },
+     "format": "time_series",
+     "rawSql": "SELECT FROM_UNIXTIME(s.start_ts) AS time, 'Sparquote' AS metric,\n  100 * SUM(CASE WHEN m.statistic_id IN ('finanzcheck:actual_saving_month','finanzcheck:actual_provision_month') THEN s.mean ELSE 0 END)\n  / SUM(CASE WHEN m.statistic_id = 'finanzcheck:actual_income_month' THEN s.mean ELSE 0 END) AS value\nFROM statistics s JOIN statistics_meta m ON m.id = s.metadata_id\nWHERE m.statistic_id IN ('finanzcheck:actual_saving_month','finanzcheck:actual_provision_month','finanzcheck:actual_income_month')\n  AND $__unixEpochFilter(s.start_ts)\nGROUP BY s.start_ts\nHAVING SUM(CASE WHEN m.statistic_id = 'finanzcheck:actual_income_month' THEN s.mean ELSE 0 END) > 0\nORDER BY s.start_ts ASC",
+     "rawQuery": true,
+     "editorMode": "code"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percent",
+     "decimals": 0,
+     "custom": {
+      "drawStyle": "bars",
+      "fillOpacity": 25,
+      "lineWidth": 2,
+      "showPoints": "never"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "table",
+     "placement": "bottom",
+     "calcs": [
+      "lastNotNull"
+     ]
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "timeFrom": "13M"
+  },
+  {
+   "id": 19,
+   "type": "timeseries",
+   "title": "Laufende Ausgaben pro Monat nach Kategorie",
+   "description": "Abgänge vom Konto je Kategorie, die nicht als Fixkosten gelten (Variable „Fixkosten-Kategorien“ oben; ohne Umbuchungen auf eigene Konten, Erstattungen mindern). Ohne Auswahl erscheinen alle Kategorien hier.",
    "gridPos": {
     "x": 0,
     "y": 49,
@@ -1101,7 +1251,7 @@
       "uid": "${DS_MARIADB}"
      },
      "format": "time_series",
-     "rawSql": "SELECT FROM_UNIXTIME(s.start_ts) AS time, REPLACE(m.name, 'FinanzCheck Ausgaben: ', '') AS metric, s.mean AS value\nFROM statistics s JOIN statistics_meta m ON m.id = s.metadata_id\nWHERE m.statistic_id REGEXP '^finanzcheck:cat_'\n  AND $__unixEpochFilter(s.start_ts)\nORDER BY s.start_ts ASC",
+     "rawSql": "SELECT FROM_UNIXTIME(s.start_ts) AS time, REPLACE(m.name, 'FinanzCheck Ausgaben: ', '') AS metric, s.mean AS value\nFROM statistics s JOIN statistics_meta m ON m.id = s.metadata_id\nWHERE m.statistic_id REGEXP '^finanzcheck:cat_' AND m.statistic_id NOT IN (${fix:sqlstring})\n  AND $__unixEpochFilter(s.start_ts)\nORDER BY s.start_ts ASC",
      "rawQuery": true,
      "editorMode": "code"
     }
@@ -1140,10 +1290,10 @@
    "timeFrom": "13M"
   },
   {
-   "id": 18,
+   "id": 20,
    "type": "piechart",
-   "title": "Ausgaben nach Kategorie im Zeitraum",
-   "description": "Summe der Ausgaben je Kategorie im gewählten Zeitraum (oben rechts einstellbar).",
+   "title": "Laufende Ausgaben nach Kategorie im Zeitraum",
+   "description": "Summe je Kategorie im gewählten Zeitraum (oben rechts einstellbar), ohne die als Fixkosten gewählten Kategorien.",
    "gridPos": {
     "x": 16,
     "y": 49,
@@ -1162,7 +1312,7 @@
       "uid": "${DS_MARIADB}"
      },
      "format": "table",
-     "rawSql": "SELECT REPLACE(m.name, 'FinanzCheck Ausgaben: ', '') AS metric, SUM(s.mean) AS value\nFROM statistics s JOIN statistics_meta m ON m.id = s.metadata_id\nWHERE m.statistic_id REGEXP '^finanzcheck:cat_'\n  AND $__unixEpochFilter(s.start_ts)\nGROUP BY m.id, m.name\nHAVING SUM(s.mean) > 0\nORDER BY value DESC",
+     "rawSql": "SELECT REPLACE(m.name, 'FinanzCheck Ausgaben: ', '') AS metric, SUM(s.mean) AS value\nFROM statistics s JOIN statistics_meta m ON m.id = s.metadata_id\nWHERE m.statistic_id REGEXP '^finanzcheck:cat_' AND m.statistic_id NOT IN (${fix:sqlstring})\n  AND $__unixEpochFilter(s.start_ts)\nGROUP BY m.id, m.name\nHAVING SUM(s.mean) > 0\nORDER BY value DESC",
      "rawQuery": true,
      "editorMode": "code"
     }
@@ -1195,10 +1345,126 @@
    }
   },
   {
-   "id": 19,
+   "id": 21,
    "type": "timeseries",
-   "title": "Gewinne/Verluste Depot gesamt",
-   "description": "Gerechnet ab dem Startdatum der Gewinnrechnung: offen (Depotwert minus Einstand), realisiert (Verkäufe) und die Summe. Davor ist der Wert 0. „Seit Kauf“ addiert dazu den manuell eingetragenen historischen Gewinn/Verlust je Position.",
+   "title": "Fixkosten, Sparen und Vorsorge pro Monat nach Kategorie",
+   "description": "Die Kategorien, die oben in der Variable „Fixkosten-Kategorien“ gewählt sind (typisch: Kategorien mit Posten, Sparen und Vorsorge). Ohne Auswahl bleibt das Panel leer.",
+   "gridPos": {
+    "x": 0,
+    "y": 58,
+    "w": 16,
+    "h": 9
+   },
+   "datasource": {
+    "type": "mysql",
+    "uid": "${DS_MARIADB}"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "mysql",
+      "uid": "${DS_MARIADB}"
+     },
+     "format": "time_series",
+     "rawSql": "SELECT FROM_UNIXTIME(s.start_ts) AS time, REPLACE(m.name, 'FinanzCheck Ausgaben: ', '') AS metric, s.mean AS value\nFROM statistics s JOIN statistics_meta m ON m.id = s.metadata_id\nWHERE m.statistic_id REGEXP '^finanzcheck:cat_' AND m.statistic_id IN (${fix:sqlstring})\n  AND $__unixEpochFilter(s.start_ts)\nORDER BY s.start_ts ASC",
+     "rawQuery": true,
+     "editorMode": "code"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "currencyEUR",
+     "decimals": 0,
+     "custom": {
+      "drawStyle": "bars",
+      "lineWidth": 2,
+      "fillOpacity": 25,
+      "showPoints": "never",
+      "stacking": {
+       "mode": "normal",
+       "group": "A"
+      },
+      "spanNulls": true
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "table",
+     "placement": "bottom",
+     "calcs": [
+      "lastNotNull"
+     ]
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "timeFrom": "13M"
+  },
+  {
+   "id": 22,
+   "type": "piechart",
+   "title": "Fixkosten, Sparen und Vorsorge nach Kategorie im Zeitraum",
+   "description": "Summe je gewählter Fixkosten-Kategorie im gewählten Zeitraum.",
+   "gridPos": {
+    "x": 16,
+    "y": 58,
+    "w": 8,
+    "h": 9
+   },
+   "datasource": {
+    "type": "mysql",
+    "uid": "${DS_MARIADB}"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "mysql",
+      "uid": "${DS_MARIADB}"
+     },
+     "format": "table",
+     "rawSql": "SELECT REPLACE(m.name, 'FinanzCheck Ausgaben: ', '') AS metric, SUM(s.mean) AS value\nFROM statistics s JOIN statistics_meta m ON m.id = s.metadata_id\nWHERE m.statistic_id REGEXP '^finanzcheck:cat_' AND m.statistic_id IN (${fix:sqlstring})\n  AND $__unixEpochFilter(s.start_ts)\nGROUP BY m.id, m.name\nHAVING SUM(s.mean) > 0\nORDER BY value DESC",
+     "rawQuery": true,
+     "editorMode": "code"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "currencyEUR",
+     "decimals": 0
+    },
+    "overrides": []
+   },
+   "options": {
+    "pieType": "donut",
+    "legend": {
+     "displayMode": "table",
+     "placement": "right",
+     "values": [
+      "value",
+      "percent"
+     ]
+    },
+    "reduceOptions": {
+     "values": true,
+     "calcs": [],
+     "fields": "/^value$/"
+    },
+    "tooltip": {
+     "mode": "single"
+    }
+   }
+  },
+  {
+   "id": 23,
+   "type": "timeseries",
+   "title": "Kontostände je Konto",
+   "description": "",
    "gridPos": {
     "x": 0,
     "y": 67,
@@ -1217,7 +1483,7 @@
       "uid": "${DS_MARIADB}"
      },
      "format": "time_series",
-     "rawSql": "SELECT FROM_UNIXTIME(s.start_ts) AS time, REPLACE(m.name, 'FinanzCheck ', '') AS metric, s.mean AS value\nFROM statistics s JOIN statistics_meta m ON m.id = s.metadata_id\nWHERE m.statistic_id IN ('finanzcheck:portfolio_gain_all','finanzcheck:portfolio_gain_total','finanzcheck:portfolio_unrealized','finanzcheck:portfolio_realized')\n  AND $__unixEpochFilter(s.start_ts)\nORDER BY s.start_ts ASC",
+     "rawSql": "SELECT FROM_UNIXTIME(s.start_ts) AS time, REPLACE(m.name, 'FinanzCheck ', '') AS metric, s.mean AS value\nFROM statistics s JOIN statistics_meta m ON m.id = s.metadata_id\nWHERE m.statistic_id REGEXP '^finanzcheck:account_'\n  AND $__unixEpochFilter(s.start_ts)\nORDER BY s.start_ts ASC",
      "rawQuery": true,
      "editorMode": "code"
     }
@@ -1255,13 +1521,275 @@
    }
   },
   {
-   "id": 20,
+   "id": 24,
+   "type": "table",
+   "title": "Aktuelle Werte je Depot und Konto",
+   "description": "",
+   "gridPos": {
+    "x": 12,
+    "y": 67,
+    "w": 12,
+    "h": 9
+   },
+   "datasource": {
+    "type": "mysql",
+    "uid": "${DS_MARIADB}"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "mysql",
+      "uid": "${DS_MARIADB}"
+     },
+     "format": "table",
+     "rawSql": "SELECT REPLACE(m.name, 'FinanzCheck ', '') AS Name, s.mean AS Wert, FROM_UNIXTIME(s.start_ts) AS Stand\nFROM statistics s JOIN statistics_meta m ON m.id = s.metadata_id\nWHERE m.statistic_id REGEXP '^finanzcheck:(depot|account)_'\n  AND s.start_ts = (SELECT MAX(s2.start_ts) FROM statistics s2 WHERE s2.metadata_id = s.metadata_id AND s2.start_ts <= $__unixEpochTo())\n  AND s.start_ts >= $__unixEpochTo() - 259200\nORDER BY Wert DESC",
+     "rawQuery": true,
+     "editorMode": "code"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "currencyEUR",
+     "decimals": 2
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Stand"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "dateTimeAsLocal"
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "showHeader": true,
+    "footer": {
+     "show": true,
+     "reducer": [
+      "sum"
+     ],
+     "fields": [
+      "Wert"
+     ]
+    }
+   }
+  },
+  {
+   "id": 25,
+   "type": "timeseries",
+   "title": "Guthaben und Schulden",
+   "description": "Guthaben auf Konten und Schulden (Konten mit Verbindlichkeit) getrennt, beides als positiver Betrag. Das Vermögen gesamt zieht die Schulden ab. Die Reihen gibt es ab Version 0.19.0; ältere Werte entstehen mit „Statistik neu aufbauen“.",
+   "gridPos": {
+    "x": 0,
+    "y": 76,
+    "w": 12,
+    "h": 9
+   },
+   "datasource": {
+    "type": "mysql",
+    "uid": "${DS_MARIADB}"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "mysql",
+      "uid": "${DS_MARIADB}"
+     },
+     "format": "time_series",
+     "rawSql": "SELECT FROM_UNIXTIME(s.start_ts) AS time, REPLACE(m.name, 'FinanzCheck ', '') AS metric, s.mean AS value\nFROM statistics s JOIN statistics_meta m ON m.id = s.metadata_id\nWHERE m.statistic_id IN ('finanzcheck:accounts_assets','finanzcheck:accounts_liabilities')\n  AND $__unixEpochFilter(s.start_ts)\nORDER BY s.start_ts ASC",
+     "rawQuery": true,
+     "editorMode": "code"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "currencyEUR",
+     "decimals": 0,
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 2,
+      "fillOpacity": 10,
+      "showPoints": "never",
+      "stacking": {
+       "mode": "none",
+       "group": "A"
+      },
+      "spanNulls": true
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Guthaben auf Konten"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "green"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Schulden"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "red"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "legend": {
+     "displayMode": "table",
+     "placement": "bottom",
+     "calcs": [
+      "lastNotNull"
+     ]
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  },
+  {
+   "id": 26,
+   "type": "table",
+   "title": "Ausgaben Plan im Jahresvergleich (je Monat)",
+   "description": "Geplante Ausgaben je Kalendermonat; Jahre relativ zum heutigen Datum.",
+   "gridPos": {
+    "x": 12,
+    "y": 76,
+    "w": 12,
+    "h": 9
+   },
+   "datasource": {
+    "type": "mysql",
+    "uid": "${DS_MARIADB}"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "mysql",
+      "uid": "${DS_MARIADB}"
+     },
+     "format": "table",
+     "rawSql": "SELECT DATE_FORMAT(FROM_UNIXTIME(s.start_ts), '%m') AS Monat,\n  SUM(CASE WHEN YEAR(FROM_UNIXTIME(s.start_ts)) = YEAR(FROM_UNIXTIME($__unixEpochTo())) - 2 THEN s.mean END) AS Vorvorjahr,\n  SUM(CASE WHEN YEAR(FROM_UNIXTIME(s.start_ts)) = YEAR(FROM_UNIXTIME($__unixEpochTo())) - 1 THEN s.mean END) AS Vorjahr,\n  SUM(CASE WHEN YEAR(FROM_UNIXTIME(s.start_ts)) = YEAR(FROM_UNIXTIME($__unixEpochTo())) THEN s.mean END) AS `Dieses Jahr`\nFROM statistics s JOIN statistics_meta m ON m.id = s.metadata_id\nWHERE m.statistic_id = 'finanzcheck:plan_expense_month'\nGROUP BY Monat\nORDER BY Monat",
+     "rawQuery": true,
+     "editorMode": "code"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "currencyEUR",
+     "decimals": 0
+    },
+    "overrides": []
+   },
+   "options": {
+    "showHeader": true,
+    "footer": {
+     "show": true,
+     "reducer": [
+      "sum"
+     ],
+     "fields": [
+      "Vorvorjahr",
+      "Vorjahr",
+      "Dieses Jahr"
+     ]
+    }
+   }
+  },
+  {
+   "id": 27,
+   "type": "timeseries",
+   "title": "Gewinne/Verluste Depot gesamt",
+   "description": "Hauptreihe „seit Kauf“ (offen plus realisiert plus manuell eingetragener historischer Gewinn/Verlust), dazu offen (Depotwert minus Einstand) und realisiert (Verkäufe). Gerechnet ab dem Startdatum der Gewinnrechnung, davor ist der Wert 0.",
+   "gridPos": {
+    "x": 0,
+    "y": 85,
+    "w": 12,
+    "h": 9
+   },
+   "datasource": {
+    "type": "mysql",
+    "uid": "${DS_MARIADB}"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "mysql",
+      "uid": "${DS_MARIADB}"
+     },
+     "format": "time_series",
+     "rawSql": "SELECT FROM_UNIXTIME(s.start_ts) AS time, REPLACE(m.name, 'FinanzCheck ', '') AS metric, s.mean AS value\nFROM statistics s JOIN statistics_meta m ON m.id = s.metadata_id\nWHERE m.statistic_id IN ('finanzcheck:portfolio_gain_all','finanzcheck:portfolio_unrealized','finanzcheck:portfolio_realized')\n  AND $__unixEpochFilter(s.start_ts)\nORDER BY s.start_ts ASC",
+     "rawQuery": true,
+     "editorMode": "code"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "currencyEUR",
+     "decimals": 0,
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 2,
+      "fillOpacity": 10,
+      "showPoints": "never",
+      "stacking": {
+       "mode": "none",
+       "group": "A"
+      },
+      "spanNulls": true
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "table",
+     "placement": "bottom",
+     "calcs": [
+      "lastNotNull"
+     ]
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  },
+  {
+   "id": 28,
    "type": "timeseries",
    "title": "Gewinne/Verluste je Depot (seit Kauf)",
    "description": "Je Depot: offen (Depotwert minus Einstand) plus realisiert plus der manuell eingetragene historische Gewinn/Verlust. Die Kurve beginnt am Startdatum der Gewinnrechnung.",
    "gridPos": {
     "x": 12,
-    "y": 67,
+    "y": 85,
     "w": 12,
     "h": 9
    },
@@ -1315,13 +1843,141 @@
    }
   },
   {
-   "id": 21,
+   "id": 29,
+   "type": "timeseries",
+   "title": "Depot: Gewinn/Verlust je Monat",
+   "description": "Veränderung des Gewinns seit Kauf von Monatsende zu Monatsende (der laufende Monat bis heute). Käufe und Verkäufe heben sich heraus. Braucht Tageswerte der Reihe „seit Kauf“ und den Monat davor im gewählten Zeitraum.",
+   "gridPos": {
+    "x": 0,
+    "y": 94,
+    "w": 12,
+    "h": 9
+   },
+   "datasource": {
+    "type": "mysql",
+    "uid": "${DS_MARIADB}"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "mysql",
+      "uid": "${DS_MARIADB}"
+     },
+     "format": "time_series",
+     "rawSql": "WITH daily AS (\n  SELECT s.start_ts AS ts, s.mean AS v, DATE_FORMAT(FROM_UNIXTIME(s.start_ts), '%Y-%m') AS ym\n  FROM statistics s JOIN statistics_meta m ON m.id = s.metadata_id\n  WHERE m.statistic_id = 'finanzcheck:portfolio_gain_all' AND $__unixEpochFilter(s.start_ts)),\nlast_day AS (SELECT ym, MAX(ts) AS ts FROM daily GROUP BY ym),\nends AS (SELECT l.ym AS ym, l.ts AS ts, d.v AS v FROM last_day l JOIN daily d ON d.ts = l.ts)\nSELECT FROM_UNIXTIME(ts) AS time, 'Ergebnis im Monat' AS metric, v - LAG(v) OVER (ORDER BY ym) AS value\nFROM ends\nORDER BY ts",
+     "rawQuery": true,
+     "editorMode": "code"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "currencyEUR",
+     "decimals": 0,
+     "custom": {
+      "drawStyle": "bars",
+      "fillOpacity": 25,
+      "lineWidth": 2,
+      "showPoints": "never"
+     },
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "#c62828",
+        "value": null
+       },
+       {
+        "color": "#2e7d32",
+        "value": 0
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  },
+  {
+   "id": 30,
+   "type": "timeseries",
+   "title": "Depot-Ausschüttungen (kumuliert)",
+   "description": "Erhaltene Ausschüttungen und Dividenden (netto) der aktiven Positionen, aufsummiert. Reihe ab Version 0.20.0, ältere Werte entstehen mit „Statistik neu aufbauen“.",
+   "gridPos": {
+    "x": 12,
+    "y": 94,
+    "w": 12,
+    "h": 9
+   },
+   "datasource": {
+    "type": "mysql",
+    "uid": "${DS_MARIADB}"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "mysql",
+      "uid": "${DS_MARIADB}"
+     },
+     "format": "time_series",
+     "rawSql": "SELECT FROM_UNIXTIME(s.start_ts) AS time, REPLACE(m.name, 'FinanzCheck ', '') AS metric, s.mean AS value\nFROM statistics s JOIN statistics_meta m ON m.id = s.metadata_id\nWHERE m.statistic_id = 'finanzcheck:portfolio_distributions'\n  AND $__unixEpochFilter(s.start_ts)\nORDER BY s.start_ts ASC",
+     "rawQuery": true,
+     "editorMode": "code"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "currencyEUR",
+     "decimals": 0,
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 2,
+      "fillOpacity": 10,
+      "showPoints": "never",
+      "stacking": {
+       "mode": "none",
+       "group": "A"
+      },
+      "spanNulls": true
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "table",
+     "placement": "bottom",
+     "calcs": [
+      "lastNotNull"
+     ]
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  },
+  {
+   "id": 31,
    "type": "table",
    "title": "Budgets: ausgegeben und verbleibend",
    "description": "Je Kategorie mit Budget der letzte Monat im gewählten Zeitraum: verfügbar (Budget plus Übertrag), ausgegeben, verbleibend (negativ = überschritten) und Prozent verbraucht. Aus den Reihen budget_<Kategorie>_month (ab Version 0.19.0, „Statistik neu aufbauen“) und cat_<Kategorie>_month.",
    "gridPos": {
     "x": 0,
-    "y": 76,
+    "y": 103,
     "w": 12,
     "h": 9
    },
@@ -1411,13 +2067,13 @@
    }
   },
   {
-   "id": 22,
+   "id": 32,
    "type": "timeseries",
    "title": "Budget verbleibend je Monat",
    "description": "Verfügbares Budget minus Ausgaben je Kategorie und Monat; unter 0 ist das Budget überschritten. Monate ohne Ausgaben zählen mit 0 Ausgaben.",
    "gridPos": {
     "x": 12,
-    "y": 76,
+    "y": 103,
     "w": 12,
     "h": 9
    },
@@ -1472,13 +2128,13 @@
    "timeFrom": "13M"
   },
   {
-   "id": 23,
+   "id": 33,
    "type": "piechart",
    "title": "Aufteilung nach Anlageklasse",
    "description": "Aktueller Depotwert je Anlageklasse (Feld „Anlageklasse“ der Position, leer = „Ohne Anlageklasse“). Reihen class_<Anlageklasse> ab Version 0.19.0, „Statistik neu aufbauen“.",
    "gridPos": {
     "x": 0,
-    "y": 85,
+    "y": 112,
     "w": 8,
     "h": 9
    },
@@ -1527,13 +2183,13 @@
    }
   },
   {
-   "id": 24,
+   "id": 34,
    "type": "timeseries",
    "title": "Anlageklasse im Zeitverlauf",
    "description": "Depotwert je Anlageklasse über die Zeit, gestapelt (die Summe ist der Depotwert).",
    "gridPos": {
     "x": 8,
-    "y": 85,
+    "y": 112,
     "w": 16,
     "h": 9
    },
@@ -1583,56 +2239,6 @@
     "tooltip": {
      "mode": "multi",
      "sort": "desc"
-    }
-   }
-  },
-  {
-   "id": 25,
-   "type": "table",
-   "title": "Ausgaben Plan im Jahresvergleich (je Monat)",
-   "description": "Geplante Ausgaben je Kalendermonat; Jahre relativ zum heutigen Datum.",
-   "gridPos": {
-    "x": 0,
-    "y": 58,
-    "w": 24,
-    "h": 9
-   },
-   "datasource": {
-    "type": "mysql",
-    "uid": "${DS_MARIADB}"
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "datasource": {
-      "type": "mysql",
-      "uid": "${DS_MARIADB}"
-     },
-     "format": "table",
-     "rawSql": "SELECT DATE_FORMAT(FROM_UNIXTIME(s.start_ts), '%m') AS Monat,\n  SUM(CASE WHEN YEAR(FROM_UNIXTIME(s.start_ts)) = YEAR(FROM_UNIXTIME($__unixEpochTo())) - 2 THEN s.mean END) AS Vorvorjahr,\n  SUM(CASE WHEN YEAR(FROM_UNIXTIME(s.start_ts)) = YEAR(FROM_UNIXTIME($__unixEpochTo())) - 1 THEN s.mean END) AS Vorjahr,\n  SUM(CASE WHEN YEAR(FROM_UNIXTIME(s.start_ts)) = YEAR(FROM_UNIXTIME($__unixEpochTo())) THEN s.mean END) AS `Dieses Jahr`\nFROM statistics s JOIN statistics_meta m ON m.id = s.metadata_id\nWHERE m.statistic_id = 'finanzcheck:plan_expense_month'\nGROUP BY Monat\nORDER BY Monat",
-     "rawQuery": true,
-     "editorMode": "code"
-    }
-   ],
-   "fieldConfig": {
-    "defaults": {
-     "unit": "currencyEUR",
-     "decimals": 0
-    },
-    "overrides": []
-   },
-   "options": {
-    "showHeader": true,
-    "footer": {
-     "show": true,
-     "reducer": [
-      "sum"
-     ],
-     "fields": [
-      "Vorvorjahr",
-      "Vorjahr",
-      "Dieses Jahr"
-     ]
     }
    }
   }

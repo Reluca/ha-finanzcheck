@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.20.0 (Beta), 2026-12-09
+Schwerpunkt: Ansicht in Home Assistant und Grafana nach dem Datencheck im Produktivsystem. Zum Aktualisieren genügt das Überschreiben des Ordners; es gibt keine Migration. Danach im Panel einmal „Statistik neu aufbauen“.
+
+- **Korrektur (T-151):** Das Fenster mit der Vorschau bei „Regeln neu anwenden“ verschwand sofort wieder, weil sich der Reiter im Hintergrund neu zeichnete. Das Neuzeichnen wartet jetzt, bis Fenster und Hinweis geschlossen sind.
+- **Neue Sensoren (T-153):** `actual_provision` (Sparen und Vorsorge Ist im Monat) und `portfolio_month_gain` (Depot Gewinn/Verlust im aktuellen Monat: Gewinn seit Kauf heute minus am letzten Tag des Vormonats; Käufe und Verkäufe heben sich heraus).
+- **Kompakte Dashboard-Vorlage (T-154):** Im Panel (Einstellungen, Ansicht in Home Assistant) gibt es neben der Standard-Vorlage eine **kompakte Vorlage mit Mushroom-Karten**: Fixkosten, Sparen und Vorsorge (geplant, bezahlt, noch offen), laufende Ausgaben, Depot-Ergebnis (aktueller Monat, seit Anfang), Hinweis-Chips, Depot-Diagramme und „Wohin das Geld geht“ mit zwei Monatskarten. Die Fixkosten-Kategorien werden aus deinen Posten erzeugt, Beträge mit Tausenderpunkt. Voraussetzung: Mushroom (HACS).
+- **Karte „Gewinn/Verlust je Anlage“ (T-157):** `custom:finanzcheck-gain-card` zeigt je Anlage den Gewinn oder Verlust nach Woche, Monat, Quartal oder Jahr (umschaltbar, Optionen `period`, `count`, `include`, `exclude`). Die Karte wird von der Integration geladen, die bisher getrennte private Integration entfällt. Neuer Websocket-Befehl `finanzcheck/gain` (nur lesend, nur für Berechtigte). Enthalten in beiden Dashboard-Vorlagen.
+- **Grafana-Dashboard, Version 8 (T-155):** Variable „Fixkosten-Kategorien“ trennt laufende Ausgaben und Fixkosten (Diagramme und Kreisdiagramme je zweimal); neue Panels: Fixkosten gegen laufende Ausgaben, Sparquote, Plan vs. Ist für Einnahmen, Sparen und Vorsorge, Depot-Gewinn je Monat, Ausschüttungen kumuliert; Kacheln „Gewinn/Verlust seit Kauf“, „im Monat“ und „Ausgaben Ist“. Neue Statistik-Reihe `finanzcheck:portfolio_distributions` (nach „Statistik neu aufbauen“). Das Panel „Depot-Gewinn je Monat“ braucht MariaDB 10.2 oder MySQL 8 (Fensterfunktion).
+
 ## 0.19.0 (Beta), 2026-12-08
 Schwerpunkt: Import komfortabler (mehrere Konten, Umsatz-Exporte, Kontostand) und schnellere Zuordnung. Zum Aktualisieren genügt das Überschreiben des Ordners; das Datenformat bekommt nur neue optionale Felder (Regeln, Steuerjahr), eine Migration ist nicht nötig, das alte Steuer-Häkchen wird beim ersten Laden übernommen.
 

@@ -96,6 +96,12 @@
       "portfolio_distributions": {
         "name": "Portfolio distributions (net)"
       },
+      "actual_provision": {
+        "name": "Savings and provision actual (month)"
+      },
+      "portfolio_month_gain": {
+        "name": "Portfolio gain/loss (current month)"
+      },
       "budget_over_count": {
         "name": "Budgets exceeded"
       },

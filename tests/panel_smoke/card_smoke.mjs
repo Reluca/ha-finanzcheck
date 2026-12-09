@@ -6,7 +6,7 @@ import vm from "node:vm";
 const shadow = { innerHTML: "", listeners: {}, addEventListener(t, f) { this.listeners[t] = f; } };
 let Cls = null;
 class HTMLElement { attachShadow() { this.shadowRoot = shadow; return shadow; } }
-const ctx = { HTMLElement, customElements: { get: () => undefined, define: (_n, c) => { Cls = c; } }, Intl, console, window: { customCards: [] } };
+const ctx = { HTMLElement, customElements: { get: () => undefined, define: (n, c) => { if (n === "finanzcheck-month-card") Cls = c; } }, Intl, console, window: { customCards: [] } };
 vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(process.argv[2], "utf-8"), ctx);
 if (!Cls) throw new Error("Karte nicht registriert");

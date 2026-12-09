@@ -1286,18 +1286,90 @@ class FinanzCheckPanel extends HTMLElement {
       ...entities("stat", [["plan_income_month", "Einnahmen Plan"], ["plan_expense_month", "Ausgaben Plan"]]),
       "      - type: statistics-graph", `        title: ${t("Ausgaben pro Monat: Plan und Ist")}`, "        chart_type: bar", "        period: month", "        days_to_show: 365", "        stat_types: [mean]",
       ...entities("stat", [["plan_expense_month", "Ausgaben Plan"], ["actual_expense_month", "Ausgaben Ist"]]),
+      "      - type: custom:finanzcheck-gain-card", `        title: ${t("Gewinn/Verlust je Anlage")}`,  // T-157: Karte der Integration
     ];
     return { yaml: yaml.join("\n") + "\n", missing };
   }
-  do_dash_tpl() {
-    const { yaml, missing } = this.dashboardYaml();
-    const wrap = this.showInfo("Dashboard-Vorlage", `<div class="muted">Nur Standardkarten von Home Assistant (Entitäten, Statistikdiagramm) und die mitgelieferte Karte „custom:finanzcheck-month-card“. Es muss nichts zusätzlich installiert werden; die Monatskarte lädt die Integration selbst.</div>
+  /* T-154: kompakte Vorlage mit Mushroom-Karten (Layout aus der Praxis: Zahlen oben, Depot, „Wohin das Geld geht“) */
+  dashboardCompactYaml() {
+    const missing = [], tr = (de) => trText(de);
+    const sid = (key) => { const id = this._entityId(key); if (!id) missing.push(key); return id || `sensor.finanzcheck_${key}`; };
+    const de = String(this._hass?.locale?.language || this._hass?.language || "de").slice(0, 2) === "de";
+    const num = (expr) => de ? `('{:,.2f}'.format(${expr})).replace(',', '#').replace('.', ',').replace('#', '.')` : `'{:,.2f}'.format(${expr})`;
+    const st = (id) => `states('${id}')|float(0)`;
+    const unit = (id) => `{{ state_attr('${id}', 'unit_of_measurement') or '' }}`;
+    const yml = (v, ind = 0) => {
+      const pad = " ".repeat(ind);
+      if (Array.isArray(v)) return v.map((x) => { const sub = yml(x, ind + 2); return `${pad}- ${typeof x === "object" && x !== null ? sub.trimStart() : sub}`; }).join("\n");
+      if (v && typeof v === "object") return Object.entries(v).map(([k, x]) => {
+        const nested = x && typeof x === "object" && (Array.isArray(x) ? x.length : Object.keys(x).length);
+        return nested ? `${pad}${k}:\n${yml(x, ind + 2)}` : `${pad}${k}: ${Array.isArray(x) ? "[]" : x && typeof x === "object" ? "{}" : yml(x, 0)}`;
+      }).join("\n");
+      return typeof v === "string" ? (/^[A-Za-z0-9_.:\/\-]+$/.test(v) ? v : JSON.stringify(v)) : String(v);
+    };
+    const none = { action: "none" };
+    const tpl = (entity, expr, secondary, icon, color, vertical) => ({
+      type: "custom:mushroom-template-card", entity, primary: `{{ ${num(expr)} }} ${unit(entity)}`, secondary: tr(secondary), icon, icon_color: color,
+      ...(vertical ? { layout: "vertical" } : {}), tap_action: none });
+    const title = (x) => ({ type: "custom:mushroom-title-card", title: tr(x) });
+    const pe = sid("plan_expense"), ae = sid("actual_expense"), pp = sid("plan_provision"), ap = sid("actual_provision"), ve = sid("variable_expense");
+    const gain = sid("portfolio_gain_all"), mg = sid("portfolio_month_gain");
+    const planAll = `${st(pe)} + ${st(pp)}`, istAll = `${st(ae)} + ${st(ap)}`;
+    // Kategorien der Posten (Ausgabe, Sparen, Vorsorge) gelten als Fixkosten; die übrigen Ausgaben als laufend (T-154)
+    const fixCats = [...new Set(Object.values(this.D.items).filter((i) => !i.archived && ["expense", "saving", "provision"].includes(i.direction))
+      .map((i) => this.D.categories[i.category]?.name).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    const chip = (key, icon, content) => { const id = sid(key); return { type: "template", entity: id, icon, icon_color: `{{ 'orange' if states('${id}')|int(0) > 0 else 'disabled' }}`, content, tap_action: none }; };
+    const gainColor = (id) => `{{ 'disabled' if states('${id}') in ['unknown', 'unavailable', 'none', ''] else ('green' if states('${id}')|float(0) >= 0 else 'red') }}`;
+    const stats = (titleDe, list, extra) => ({ type: "statistics-graph", title: tr(titleDe), entities: list, stat_types: ["mean"], ...extra });
+    const depots = Object.entries(this.D.depots || {}).filter(([, d]) => !d.archived).map(([id]) => ({ entity: `finanzcheck:depotgainall_${id}`, name: this.depotName(id) }));
+    const overview = [
+      { type: "custom:mushroom-template-card", primary: tr("FinanzCheck öffnen"), icon: "mdi:cash-multiple", icon_color: "blue", tap_action: { action: "navigate", navigation_path: "/finanzcheck" } },
+      { type: "vertical-stack", cards: [
+        title("Fixkosten, Sparen und Vorsorge (Monat)"),
+        { type: "horizontal-stack", cards: [
+          tpl(pe, planAll, "Geplant", "mdi:calendar-month", "blue", true),
+          tpl(ae, istAll, "Bezahlt", "mdi:check-circle", "green", true),
+          tpl(pe, `${planAll} - (${istAll})`, "Noch offen", "mdi:clock-outline", "orange", true)] },
+        title("Laufende Ausgaben (Monat)"),
+        tpl(ve, st(ve), "Bisher im Monat (ohne Posten)", "mdi:cart", "purple", false),
+        title("Depot (Gewinne/Verluste)"),
+        { type: "horizontal-stack", cards: [
+          { type: "custom:mushroom-template-card", entity: mg, primary: `{% if states('${mg}') in ['unknown', 'unavailable', 'none', ''] %}–{% else %}{{ ${num(st(mg))} }} ${unit(mg)}{% endif %}`,
+            secondary: tr("Aktueller Monat"), icon: "mdi:chart-line", icon_color: gainColor(mg), layout: "vertical", tap_action: none },
+          { ...tpl(gain, st(gain), "Seit Anfang", "mdi:sigma", `{{ 'green' if ${st(gain)} >= 0 else 'red' }}`, true) }] },
+        { type: "custom:mushroom-chips-card", alignment: "center", chips: [
+          chip("item_alert_count", "mdi:bell-alert", `{{ states('${sid("item_alert_count")}') }} ${tr("Hinweise zu Fixposten")}`),
+          chip("pending_confirm", "mdi:check-decagram", `{{ states('${sid("pending_confirm")}') }} ${tr("zu bestätigen")}`),
+          { type: "template", entity: sid("price_date"), icon: "mdi:calendar-check", icon_color: "blue", content: `${tr("Kurs")}: {{ states('${sid("price_date")}') }}`, tap_action: none }] }] }];
+    const money = (e, id) => ({ type: "grid", cards: e });
+    const view = { title: "FinanzCheck", path: "finanzcheck", icon: "mdi:wallet", type: "sections", max_columns: 4, sections: [
+      money(overview),
+      money([{ type: "heading", heading: tr("Depots"), heading_style: "title" },
+        stats("Gewinne/Verluste Depot gesamt", [{ entity: "finanzcheck:portfolio_gain_all", name: tr("seit Kauf (inkl. historisch)") }], { days_to_show: 180, period: "day", chart_type: "line" }),
+        ...(depots.length ? [stats("Gewinne/Verluste je Depot (seit Kauf)", depots, { days_to_show: 180, period: "day", chart_type: "line" })] : [])]),
+      money([{ type: "heading", heading: tr("Wohin das Geld geht"), heading_style: "title" },
+        stats("Ausgaben je Monat (Plan und Ist)", [{ entity: "finanzcheck:plan_expense_month", name: tr("Plan") }, { entity: "finanzcheck:actual_expense_month", name: tr("Ist") }], { days_to_show: 365, period: "month", chart_type: "bar" }),
+        { type: "custom:finanzcheck-month-card", title: tr("Laufende Ausgaben pro Monat nach Kategorie"), ...(fixCats.length ? { exclude: fixCats } : {}) },
+        ...(fixCats.length ? [{ type: "custom:finanzcheck-month-card", title: tr("Fixkosten, Sparen und Vorsorge pro Monat nach Kategorie"), include: fixCats }] : [])]),
+      money([{ type: "heading", heading: tr("Gewinn/Verlust je Anlage"), heading_style: "title" },
+        { type: "custom:finanzcheck-gain-card", title: tr("Gewinn/Verlust je Anlage (Woche, Monat, Quartal, Jahr)"), period: "month" }])] };
+    return { yaml: `# ${tr("FinanzCheck-Dashboard (Vorlage)")} – ${tr("kompakt")}\ntitle: FinanzCheck\nviews:\n${yml([view], 2)}\n`, missing };
+  }
+  do_dash_tpl(id, el) {
+    if (el?.dataset?.variant) this._tplVariant = el.dataset.variant;
+    const compact = this._tplVariant === "compact";
+    const { yaml, missing } = compact ? this.dashboardCompactYaml() : this.dashboardYaml();
+    el?.closest?.(".overlay")?.remove();  // Wechsel der Variante: altes Fenster ersetzen
+    const intro = compact
+      ? "Kompakte Ansicht mit Mushroom-Karten (Drittanbieter, über HACS zu installieren: „Mushroom“) und der mitgelieferten Karte „custom:finanzcheck-month-card“. Fixkosten, laufende Ausgaben, Depot-Ergebnis und Hinweise stehen oben, die Diagramme daneben. Die Kategorien der Fixkosten werden aus deinen Posten erzeugt."
+      : "Nur Standardkarten von Home Assistant (Entitäten, Statistikdiagramm) und die mitgelieferte Karte „custom:finanzcheck-month-card“. Es muss nichts zusätzlich installiert werden; die Monatskarte lädt die Integration selbst.";
+    const wrap = this.showInfo("Dashboard-Vorlage", `<div class="muted">${esc(intro)}</div>
       <ol><li>Einstellungen → Dashboards → „Dashboard hinzufügen“ → Neues Dashboard von Grund auf. Nicht die Seite „Übersicht“ bearbeiten: Dort gibt es keinen Raw-Editor.</li>
       <li>Dashboard öffnen → Stift (Bearbeiten) → ⋮ → „Raw-Konfigurationseditor“. Fehlt der Punkt, im Benutzerprofil den „Erweiterten Modus“ einschalten.</li>
       <li>Den gesamten Inhalt durch die Vorlage unten ersetzen und speichern. Für ein vorhandenes Dashboard nur den Block ab „- title: FinanzCheck“ unter „views:“ einfügen.</li></ol>
       <textarea id="fc_yaml" class="yaml" readonly rows="14"></textarea>
       <div class="muted">Die Monatskarte zeigt Daten nur für Administratoren. Die Verlaufsdiagramme brauchen Langzeitstatistik: Sie entsteht erst, wenn echte Daten (keine Demo-Daten) vorhanden sind. Bei Bedarf im Reiter „Einstellungen“ „Statistik neu aufbauen“ drücken.</div>
-      ${missing.length ? `<div class="err">Entitäten nicht gefunden: ${esc(missing.join(", "))}. Bitte die Entitäts-IDs unter Einstellungen → Geräte &amp; Dienste → FinanzCheck prüfen.</div>` : ""}`, btn("In Zwischenablage kopieren", "copy-yaml", {}, "p"));
+      ${missing.length ? `<div class="err">Entitäten nicht gefunden: ${esc(missing.join(", "))}. Bitte die Entitäts-IDs unter Einstellungen → Geräte &amp; Dienste → FinanzCheck prüfen.</div>` : ""}`, btn(compact ? "Standard-Vorlage" : "Kompakte Vorlage (Mushroom)", "dash-tpl", { variant: compact ? "standard" : "compact" }) + btn("In Zwischenablage kopieren", "copy-yaml", {}, "p"));
     wrap.querySelector("#fc_yaml").value = yaml;
   }
   do_copy_yaml() {
@@ -2564,7 +2636,13 @@ class FinanzCheckPanel extends HTMLElement {
     try { let r = await this._hass.callWS({ type: "finanzcheck/call", service: "get_rule_overview", data: {} }); r = (r && r.response) || r || {}; this._rulesInfo = r.rules || {}; }
     catch (e) { this._rulesInfo = {}; }
     this._rulesInfoBusy = false;
-    if (this._tab === "tools" && !this._error) this.render();
+    this.rulesInfoRedraw();
+  }
+  /* T-151: Das Neuzeichnen darf kein offenes Fenster (z. B. die Vorschau von „Regeln neu anwenden“) und keinen Hinweis wegwischen; es wartet, bis beides weg ist */
+  rulesInfoRedraw(tries = 0) {
+    if (this._tab !== "tools" || this._error) return;
+    if (this.shadowRoot.querySelector(".overlay, .toast") && tries < 120) { setTimeout(() => this.rulesInfoRedraw(tries + 1), 500); return; }
+    this.render();
   }
   ruleDraft(v) {  // Regel aus den Formularwerten (leere Zusätze entfallen wie im Server)
     const has = (x) => String(x || "").replace(/\|/g, "").trim() !== "";
@@ -3509,6 +3587,14 @@ const EN = {
   // --- Ansicht in Home Assistant (Dashboard-Vorlage, Grafana)
   "Ansicht in Home Assistant": "View in Home Assistant", "Dashboard-Vorlage anzeigen": "Show dashboard template", "Grafana einrichten": "Set up Grafana",
   "Das Panel hier funktioniert sofort. Wer die Zahlen zusätzlich auf einem eigenen Home-Assistant-Dashboard oder in Grafana sehen will, findet hier die Vorlage und die Anleitung.": "This panel works right away. If you also want the figures on your own Home Assistant dashboard or in Grafana, you will find the template and the instructions here.",
+  // --- T-154: kompakte Dashboard-Vorlage (Mushroom)
+  "Kompakte Ansicht mit Mushroom-Karten (Drittanbieter, über HACS zu installieren: „Mushroom“) und der mitgelieferten Karte „custom:finanzcheck-month-card“. Fixkosten, laufende Ausgaben, Depot-Ergebnis und Hinweise stehen oben, die Diagramme daneben. Die Kategorien der Fixkosten werden aus deinen Posten erzeugt.": "Compact view with Mushroom cards (third party, install via HACS: “Mushroom”) and the bundled card “custom:finanzcheck-month-card”. Fixed costs, running expenses, portfolio result and notices are at the top, the charts next to them. The fixed-cost categories are generated from your items.",
+  "Gewinn/Verlust je Anlage": "Gain/loss per holding", "Gewinn/Verlust je Anlage (Woche, Monat, Quartal, Jahr)": "Gain/loss per holding (week, month, quarter, year)",
+  "Standard-Vorlage": "Standard template", "Kompakte Vorlage (Mushroom)": "Compact template (Mushroom)", "kompakt": "compact", "FinanzCheck öffnen": "Open FinanzCheck",
+  "Fixkosten, Sparen und Vorsorge (Monat)": "Fixed costs, savings and provision (month)", "Geplant": "Planned", "Bezahlt": "Paid", "Noch offen": "Still open",
+  "Bisher im Monat (ohne Posten)": "So far this month (without items)", "Depot (Gewinne/Verluste)": "Portfolio (gains/losses)", "Seit Anfang": "Since the start", "zu bestätigen": "to confirm",
+  "Gewinne/Verluste Depot gesamt": "Portfolio gains/losses total", "seit Kauf (inkl. historisch)": "since purchase (incl. historic)", "Gewinne/Verluste je Depot (seit Kauf)": "Gains/losses per portfolio (since purchase)",
+  "Wohin das Geld geht": "Where the money goes", "Ausgaben je Monat (Plan und Ist)": "Expenses per month (plan and actual)", "Fixkosten, Sparen und Vorsorge pro Monat nach Kategorie": "Fixed costs, savings and provision per month by category",
   "Dashboard-Vorlage": "Dashboard template", "FinanzCheck-Dashboard (Vorlage)": "FinanzCheck dashboard (template)",
   "Laufende Ausgaben pro Monat nach Kategorie": "Running expenses per month by category", "Vermögen": "Net worth", "Vermögen im Verlauf": "Net worth over time", "Ausgaben pro Monat: Plan und Ist": "Expenses per month: plan and actual",
   "Einnahmen Plan": "Income plan", "Einnahmen Ist": "Income actual", "Ausgaben Plan": "Expenses plan", "Ausgaben Ist": "Expenses actual", "Saldo Plan": "Balance plan",

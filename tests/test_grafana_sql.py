@@ -30,7 +30,7 @@ def make_db():
     f = lambda t: datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
     db.create_function("FROM_UNIXTIME", 1, f)
     db.create_function("YEAR", 1, lambda v: int(str(v)[:4]) if v else None)
-    db.create_function("DATE_FORMAT", 2, lambda v, fmt: str(v)[5:7])
+    db.create_function("DATE_FORMAT", 2, lambda v, fmt: str(v)[:7] if fmt == "%Y-%m" else str(v)[5:7])
     db.create_function("REGEXP", 2, lambda pat, v: 1 if v is not None and re.search(pat, v) else 0)
     db.executescript("""
       CREATE TABLE statistics_meta (id INTEGER PRIMARY KEY, statistic_id TEXT, name TEXT);
@@ -50,6 +50,11 @@ def make_db():
                   18: ("finanzcheck:budget_alt_month", "FinanzCheck Budget: Altes Budget"),
                   19: ("finanzcheck:class_aktien", "FinanzCheck Anlageklasse Aktien"), 20: ("finanzcheck:class_ohne_anlageklasse", "FinanzCheck Anlageklasse Ohne Anlageklasse"),
                   21: ("finanzcheck:class_anleihen", "FinanzCheck Anlageklasse Anleihen")})
+    metas.update({22: ("finanzcheck:variable_expense_month", "FinanzCheck Laufende Ausgaben (Monat)"),
+                  23: ("finanzcheck:actual_saving_month", "FinanzCheck Ist Sparen (Monat)"), 24: ("finanzcheck:actual_provision_month", "FinanzCheck Ist Vorsorge (Monat)"),
+                  25: ("finanzcheck:portfolio_gain_all", "FinanzCheck Depot Gewinn/Verlust seit Kauf (inkl. historisch)"),
+                  26: ("finanzcheck:portfolio_distributions", "FinanzCheck Depot Ausschüttungen (netto, kumuliert)"),
+                  27: ("finanzcheck:plan_saving_month", "FinanzCheck Plan Sparen (Monat)")})
     for i, (sid, name) in metas.items():
         db.execute("INSERT INTO statistics_meta VALUES (?,?,?)", (i, sid, name))
     rows = []
@@ -71,12 +76,17 @@ def make_db():
     for d, v in ((28, 100.0), (29, 110.0)):
         rows += [(19, ts(2026, 11, d), v * 0.6), (20, ts(2026, 11, d), v * 0.4)]
     rows += [(21, ts(2026, 8, 1), 77.0)]
+    # T-155: laufende Ausgaben, Ist Sparen/Vorsorge, Gewinn seit Kauf (Oktober-Ende 1000, November-Ende 1400), Ausschüttungen kumuliert
+    rows += [(22, ts(2026, 10, 1), 500.0), (22, ts(2026, 11, 1), 400.0), (23, ts(2026, 10, 1), 100.0), (24, ts(2026, 10, 1), 200.0), (27, ts(2026, 10, 1), 150.0)]
+    rows += [(25, ts(2026, 10, 30), 950.0), (25, ts(2026, 10, 31), 1000.0), (25, ts(2026, 11, 28), 1300.0), (25, ts(2026, 11, 29), 1400.0)]
+    rows += [(26, ts(2026, 11, 20), 10.0), (26, ts(2026, 11, 29), 25.0)]
     for mid, t, val in rows:
         db.execute("INSERT INTO statistics (metadata_id,start_ts,mean,min,max) VALUES (?,?,?,?,?)", (mid, t, val, val, val))
     return db
 
 
-def run(db, sql):
+def run(db, sql, fix=("__keine__",)):
+    sql = sql.replace("${fix:sqlstring}", ", ".join(f"'{f}'" for f in fix))
     sql = sql.replace("$__unixEpochFilter(s.start_ts)", "1=1").replace("$__unixEpochTo()", str(int(NOW)))
     assert "$__" not in sql, "unbekanntes Grafana-Makro"
     assert "CURDATE" not in sql and "UNIX_TIMESTAMP" not in sql, "DB-Uhr darf nicht verwendet werden"
@@ -133,13 +143,56 @@ class GrafanaSqlTests(unittest.TestCase):
         self.assertIn("Plan Einnahmen (Monat)", {r[1] for r in rows})
 
     def test_spending_by_category_panels(self):
-        _, rows = run(self.db, self.sql["Wofür geht das Geld pro Monat? (nach Kategorie)"][0])
+        # ohne Auswahl der Fixkosten-Kategorien: alles ist laufend, das Fixkosten-Panel bleibt leer
+        _, rows = run(self.db, self.sql["Laufende Ausgaben pro Monat nach Kategorie"][0])
         self.assertEqual({r[1] for r in rows}, {"Lebensmittel", "Baumarkt und Garten"})
         self.assertEqual(len(rows), 3)
-        cols, rows = run(self.db, self.sql["Ausgaben nach Kategorie im Zeitraum"][0])
+        _, rows = run(self.db, self.sql["Fixkosten, Sparen und Vorsorge pro Monat nach Kategorie"][0])
+        self.assertEqual(rows, [])
+        cols, rows = run(self.db, self.sql["Laufende Ausgaben nach Kategorie im Zeitraum"][0])
         self.assertEqual(cols, ["metric", "value"])
         self.assertEqual(rows[0], ("Lebensmittel", 1550.0))   # größte zuerst: 800 + 750
         self.assertEqual(rows[1], ("Baumarkt und Garten", 120.0))
+
+    def test_fix_variable_splits_categories(self):
+        fix = ("finanzcheck:cat_lebensmittel_month",)
+        _, rows = run(self.db, self.sql["Laufende Ausgaben pro Monat nach Kategorie"][0], fix)
+        self.assertEqual({r[1] for r in rows}, {"Baumarkt und Garten"})
+        _, rows = run(self.db, self.sql["Fixkosten, Sparen und Vorsorge pro Monat nach Kategorie"][0], fix)
+        self.assertEqual({r[1] for r in rows}, {"Lebensmittel"})
+        _, rows = run(self.db, self.sql["Fixkosten, Sparen und Vorsorge nach Kategorie im Zeitraum"][0], fix)
+        self.assertEqual(rows, [("Lebensmittel", 1550.0)])
+        _, rows = run(self.db, self.sql["Laufende Ausgaben nach Kategorie im Zeitraum"][0], fix)
+        self.assertEqual(rows, [("Baumarkt und Garten", 120.0)])
+        v = self.dash["templating"]["list"][0]  # die Variable listet alle Kategorien plus den Platzhalter
+        cols, rows = run(self.db, v["query"])
+        self.assertEqual(cols, ["__text", "__value"])
+        self.assertEqual(rows[0], ("(keine)", "__keine__"))
+        self.assertIn(("Lebensmittel", "finanzcheck:cat_lebensmittel_month"), rows)
+        self.assertTrue(v["multi"])
+
+    def test_t155_panels(self):
+        _, rows = run(self.db, self.sql["Fixkosten gegen laufende Ausgaben je Monat"][0])
+        by = {(r[0][:7], r[1]): r[2] for r in rows}
+        self.assertEqual(by[("2026-10", "Laufende Ausgaben")], 500.0)
+        self.assertEqual(by[("2026-10", "Fixkosten, Sparen, Vorsorge")], 900.0 + 100.0 + 200.0)
+        self.assertEqual(by[("2026-11", "Laufende Ausgaben")], 400.0)
+        cols, rows = run(self.db, self.sql["Sparquote je Monat"][0])
+        self.assertEqual([(r[0][:7], r[2]) for r in rows], [("2026-10", 100.0 * 300.0 / 2100.0)])  # nur Monate mit Ist-Einnahmen
+        _, rows = run(self.db, self.sql["Plan vs. Ist: Einnahmen, Sparen, Vorsorge je Monat"][0])
+        self.assertIn("Plan Sparen (Monat)", {r[1] for r in rows})
+        self.assertIn("Ist Vorsorge (Monat)", {r[1] for r in rows})
+
+    def test_monthly_depot_gain(self):
+        cols, rows = run(self.db, self.sql["Depot: Gewinn/Verlust je Monat"][0])
+        self.assertEqual(cols, ["time", "metric", "value"])
+        self.assertEqual([(r[0][:7], r[2]) for r in rows], [("2026-10", None), ("2026-11", 400.0)])  # November-Ende 1400 minus Oktober-Ende 1000
+        _, rows = run(self.db, self.sql["Gewinn/Verlust im Monat"][0])
+        self.assertEqual(rows[-1][2], 400.0)
+        _, rows = run(self.db, self.sql["Depot-Ausschüttungen (kumuliert)"][0])
+        self.assertEqual([r[2] for r in rows], [10.0, 25.0])
+        _, rows = run(self.db, self.sql["Gewinne/Verluste Depot gesamt"][0])
+        self.assertIn("Depot Gewinn/Verlust seit Kauf (inkl. historisch)", {r[1] for r in rows})
 
     def test_saldo_and_liabilities_panels(self):
         cols, rows = run(self.db, self.sql["Saldo je Monat (Einnahmen minus Ausgaben)"][0])

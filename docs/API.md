@@ -11,9 +11,9 @@ Alle Sensoren zeigen **nur Summen und Zähler**, keine Einzelumsätze. Sie sind 
 | Sensor (Schlüssel) | Bedeutung |
 |---|---|
 | `plan_expense`, `actual_expense`, `plan_income`, `actual_income`, `plan_balance` | Plan und Ist des Monats |
-| `plan_provision`, `plan_expense_next` | Sparen/Vorsorge und Ausgaben-Plan des nächsten Monats |
+| `plan_provision`, `actual_provision`, `plan_expense_next` | Sparen/Vorsorge (Plan und Ist des Monats) und Ausgaben-Plan des nächsten Monats |
 | `variable_expense`, `upcoming_expense_open`, `forecast_expense` | laufende Ausgaben, noch offene fällige Ausgaben, Prognose |
-| `portfolio_value`, `portfolio_cost`, `portfolio_unrealized`, `portfolio_realized`, `portfolio_hist`, `portfolio_gain_all`, `portfolio_distributions` | Depot |
+| `portfolio_value`, `portfolio_cost`, `portfolio_unrealized`, `portfolio_realized`, `portfolio_hist`, `portfolio_gain_all`, `portfolio_month_gain` (Ergebnis im aktuellen Monat), `portfolio_distributions` | Depot |
 | `accounts_total`, `net_worth` | Konten (nach Abzug der Schulden) und Vermögen |
 | `accounts_assets`, `accounts_liabilities` | Guthaben auf Konten und Schulden (Konten mit Verbindlichkeit) getrennt, beides als positiver Betrag |
 | `budget_over_count`, `budget_warn_count` | Zahl der Kategorien über Budget bzw. ab 80 % |
@@ -44,6 +44,7 @@ Tageswerte (Wert am Tagesende) und Monatswerte (Wert zum Monatsersten) in der Re
 | `finanzcheck:accounts_total`, `finanzcheck:net_worth` | Kontostände gesamt (Schulden abgezogen), Vermögen |
 | `finanzcheck:accounts_assets`, `finanzcheck:accounts_liabilities` | Guthaben auf Konten, Schulden (positiver Betrag), ab 0.19.0 |
 | `finanzcheck:portfolio_value`, `_cost`, `_unrealized`, `_realized`, `_gain_total`, `_gain_all` | Depot gesamt (Wert, Einstand, Gewinne) |
+| `finanzcheck:portfolio_distributions` | erhaltene Ausschüttungen (netto) kumuliert |
 | `finanzcheck:depot_<id>`, `depotgain_<id>`, `depotgainall_<id>` | je Depot |
 | `finanzcheck:owner_<name>` | Depotwert je Inhaber |
 | `finanzcheck:class_<anlageklasse>` | Depotwert je Anlageklasse (Feld „Anlageklasse“ der Position, leer = „Ohne Anlageklasse“; Name = Kleinschreibung ohne Sonderzeichen, z. B. `class_aktien`), ab 0.19.0 |

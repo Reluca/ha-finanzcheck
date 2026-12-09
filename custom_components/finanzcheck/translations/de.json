@@ -96,6 +96,12 @@
       "portfolio_distributions": {
         "name": "Depot Ausschüttungen (netto)"
       },
+      "actual_provision": {
+        "name": "Sparen und Vorsorge Ist (Monat)"
+      },
+      "portfolio_month_gain": {
+        "name": "Depot Gewinn/Verlust (aktueller Monat)"
+      },
       "budget_over_count": {
         "name": "Budgets überschritten"
       },

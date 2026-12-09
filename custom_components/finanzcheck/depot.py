@@ -695,3 +695,46 @@ def portfolio(
         "by_depot": {k: _with_hist(v, hist_depot.get(k, 0.0)) for k, v in by_depot.items()},
         "by_owner": {k: _with_hist(v, hist_owner.get(k, 0.0)) for k, v in by_owner.items()},
     }
+
+
+def gain_as_of(
+    positions: dict[str, dict[str, Any]],
+    transactions: list[dict[str, Any]],
+    prices: dict[str, dict[str, float]],
+    start: str | None,
+    as_of: date,
+) -> float:
+    """Gewinn/Verlust seit Kauf (offen + realisiert + historisch) zum Stichtag, gleiche Rechnung wie die Reihe `portfolio_gain_all` (T-153).
+
+    Vor dem Startdatum der Gewinnrechnung gilt nur der manuell eingetragene historische Wert. Käufe und Verkäufe verändern den
+    Wert nicht, weil Einstand und realisierter Gewinn mitlaufen.
+    """
+    iso = as_of.isoformat()
+    hist = sum(float(p.get("hist_pnl") or 0.0) for p in positions.values())
+    if start and iso < start:
+        return _money(hist)
+    total = hist
+    for pid, pos in positions.items():
+        if pos.get("archived"):
+            continue
+        held = [t for t in transactions if t["position"] == pid and t["date"] <= iso]
+        if not held:
+            continue
+        ph = prices.get(pid, {})
+        known = [d for d in ph if d <= iso]
+        price = ph[max(known)] if known else None
+        res = fifo_since(held, ph, start, price) if start else fifo(held, price)
+        total += (res["unrealized"] or 0.0) + res["realized"]
+    return _money(total)
+
+
+def month_gain(
+    positions: dict[str, dict[str, Any]],
+    transactions: list[dict[str, Any]],
+    prices: dict[str, dict[str, float]],
+    start: str | None,
+    today: date,
+) -> float:
+    """Ergebnis des laufenden Monats: Gewinn seit Kauf heute minus Gewinn am letzten Tag des Vormonats (T-153)."""
+    prev_end = today.replace(day=1) - timedelta(days=1)
+    return _money(gain_as_of(positions, transactions, prices, start, today) - gain_as_of(positions, transactions, prices, start, prev_end))

@@ -10,9 +10,9 @@ All sensors show **totals and counters only**, never single transactions. They a
 | Sensor (key) | Meaning |
 |---|---|
 | `plan_expense`, `actual_expense`, `plan_income`, `actual_income`, `plan_balance` | plan and actual of the month |
-| `plan_provision`, `plan_expense_next` | savings/provision and next month's planned expenses |
+| `plan_provision`, `actual_provision`, `plan_expense_next` | savings/provision (plan and actual of the month) and next month's planned expenses |
 | `variable_expense`, `upcoming_expense_open`, `forecast_expense` | running expenses, still open due expenses, forecast |
-| `portfolio_value`, `portfolio_cost`, `portfolio_unrealized`, `portfolio_realized`, `portfolio_hist`, `portfolio_gain_all`, `portfolio_distributions` | portfolio |
+| `portfolio_value`, `portfolio_cost`, `portfolio_unrealized`, `portfolio_realized`, `portfolio_hist`, `portfolio_gain_all`, `portfolio_month_gain` (result in the current month), `portfolio_distributions` | portfolio |
 | `accounts_total`, `net_worth` | accounts (after liabilities) and net worth |
 | `accounts_assets`, `accounts_liabilities` | account assets and liabilities (accounts marked as liability) separately, both as positive amounts |
 | `budget_over_count`, `budget_warn_count` | number of categories over budget / at 80 % or more |
@@ -43,6 +43,7 @@ Daily values (value at end of day) and monthly values (value on the 1st) in the 
 | `finanzcheck:accounts_total`, `finanzcheck:net_worth` | accounts total (liabilities subtracted), net worth |
 | `finanzcheck:accounts_assets`, `finanzcheck:accounts_liabilities` | account assets, liabilities (positive amount), since 0.19.0 |
 | `finanzcheck:portfolio_value`, `_cost`, `_unrealized`, `_realized`, `_gain_total`, `_gain_all` | portfolio total (value, cost basis, gains) |
+| `finanzcheck:portfolio_distributions` | distributions received (net), cumulative |
 | `finanzcheck:depot_<id>`, `depotgain_<id>`, `depotgainall_<id>` | per depot |
 | `finanzcheck:owner_<name>` | portfolio value per owner |
 | `finanzcheck:class_<asset_class>` | portfolio value per asset class (field “Asset class” of the position, empty = “Ohne Anlageklasse”, i.e. “No asset class”; name = lower case without special characters, e.g. `class_aktien`), since 0.19.0 |

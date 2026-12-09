@@ -35,14 +35,28 @@ From top to bottom, stacked on a phone (standard cards only, light and dark them
 
 **Not** included on purpose: year analysis, calendar & forecast, returns (IRR/TWR). They are available in the panel and would overload the overview. The **status of items in the month** (booked, expected, overdue) is only shown in the panel (Month tab); there is no sensor for it yet.
 
+### Compact template (Mushroom, from 0.20.0)
+
+The template window has a **Compact template (Mushroom)** button. It creates a sectioned view:
+
+1. **Fixed costs, savings and provision (month):** planned, paid, still open (items for expenses, savings and provision together); below it **Running expenses** (bookings without an item), **Portfolio (gains/losses)** with “Current month” and “Since the start” and notice chips (fixed-item notices, bookings to confirm, latest price).
+2. **Portfolios:** gains and losses in total and per portfolio (history).
+3. **Where the money goes:** expenses per month (plan and actual) and two month cards, **running** and **fixed costs, savings and provision**. The categories of the second card are generated from your active items (expense, savings, provision); all others count as running.
+4. **Gain/loss per holding:** the card `finanzcheck-gain-card` with a switch for week, month, quarter and year. It is also part of the standard template.
+
+Amounts are shown with thousands separators (German language) and the sensors' currency. **Requirements:** the “Mushroom” cards (HACS) and the bundled month card. The standard template stays unchanged and needs nothing from HACS.
+
 ### Cards used and their requirements
 
 | Card | Kind | Requirement |
 |---|---|---|
+| `custom:finanzcheck-gain-card` (gain/loss per holding, switchable week, month, quarter, year) | custom card **of this integration** | None, the integration loads it itself. One chart per holding with transactions (bars = gain or loss in the period; purchases do not count). Options: `title`, `period` (`week`, `month`, `quarter`, `year`), `count` (number of bars), `include` and `exclude` (part of the name). Only an **administrator** or a user approved in FinanzCheck sees the data. |
 | `custom:finanzcheck-month-card` (spending by category, page through months) | custom card **of this integration** | None. The integration loads it itself, **no resource and no HACS frontend package** is needed. Only an **administrator** sees the data. |
 | `vertical-stack` with `conditional` and `tile` cards (budget traffic light) | Home Assistant standard | None. Exactly one tile is visible at a time. The conditions use the counter sensors; if they are unavailable the area stays empty. |
 | `entities` (notices, month and net-worth values) | Home Assistant standard | None. Shows the integration's sensors; before any data is entered they show 0 or empty values. |
 | `statistics-graph` (net worth history, assets and liabilities, income/expenses, plan/actual per month) | Home Assistant standard | The **recorder** is active (default) and **long-term statistics from real data** exist. They are created automatically shortly after each change; otherwise use “Rebuild statistics” in the panel. While **demo data** is active no statistics are written, so the history charts stay empty. Works with any recorder database (including SQLite). |
+
+![Gain/loss per holding card](images/gain-card.png)
 
 No third-party cards (Mushroom, ApexCharts, Mini-Graph etc.) are used. If you prefer them you can use the sensors and the statistic IDs `finanzcheck:*`
 (overview in [CALCULATION.md](CALCULATION.md), section “Sensors and statistics”) in them yourself.

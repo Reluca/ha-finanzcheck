@@ -5,6 +5,7 @@ Tägliche Reihen (Wert am Tagesende):
   accounts_assets  Summe der Guthaben (Konten ohne Verbindlichkeit)
   accounts_liabilities  Summe der Schulden (Konten mit Verbindlichkeit, als positiver Betrag)
   portfolio_value  Depotwert (Bestand am Tag x letzter bekannter Kurs <= Tag)
+  portfolio_distributions  erhaltene Ausschüttungen (netto) kumuliert bis zum Tag, aktive Positionen (T-155)
   net_worth        Summe aus beiden
   class_<anlageklasse>  Depotwert je Anlageklasse (Feld asset_class der Position, leer = "Ohne Anlageklasse"), T-134
 Monatliche Reihen (Wert am Monatsersten):
@@ -42,6 +43,7 @@ STAT_NAMES = {
     "portfolio_realized": "FinanzCheck Depot Gewinn (realisiert)",
     "portfolio_gain_total": "FinanzCheck Depot Gewinn/Verlust gesamt",
     "portfolio_gain_all": "FinanzCheck Depot Gewinn/Verlust seit Kauf (inkl. historisch)",
+    "portfolio_distributions": "FinanzCheck Depot Ausschüttungen (netto, kumuliert)",
     "net_worth": "FinanzCheck Vermögen gesamt",
     **{f"plan_{d}_month": f"FinanzCheck Plan {n} (Monat)" for d, n in DIRECTION_NAMES.items()},
     **{f"actual_{d}_month": f"FinanzCheck Ist {n} (Monat)" for d, n in DIRECTION_NAMES.items()},
@@ -123,6 +125,11 @@ def compute_daily(
     def add(key: str, d: date, v: float) -> None:
         out.setdefault(key, []).append((d, round(v, 2)))
 
+    dists = sorted((d["date"], float(d.get("amount") or 0.0)) for pid in active_pos for d in positions[pid].get("distributions") or [] if d.get("date"))
+    dist_keys = [d for d, _ in dists]
+    dist_cum = [0.0]
+    for _, a in dists:
+        dist_cum.append(dist_cum[-1] + a)
     hist_total = sum(float(p.get("hist_pnl") or 0.0) for p in positions.values())
     hist_by_depot: dict[str, float] = {}
     for p_ in positions.values():
@@ -180,6 +187,8 @@ def compute_daily(
         add("portfolio_unrealized", day, value - cost)
         add("portfolio_realized", day, realized)
         add("portfolio_gain_total", day, value - cost + realized)
+        if dists:
+            add("portfolio_distributions", day, dist_cum[bisect_right(dist_keys, iso)])
         if hist_total and pnl_start and iso >= pnl_start:  # historischer Wert gilt bis zum Startdatum, danach rechnet FinanzCheck selbst
             add("portfolio_gain_all", day, hist_total + value - cost + realized)
         add("net_worth", day, total + value)

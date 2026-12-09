@@ -51,6 +51,8 @@ DESCRIPTIONS: tuple[SensorEntityDescription, ...] = (
     _eur("upcoming_expense_open", "Noch offene fällige Ausgaben (Monat)", "mdi:calendar-clock"),
     _eur("forecast_expense", "Prognose Ausgaben (Monat)", "mdi:chart-timeline-variant"),
     _eur("portfolio_distributions", "Depot Ausschüttungen (netto)", "mdi:cash-plus"),
+    _eur("actual_provision", "Sparen und Vorsorge Ist (Monat)", "mdi:piggy-bank-outline"),
+    _eur("portfolio_month_gain", "Depot Gewinn/Verlust (aktueller Monat)", "mdi:calendar-month"),
     SensorEntityDescription(key="budget_over_count", translation_key="budget_over_count", icon="mdi:alert-circle", state_class=SensorStateClass.MEASUREMENT),
     SensorEntityDescription(key="budget_warn_count", translation_key="budget_warn_count", icon="mdi:alert", state_class=SensorStateClass.MEASUREMENT),
     SensorEntityDescription(key="price_alert_count", translation_key="price_alert_count", icon="mdi:bell-ring", state_class=SensorStateClass.MEASUREMENT),

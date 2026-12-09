@@ -16,7 +16,7 @@ def currency(hass) -> str:
 DEFAULT_DIRECTIONS = ("expense", "income", "saving", "provision")
 
 # Version der Panel-JS (bei Änderungen an frontend/panel.js erhöhen, damit der Browser neu lädt)
-PANEL_VERSION = "0.19.0"
+PANEL_VERSION = "0.20.0"
 
 CONF_ALPHAVANTAGE_KEY = "alphavantage_key"
 CONF_ALLOWED_USERS = "allowed_users"

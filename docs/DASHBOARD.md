@@ -35,14 +35,28 @@ Von oben nach unten, auf dem Handy untereinander (nur Standardkarten, helles und
 
 Bewusst **nicht** enthalten: Jahresanalyse, Kalender & Prognose, Renditen (IZF/TWR). Sie sind im Panel zu sehen und würden die Übersicht überladen. Der **Status der Posten im Monat** (gebucht, erwartet, überfällig) steht nur im Panel (Reiter Monat); dafür gibt es noch keinen Sensor.
 
+### Kompakte Vorlage (Mushroom, ab 0.20.0)
+
+Im Fenster der Dashboard-Vorlage gibt es den Knopf **Kompakte Vorlage (Mushroom)**. Sie erzeugt eine Ansicht mit Abschnitten:
+
+1. **Fixkosten, Sparen und Vorsorge (Monat):** geplant, bezahlt, noch offen (Posten für Ausgaben, Sparen und Vorsorge zusammen); darunter **Laufende Ausgaben** (Umsätze ohne Posten), **Depot (Gewinne/Verluste)** mit „Aktueller Monat“ und „Seit Anfang“ und Hinweis-Chips (Fixposten-Hinweise, zu bestätigende Buchungen, letzter Kurs).
+2. **Depots:** Gewinne und Verluste gesamt und je Depot (Verlauf).
+3. **Wohin das Geld geht:** Ausgaben je Monat (Plan und Ist) und zwei Monatskarten, **laufend** und **Fixkosten, Sparen und Vorsorge**. Die Kategorien der zweiten Karte werden aus deinen aktiven Posten erzeugt (Ausgabe, Sparen, Vorsorge); alle übrigen zählen als laufend.
+4. **Gewinn/Verlust je Anlage:** die Karte `finanzcheck-gain-card` mit Umschalter Woche, Monat, Quartal und Jahr. Sie ist auch in der Standard-Vorlage enthalten.
+
+Beträge erscheinen mit Tausenderpunkt (bei deutscher Sprache) und der Währung der Sensoren. **Voraussetzung:** die Karten „Mushroom“ (HACS) und die mitgelieferte Monatskarte. Die Standard-Vorlage bleibt unverändert und braucht nichts aus HACS.
+
 ### Enthaltene Karten und ihre Voraussetzungen
 
 | Karte | Art | Voraussetzung |
 |---|---|---|
+| `custom:finanzcheck-gain-card` (Gewinn/Verlust je Anlage, umschaltbar Woche, Monat, Quartal, Jahr) | eigene Karte **dieser Integration** | Keine, die Integration lädt sie selbst. Je Anlage mit Buchungen ein Diagramm (Balken = Gewinn oder Verlust im Zeitraum; Zukäufe zählen nicht). Optionen: `title`, `period` (`week`, `month`, `quarter`, `year`), `count` (Anzahl Balken), `include` und `exclude` (Teil des Namens). Die Daten sieht nur ein **Administrator** oder ein in FinanzCheck freigegebener Benutzer. |
 | `custom:finanzcheck-month-card` (Ausgaben nach Kategorie, Monat für Monat blättern) | eigene Karte **dieser Integration** | Keine. Die Integration lädt sie selbst, es ist **keine Ressource und kein HACS-Frontend-Paket** nötig. Die Daten sieht nur ein **Administrator**. |
 | `vertical-stack` mit `conditional`- und `tile`-Karten (Budget-Ampel) | Home-Assistant-Standard | Keine. Es ist immer genau eine Kachel sichtbar. Die Bedingungen nutzen die Zähler-Sensoren; sind sie nicht verfügbar, bleibt der Bereich leer. |
 | `entities` (Hinweise, Monats- und Vermögenswerte) | Home-Assistant-Standard | Keine. Zeigt die Sensoren der Integration; vor dem ersten Eintragen von Daten stehen dort 0 oder leere Werte. |
 | `statistics-graph` (Verlauf Vermögen, Guthaben und Schulden, Einnahmen/Ausgaben, Plan/Ist je Monat) | Home-Assistant-Standard | Der **Recorder** ist aktiv (Standard) und es gibt **Langzeitstatistik von echten Daten**. Sie entsteht automatisch kurz nach jeder Änderung; sonst im Panel „Statistik neu aufbauen“. Während **Demo-Daten** aktiv sind, wird keine Statistik geschrieben, die Verlaufsdiagramme bleiben dann leer. Funktioniert mit jeder Recorder-Datenbank (auch SQLite). |
+
+![Karte Gewinn/Verlust je Anlage](images/gain-card.png)
 
 Es werden keine Karten von Drittanbietern (Mushroom, ApexCharts, Mini-Graph usw.) verwendet. Wer diese mag, kann die Sensoren und die Statistik-IDs `finanzcheck:*`
 (Übersicht in [RECHENREGELN.md](RECHENREGELN.md), Abschnitt „Sensoren und Statistik“) selbst darin verwenden.

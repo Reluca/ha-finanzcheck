@@ -80,4 +80,7 @@ def compute(store: Any, today: date) -> dict[str, Any]:
         "price_live_time": max((v["time"] for v in live.values()), default=None),
         "pnl_start": start,
         "variable_expense": bookings.month_overview(bks, ym)["variable_expense"],
+        # T-153: Ist von Sparen und Vorsorge (gleiche Grundlage wie der Plan-Sensor) und Depot-Ergebnis des laufenden Monats
+        "actual_provision": round(total(cur, "saving", "actual") + total(cur, "provision", "actual"), 2),
+        "portfolio_month_gain": depot.month_gain(store.positions, list(store.transactions.values()), store.prices, start, today),
     }

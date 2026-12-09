@@ -37,6 +37,8 @@ New in this version: **assets and liabilities** (separate, liabilities in red) a
 
 From version 0.19.0 (dashboard version 7) there are also: **Budgets: spent and remaining** (table with the last month of the selected range: available including carry-over, spent, remaining, percent used; next to it **Budget remaining per month**, below 0 the budget is exceeded) and **Split by asset class** (pie chart of the latest values and a stacked history). They use the new series `finanzcheck:budget_<category>_month` and `finanzcheck:class_<asset_class>`; for older periods use **Rebuild statistics** once in the panel. Positions without an asset class appear as “Ohne Anlageklasse” (“No asset class”). The panels show data only once budgets (Items tab, Budgets) or asset classes on the positions have been entered.
 
+From version 0.20.0 (dashboard version 8) there are also: the variable **Fixed-cost categories** (top of the dashboard, multi-select: choose the categories with items, savings and provision, then save the dashboard). It separates **Running expenses per month by category** from **Fixed costs, savings and provision per month by category** (each with a pie chart). New as well: **Fixed costs vs. running expenses per month**, **Savings rate per month**, **Plan vs. actual: income, savings, provision**, **Portfolio: gain/loss per month**, **Portfolio distributions (cumulative)** and the tiles “Gain/loss since purchase”, “Gain/loss in the month” and “Expenses actual”. The distributions series appears after “Rebuild statistics”. “Portfolio: gain/loss per month” uses a window function and needs **MariaDB 10.2 or newer** or MySQL 8.
+
 **Not** included on purpose: returns (IRR/TWR) and year analysis.
 
 ## More series

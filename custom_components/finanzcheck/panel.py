@@ -22,7 +22,7 @@ from homeassistant.helpers.http import KEY_HASS, HomeAssistantView
 from homeassistant.requirements import async_process_requirements
 from homeassistant.util import dt as dt_util
 
-from . import bankstatement, bookings, cryptobak, csvimport, dataexport, depotpdf, paneldata, restore, structured
+from . import bankstatement, bookings, cryptobak, csvimport, dataexport, depot, depotpdf, gain, paneldata, restore, structured
 from .const import DOMAIN, PANEL_VERSION, currency, user_allowed
 
 PANEL_PATH = "finanzcheck"
@@ -79,6 +79,16 @@ async def ws_month_categories(hass: HomeAssistant, connection: Any, msg: dict[st
     connection.send_result(
         msg["id"], {"month": month, "months": months, "currency": currency(hass), "categories": bookings.category_values_for_month(cm, month)}
     )
+
+
+@websocket_api.websocket_command({vol.Required("type"): "finanzcheck/gain"})
+@_require_allowed
+@websocket_api.async_response
+async def ws_gain(hass: HomeAssistant, connection: Any, msg: dict[str, Any]) -> None:
+    """Gewinn/Verlust je Anlage nach Woche, Monat, Quartal und Jahr (Datenquelle der Karte finanzcheck-gain-card, T-157); nur lesend."""
+    store = _runtime(hass).store
+    today = dt_util.now().date()
+    connection.send_result(msg["id"], {"currency": currency(hass), "today": today.isoformat(), "positions": gain.build(store, today, depot.fifo)})
 
 
 @websocket_api.websocket_command(
@@ -480,6 +490,7 @@ async def async_register(hass: HomeAssistant) -> None:
         websocket_api.async_register_command(hass, ws_data)
         websocket_api.async_register_command(hass, ws_call)
         websocket_api.async_register_command(hass, ws_month_categories)
+        websocket_api.async_register_command(hass, ws_gain)
         # Eigene Dashboard-Karte (nur JS, keine Daten; die Daten kommen per Admin-Websocket) automatisch auf allen Seiten laden
         frontend.add_extra_js_url(hass, f"{STATIC_URL}/cards.js?v={PANEL_VERSION}")
         hass.http.register_view(UploadView())
