@@ -34,6 +34,7 @@ OBJECT_TABLES = (
     "plans",
     "bookings",
     "rules",
+    "amazon",
 )
 
 README = """FinanzCheck – Datenexport
@@ -45,7 +46,7 @@ csv/*.csv          Je Tabelle eine Datei: Trennzeichen Semikolon, UTF-8 mit BOM,
                    Verschachtelte Werte (Listen, Objekte) stehen als JSON in der Zelle.
 
 Tabellen:
-  categories, items, accounts, depots, positions, transactions, plans, bookings, rules
+  categories, items, accounts, depots, positions, transactions, plans, bookings, rules, amazon
                    eine Zeile je Eintrag, Spalte "id" ist die interne Kennung; andere Tabellen verweisen darauf
   actuals          Ist-Beträge je Posten und Monat (item, month, amount)
   prices           Kurse je Position und Tag (position, date, price)

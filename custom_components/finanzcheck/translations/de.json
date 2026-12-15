@@ -1716,6 +1716,27 @@
         }
       }
     },
+    "import_amazon": {
+      "name": "Amazon-Bestellungen importieren",
+      "description": "Liest Amazon-Bestellungen (Order History.csv aus dem Datenexport, optional Refund Details.csv, oder den kopierten Text der Bestellseite) und ordnet sie Umsätzen mit Bestellnummer zu (Standard: Probelauf).",
+      "fields": {
+        "dry_run": {"name": "Probelauf", "description": "Nur prüfen und berichten, nichts schreiben."},
+        "orders_csv": {"name": "Order History.csv", "description": "Inhalt der Datei Order History.csv aus dem Amazon-Datenexport."},
+        "refunds_csv": {"name": "Refund Details.csv", "description": "Inhalt der Datei Refund Details.csv aus dem Amazon-Datenexport (optional)."},
+        "page_text": {"name": "Text der Bestellseite", "description": "Kopierter Text der Amazon-Seite Ihre Bestellungen (optional)."}
+      }
+    },
+    "amazon_groups": {"name": "Amazon-Warengruppen", "description": "Listet die Warengruppen der gespeicherten Amazon-Bestellungen mit Anzahl, gewählter Kategorie und Vorschlag.", "fields": {}},
+    "set_amazon_groups": {"name": "Kategorien der Amazon-Warengruppen setzen", "description": "Speichert die Kategorie je Amazon-Warengruppe (leer = keine).", "fields": {"groups": {"name": "Gruppen", "description": "Warengruppe und Kategorie-Kennung."}}},
+    "amazon_learn": {"name": "Amazon-Artikelregeln vorschlagen", "description": "Schlägt Regeln auf Artikelnamen vor, gelernt aus deinen bisherigen Zuordnungen (nur Vorschau).", "fields": {"threshold": {"name": "Schwelle", "description": "Mindestzahl gleicher Zuordnungen."}}},
+    "add_amazon_rules": {"name": "Amazon-Artikelregeln anlegen", "description": "Legt mehrere Regeln an, die in den Artikelnamen der Amazon-Bestellungen suchen.", "fields": {"rules": {"name": "Regeln", "description": "Liste aus Suchtext und Kategorie."}}},
+    "clear_amazon": {
+      "name": "Amazon-Daten entfernen",
+      "description": "Entfernt die gespeicherten Amazon-Bestellungen und die Zuordnungen an den Umsätzen; automatische Aufteilungen werden aufgehoben (Standard: Probelauf).",
+      "fields": {
+        "dry_run": {"name": "Probelauf", "description": "Nur berichten, nichts ändern."}
+      }
+    },
     "post_transfers": {
       "name": "Umbuchungen verbuchen",
       "description": "Verbucht Umbuchungen auf eigene Konten in den Kontoständen (Standard: Probelauf).",

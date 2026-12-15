@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import copy
 import inspect
 import json
 import logging
@@ -30,6 +31,7 @@ from . import depot, rhythm
 from . import prices as pr
 from . import bookings as bk
 from .bookings import RULE_SCOPES
+from . import amazon as amz
 from . import budget, contracts, dataexport, depotpdf, importer, onboarding, outlook, panel, pricecsv, recurring, taxpdf, taxyear, yearreport
 from . import snapshot as snap
 from . import stats
@@ -491,6 +493,19 @@ SCHEMAS = {
             vol.Optional("set_balances", default=False): cv.boolean,
         }
     ),
+    "import_amazon": vol.Schema(
+        {
+            vol.Optional("dry_run", default=True): cv.boolean,
+            vol.Optional("orders_csv"): cv.string,
+            vol.Optional("refunds_csv"): cv.string,
+            vol.Optional("page_text"): cv.string,
+        }
+    ),
+    "amazon_groups": vol.Schema({}),
+    "set_amazon_groups": vol.Schema({vol.Required("groups"): vol.Schema({cv.string: vol.Any(None, cv.string)})}),
+    "amazon_learn": vol.Schema({vol.Optional("threshold", default=3): vol.All(vol.Coerce(int), vol.Range(min=1, max=50))}),
+    "add_amazon_rules": vol.Schema({vol.Required("rules"): [vol.Schema({vol.Required("pattern"): cv.string, vol.Required("category"): cv.string})]}),
+    "clear_amazon": vol.Schema({vol.Optional("dry_run", default=True): cv.boolean}),
     "import_depot_statements": vol.Schema(
         {
             vol.Optional("dry_run", default=True): cv.boolean,
@@ -1119,6 +1134,102 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 result["file_deleted"] = True
         return result
 
+    def _amazon_resolver(dry_run):
+        return (lambda name: store.find_category(name) or f"name:{name}") if dry_run else store.category_by_name  # Probelauf: vorhandene Kategorie wiederverwenden, sonst Platzhalter (legt nichts an)
+
+    async def import_amazon(call):
+        """Amazon-Bestellungen (Export-CSV oder eingefügter Seitentext) einlesen und Umsätzen mit Bestellnummer zuordnen (T-159, Standard: Probelauf)."""
+        d = call.data
+        new: dict = {}
+        refunds: dict = {}
+        try:
+            if d.get("orders_csv"):
+                new.update(amz.parse_orders_csv(d["orders_csv"]))
+            if d.get("refunds_csv"):
+                refunds = amz.parse_refunds_csv(d["refunds_csv"])
+            if d.get("page_text"):
+                for oid, o in amz.parse_page_text(d["page_text"]).items():
+                    new.setdefault(oid, o)
+        except ValueError as err:
+            raise HomeAssistantError(str(err)) from err
+        if not new and not refunds and not store.amazon:
+            raise HomeAssistantError("Keine Bestellungen erkannt. Bitte die Datei „Order History.csv“ aus dem Amazon-Export oder den kopierten Text der Seite „Ihre Bestellungen“ verwenden.")
+        dry_run = d["dry_run"]
+        orders = copy.deepcopy(store.amazon) if dry_run else store.amazon
+        merged = amz.merge_orders(orders, new, refunds)
+        bookings = copy.deepcopy(store.bookings) if dry_run else store.bookings
+        plan = amz.plan_match(bookings, orders)
+        applied = amz.apply_match(bookings, plan["assign"], store.items, store.accounts, store.rules, _amazon_resolver(dry_run))
+        names = {cid: c.get("name", "") for cid, c in store.categories.items()}
+        examples = []
+        for bid, a in sorted(plan["assign"].items(), key=lambda kv: bookings[kv[0]].get("date") or "", reverse=True)[:12]:
+            b = bookings[bid]
+            cat = names.get(b.get("category")) or ("aufgeteilt" if b.get("splits") else str(b.get("category") or "").removeprefix("name:"))
+            examples.append({"datum": b.get("date"), "betrag": b.get("amount"), "bestellung": a["order"], "sicher": a["sure"], "kategorie": cat,
+                             "artikel": [p["title"][:60] for p in a["parts"]][:3], "weitere": max(0, len(a["parts"]) - 3)})
+        open_titles: dict[str, int] = {}
+        for a in plan["assign"].values():
+            for p in a["parts"]:
+                if not bk.amazon_part_category(store.rules, p["title"], p["amount"] if p["amount"] is not None else -1.0):
+                    open_titles[p["title"][:70]] = open_titles.get(p["title"][:70], 0) + 1
+        result = {"dry_run": dry_run, "bestellungen_neu": merged["neu"], "bestellungen_ersetzt": merged["ersetzt"], "bestellungen_unveraendert": merged["unveraendert"],
+                  "rueckerstattungen": merged["rueckerstattungen"], "bestellungen_gesamt": len(orders), **plan["stats"], **applied, "beispiele": examples,
+                  "artikel_ohne_regel": sorted(open_titles.items(), key=lambda kv: -kv[1])[:25], "artikel_ohne_regel_anzahl": len(open_titles)}
+        if not dry_run:
+            store.save()
+        return result
+
+    def amazon_groups(call):
+        """Warengruppen der gespeicherten Amazon-Bestellungen mit Anzahl, gewählter Kategorie und Vorschlag (T-162)."""
+        return {"gruppen": amz.group_overview(store.amazon, store.bookings, store.settings.get("amazon_groups") or {}, store.categories)}
+
+    def set_amazon_groups(call):
+        """Kategorie je Amazon-Warengruppe speichern (leer = keine Zuordnung). Wirkt auf neue Zuordnungen und "Regeln neu anwenden"."""
+        mapping = dict(store.settings.get("amazon_groups") or {})  # zusammenführen: nicht übergebene Gruppen bleiben, leer = Zuordnung entfernen
+        for group, cat in call.data["groups"].items():
+            if cat and cat not in store.categories:
+                raise HomeAssistantError(f"Kategorie für „{group}“ unbekannt")
+            if cat:
+                mapping[group] = cat
+            else:
+                mapping.pop(group, None)
+        store.settings["amazon_groups"] = mapping
+        store.sync_amazon_groups()
+        store.save()
+        return {"gespeichert": len(mapping)}
+
+    def amazon_learn(call):
+        """Regelvorschläge für Amazon-Artikel aus den bisherigen Zuordnungen (T-162, nur Vorschau)."""
+        return {"vorschlaege": amz.learn_suggestions(store.bookings, store.rules, call.data["threshold"], 0.8), "schwelle": call.data["threshold"]}
+
+    def add_amazon_rules(call):
+        """Mehrere Amazon-Artikelregeln anlegen (T-162): Suchtext im Artikelnamen, Kategorie, Ausgaben."""
+        made = 0
+        for r in call.data["rules"]:
+            if r["category"] not in store.categories:
+                raise HomeAssistantError("Kategorie unbekannt")
+            store.add_rule(pattern=r["pattern"], pattern_in="amazon", category=r["category"], sign="out")
+            made += 1
+        return {"angelegt": made}
+
+    async def clear_amazon(call):
+        """Amazon-Zuordnungen und gespeicherte Bestellungen entfernen (Standard: Probelauf); automatische Aufteilungen werden aufgehoben."""
+        dry_run = call.data["dry_run"]
+        touched = [bid for bid, b in store.bookings.items() if b.get("amazon")]
+        auto = [bid for bid in touched if store.bookings[bid].get("splits") and all(p.get("auto") == "amazon" for p in store.bookings[bid]["splits"])]
+        result = {"dry_run": dry_run, "umsaetze": len(touched), "aufteilungen": len(auto), "bestellungen": len(store.amazon)}
+        if not dry_run:
+            for bid in touched:
+                b = store.bookings[bid]
+                b.pop("amazon", None)
+                if bid in auto:
+                    b.pop("splits", None)
+                    b.update(category=None, locked=False, rule=None)
+                    bk.reclassify({bid: b}, store.items, store.accounts, store.rules, store.category_by_name)
+            store.amazon.clear()
+            store.save()
+        return result
+
     async def import_depot_statements(call):
         """Käufe, Wiederanlagen und Verkäufe aus Wertpapierabrechnungen (PDF) übernehmen (T-136, Standard: Probelauf).
 
@@ -1513,6 +1624,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "dismiss_onboarding": (dismiss_onboarding, SupportsResponse.NONE),
         "import_bookings": (import_bookings, SupportsResponse.ONLY),
         "import_depot_statements": (import_depot_statements, SupportsResponse.ONLY),
+        "import_amazon": (import_amazon, SupportsResponse.ONLY),
+        "clear_amazon": (clear_amazon, SupportsResponse.ONLY),
+        "amazon_groups": (amazon_groups, SupportsResponse.ONLY),
+        "set_amazon_groups": (set_amazon_groups, SupportsResponse.OPTIONAL),
+        "amazon_learn": (amazon_learn, SupportsResponse.ONLY),
+        "add_amazon_rules": (add_amazon_rules, SupportsResponse.OPTIONAL),
         "post_transfers": (post_transfers, SupportsResponse.ONLY),
         "import_plan": (import_plan, SupportsResponse.ONLY),
     }

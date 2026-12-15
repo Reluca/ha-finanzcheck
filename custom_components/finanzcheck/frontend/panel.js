@@ -382,9 +382,9 @@ function spark(points) {
    fixe Kopfzeile, die waagerechte Leiste liegt am unteren Rand des sichtbaren Ausschnitts. Spaltenklasse "cut" kürzt lange Texte mit
    Tooltip (voller Text im title). opt.big = Kennung: Knopf „Tabelle groß anzeigen“ (Vollbild im Reiter). */
 /* Regeln (T-124): Suchbereich ("Suchen in") und Richtung einheitlich benennen; fehlende Felder (Regeln aus früheren Versionen) gelten als "beides" und "alle" */
-const RULE_SCOPES = [["both", "Gegenseite und Verwendungszweck"], ["counterparty", "nur Gegenseite"], ["purpose", "nur Verwendungszweck"]];
+const RULE_SCOPES = [["both", "Gegenseite und Verwendungszweck"], ["counterparty", "nur Gegenseite"], ["purpose", "nur Verwendungszweck"], ["amazon", "Amazon-Artikel (Artikelnamen der Bestellung)"]];
 const ruleScopeLabel = (s) => (RULE_SCOPES.find((x) => x[0] === s) || RULE_SCOPES[0])[1];
-const ruleScopeChip = (s) => (s === "counterparty" ? '<span class="chip">Gegenseite</span>' : s === "purpose" ? '<span class="chip">Verwendungszweck</span>' : "");
+const ruleScopeChip = (s) => (s === "counterparty" ? '<span class="chip">Gegenseite</span>' : s === "purpose" ? '<span class="chip">Verwendungszweck</span>' : s === "amazon" ? '<span class="chip">Amazon-Artikel</span>' : "");
 const ruleDirLabel = (s) => (s === "out" ? "↓ Ausgaben" : s === "in" ? "↑ Einnahmen" : "↕ Alle");
 /* Klartext einer Regel (T-125): ein Satz, in der Anzeigesprache gebaut (Bausteine mit {a}, {b} stehen im englischen Wörterbuch) und mit NT_ON/NT_OFF
    vor der erneuten Übersetzung geschützt. Der Satz folgt denselben Feldern wie die Prüfung im Server (Suchen in, UND, Ausschluss, Richtung, Rückfall). */
@@ -392,9 +392,10 @@ const TL = (de, vals = {}) => {
   const t = LANG === "de" ? de : (Object.prototype.hasOwnProperty.call(ENX, de) ? ENX[de] : Object.prototype.hasOwnProperty.call(EN, de) ? EN[de] : de);
   return t.replace(/\{(\w+)\}/g, (_m, k) => (vals[k] === undefined ? "" : vals[k]));
 };
+const TH = (de, vals = {}) => `${NT_ON}${esc(TL(de, vals))}${NT_OFF}`;  // wie TL, aber als HTML vor der erneuten Übersetzung geschützt
 const ruleTerms = (pattern) => String(pattern || "").split("|").map((x) => x.trim()).filter(Boolean).map((w) => (LANG === "de" ? `„${w}“` : `“${w}”`));
 const ruleTermsText = (pattern) => ruleTerms(pattern).reduce((a, b) => (a ? TL("{a} oder {b}", { a, b }) : b), "");
-const RULE_SUBJECT = { both: "der Text aus Gegenseite und Verwendungszweck", counterparty: "die Gegenseite", purpose: "der Verwendungszweck" };
+const RULE_SUBJECT = { both: "der Text aus Gegenseite und Verwendungszweck", counterparty: "die Gegenseite", purpose: "der Verwendungszweck", amazon: "die Artikelnamen der Amazon-Bestellung" };
 const ruleSubject = (s) => TL(RULE_SUBJECT[RULE_SUBJECT[s] ? s : "both"]);
 const ruleSentence = (r, catName = "", itemName = "") => {
   const conds = [];
@@ -949,17 +950,17 @@ class FinanzCheckPanel extends HTMLElement {
       .sort((a, b) => (bs.dir === "asc" ? 1 : -1) * cmp(sortVal(a[1]), sortVal(b[1])) || b[1].date.localeCompare(a[1].date));
     const accName = (id) => this.D.accounts[id]?.name || "Konto";
     const accCell = (b) => (b.own_account ? esc(this.D.accounts[b.own_account]?.name || "Konto") + (this.D.accounts[b.own_account]?.archived ? ' <span class="chip">archiviert</span>' : "") : '<span class="muted" style="padding:0">ohne Konto</span>');
-    // T-122: Reihenfolge nach Wichtigkeit: Datum, Konto, Gegenseite, Betrag, Kategorie, Aktionen; Herkunft und Verwendungszweck (gekürzt, Tooltip) rechts
+    // T-122: Reihenfolge nach Wichtigkeit: Datum, Konto, Gegenseite, Betrag, Kategorie, Aktionen; Verwendungszweck (gekürzt, Tooltip) direkt hinter der Gegenseite (T-161), Herkunft rechts
     const table_rows = rows.map(([id, b]) => [dateDe(b.date), ...(showAcc ? [accCell(b)] : []),
       `${esc(b.counterparty || "")}${b.note ? `<div class="muted" style="padding:0">${esc(b.note)}</div>` : ""}`,
+      `<span class="muted" style="padding:0">${esc(b.purpose || "")}</span>`,
       `<span class="${cls(b.amount)}">${eur(b.amount)}</span>`,
       b.item ? `${esc(this.D.items[b.item]?.name || "Posten")}<span class="chip">Fixposten</span>`
         : b.splits?.length ? `<span title="${esc(splitTip(b))}">aufgeteilt (${b.splits.length})</span>`
         : `<select data-act="bcat" data-id="${id}" data-prev="${esc(b.category || "")}">${opts(b.category)}</select>`,
       (b.counterparty && !b.splits?.length ? btn("Regel", "booking-rule", { id }) : "") + (!b.item && b.kind !== "transfer" ? btn(b.splits?.length ? "Aufteilung" : "Aufteilen", "booking-split", { id }) : "") + (b.kind !== "transfer" && (b.amount < 0 || b.splits?.length) ? btn(b.tax_eff ? "Steuer ✓" : "Steuer", "booking-tax", { id }) : "") + btn("Bearbeiten", "booking-edit", { id }) + btn("Löschen", "booking-del", { id }, "d"),
       (b.source === "manual" ? '<span class="chip">manuell</span>' : '<span class="chip">Bank</span>')
-        + (b.kind === "transfer" ? `<span class="chip">Umbuchung → ${esc(accName(b.account))}${b.posted ? " ✓" : ""}</span>` : "") + (open(b) ? '<span class="chip">offen</span>' : "") + (b.splits?.length ? '<span class="chip" title="Auf mehrere Kategorien aufgeteilt">aufgeteilt</span>' : this.ruleChip(b) + btn("Warum?", "booking-why", { id })) + (b.tax_eff ? `<span class="chip" title="Steuerart im Steuerjahr">Steuer: ${esc(this.taxTypeName(b.tax_eff.type))}${b.tax_eff.share < 100 ? ` ${numF(b.tax_eff.share, 2)} %` : ""}</span>` : "") + contractChip(b) + collChip(b, id),
-      `<span class="muted" style="padding:0">${esc(b.purpose || "")}</span>`]);
+        + (b.kind === "transfer" ? `<span class="chip">Umbuchung → ${esc(accName(b.account))}${b.posted ? " ✓" : ""}</span>` : "") + (open(b) ? '<span class="chip">offen</span>' : "") + (b.splits?.length ? '<span class="chip" title="Auf mehrere Kategorien aufgeteilt">aufgeteilt</span>' : this.ruleChip(b) + btn("Warum?", "booking-why", { id })) + (b.tax_eff ? `<span class="chip" title="Steuerart im Steuerjahr">Steuer: ${esc(this.taxTypeName(b.tax_eff.type))}${b.tax_eff.share < 100 ? ` ${numF(b.tax_eff.share, 2)} %` : ""}</span>` : "") + (b.amazon ? `<span class="chip" title="${esc((b.amazon.parts || []).map((p) => p.title).join("\n"))}">${TL(b.amazon.sure ? "Amazon: {a} Artikel" : "Amazon (unsicher): {a} Artikel", { a: (b.amazon.parts || []).length })}</span>` : "") + contractChip(b) + collChip(b, id),]);
     const card = (k, v) => `<div class="card"><div class="k">${esc(k)}</div><div class="v">${v}</div></div>`;
     const catRows = Object.entries(ov.by_category).sort((a, b) => b[1].sum - a[1].sum).map(([id, c]) => [esc(id === "-" ? "ohne Kategorie" : catName(id)), String(c.count), eur(c.sum)]);
     const incRows = Object.entries(ov.income_by_source || {}).sort((a, b) => b[1].sum - a[1].sum).map(([k, c]) => {
@@ -987,7 +988,7 @@ class FinanzCheckPanel extends HTMLElement {
         ${btn("Hinzufügen", "booking-quick", {}, "p")}</div>
       <h2>Einnahmen nach Quelle</h2>${table([["Quelle"], [""], ["Anzahl", "r"], ["Summe", "r"]], incRows, null, { big: "income_src" })}
       <h2>Laufende Ausgaben und Einnahmen nach Kategorie</h2>${table([["Kategorie"], ["Anzahl", "r"], ["Summe", "r"]], catRows, null, { big: "by_cat" })}
-      <h2>Umsätze${bacc ? ` – ${esc(bacc === "-" ? "ohne Konto" : this.D.accounts[bacc]?.name || "")}` : ""}</h2>${table([["Datum", "", "date"], ...(showAcc ? [["Konto", "cut", "acc"]] : []), ["Gegenseite / Beschreibung", "cut", "who"], ["Betrag", "r", "amount"], ["Kategorie / Posten", "", "cat"], ["", "act actw"], ["Herkunft", "", "src"], ["Verwendungszweck", "cut cutw", "purpose"]], table_rows, { act: "bsort", key: bs.key, dir: bs.dir }, { big: "bookings" })}`;
+      <h2>Umsätze${bacc ? ` – ${esc(bacc === "-" ? "ohne Konto" : this.D.accounts[bacc]?.name || "")}` : ""}</h2>${table([["Datum", "", "date"], ...(showAcc ? [["Konto", "cut", "acc"]] : []), ["Gegenseite / Beschreibung", "cut", "who"], ["Verwendungszweck", "cut cutw", "purpose"], ["Betrag", "r", "amount"], ["Kategorie / Posten", "", "cat"], ["", "act actw"], ["Herkunft", "", "src"]], table_rows, { act: "bsort", key: bs.key, dir: bs.dir }, { big: "bookings" })}`;
   }
 
   tab_accounts() {
@@ -1008,6 +1009,9 @@ class FinanzCheckPanel extends HTMLElement {
     const noPrice = this.D.portfolio.positions.filter((x) => x.units > 0 && x.last_price === null).map((x) => esc(x.name));
     return `<h2>Kontoauszug importieren</h2><div class="bar">${btn("Kontoauszug oder Umsatz-Export hochladen (PDF, CSV, CAMT oder MT940)", "upload-pdf", {}, "p")}${btn("Import der hochgeladenen Datei: Probelauf", "bimport-dry")}${btn("Mögliche Umbuchungen finden", "trf-find")}
       <span class="muted">CSV (jede Bank, empfohlen): Spalten werden erkannt und lassen sich zuordnen. PDF nur für bekannte Layouts (VR-Banken, Sparkasse mit Spalten Soll/Haben), streng geprüft: die Salden müssen aufgehen. PDF-Auszüge sind von Bank zu Bank und von Filiale zu Filiale verschieden aufgebaut; wird deines nicht erkannt, nutze CSV oder wandle das PDF mit einem Konverter in CSV um. Danach folgt gleich der Probelauf.</span></div>
+      <h2>Amazon-Bestellungen zuordnen</h2><div class="bar">${btn("Amazon-Datei(en) wählen …", "amazon-files", {}, "p")}${btn("Text der Bestellseite einfügen …", "amazon-paste")}${btn("Bestellungen neu zuordnen", "amazon-rematch")}${btn("Warengruppen zuordnen …", "amazon-groups")}${btn("Regeln vorschlagen …", "amazon-learn")}${btn("Amazon-Daten entfernen", "amazon-clear")}
+      <span class="muted">Ordnet Umsätze von Amazon (mit Bestellnummer im Buchungstext) den bestellten Artikeln zu. Zwei Wege: (1) Amazon-Datenexport („Meine Daten anfordern“, Kategorie Bestellungen): die Dateien „Order History.csv“ und optional „Refund Details.csv“ wählen; sie enthalten Preise je Artikel, deshalb kann ein Umsatz genau auf Artikel und Kategorien aufgeteilt werden. (2) Schnell: im Browser die Seite „Ihre Bestellungen“ öffnen, alles markieren (Strg+A), kopieren (Strg+C) und hier einfügen; dort stehen keine Einzelpreise. Danach legst du im Reiter Regeln Regeln mit „Suchen in: Amazon-Artikel“ an (z. B. „batterie|akku“ → Haushalt). Passen die Artikel eines Umsatzes zu mehreren Kategorien, wird er (nur mit Preisen aus dem Export) automatisch aufgeteilt. Von Hand gesetzte Kategorien und eigene Aufteilungen bleiben unverändert. Es werden keine Zugangsdaten zu Amazon gebraucht; die Dateien holst du selbst.</span></div>
+      <div class="muted">Damit du nicht jeden Artikel einzeln regeln musst: „Warengruppen zuordnen …“ ordnet ganze Amazon-Warengruppen (z. B. Küche) einer Kategorie zu (nur mit dem Datenexport). „Regeln vorschlagen …“ lernt Artikelregeln aus deinen bisherigen Zuordnungen.</div>
       <h2>Wertpapierabrechnung importieren</h2><div class="bar">${btn("Wertpapierabrechnung (PDF) hochladen", "depot-upload", {}, "p")}
       <span class="muted">Liest Wertpapierabrechnungen (PDF, mehrere Dateien möglich) im Layout eines Fondsanbieters: Käufe, Wiederanlagen, Verkäufe und Umschichtungen je Unterdepot. Ist das Layout unbekannt (anderer Anbieter, Quartalsauszug) oder geht der Bestand der Abrechnung nicht auf, wird die Datei gemeldet und nichts importiert. Danach folgt der Probelauf mit dem Abgleich „Bestand am …“; importiert wird erst nach deiner Bestätigung. Das Depot mit der Depotnummer der Abrechnung muss im Reiter Depot angelegt sein. Mit „Rückgängig“ im Importprotokoll wird alles wieder entfernt. Dieselbe Funktion erreichst du im Reiter Depot über „Wertpapierabrechnung importieren …“.</span></div>
       ${this.importLogHtml()}
@@ -2411,16 +2415,16 @@ class FinanzCheckPanel extends HTMLElement {
   suggestHtml(s) {
     const target = s.item ? (this.D.items[s.item]?.name || "") : this.catName(s.category);
     const rows = (s.beispiele || []).map((x) => [dateDe(x.date), eur(x.amount), esc(x.text || "")]);
-    return `<div class="muted">Du hast die Zuordnung eines Umsatzes geändert. Es gibt ${esc(String(s.aehnliche))} weitere Umsätze mit „${esc(s.pattern)}“.</div>
+    return `<div class="muted">${s.pattern_in === "amazon" ? `Du hast die Zuordnung eines Amazon-Umsatzes geändert. Es gibt ${esc(String(s.aehnliche))} weitere Amazon-Umsätze, deren Artikelname „${esc(s.pattern)}“ enthält.` : `Du hast die Zuordnung eines Umsatzes geändert. Es gibt ${esc(String(s.aehnliche))} weitere Umsätze mit „${esc(s.pattern)}“.`}</div>
       <div class="muted">${s.aenderbar ? `${esc(String(s.aenderbar))} davon haben eine andere Zuordnung und würden mit der Regel geändert (von Hand gesetzte nie).` : "Alle haben schon diese Zuordnung; die Regel gilt künftig für neue Importe."}</div>
-      <h3>Vorgeschlagene Regel</h3><div>Wenn der Text „${esc(s.pattern)}“ enthält, dann „${esc(target)}“.</div>
+      <h3>Vorgeschlagene Regel</h3><div>${s.pattern_in === "amazon" ? `Wenn der Artikelname „${esc(s.pattern)}“ enthält, dann „${esc(target)}“.` : `Wenn der Text „${esc(s.pattern)}“ enthält, dann „${esc(target)}“.`}</div>
       ${rows.length ? `<h3>Beispiele (würden geändert)</h3>${table([["Datum"], ["Betrag", "r"], ["Text", "cut cutw"]], rows)}` : ""}
       <div class="muted">Mit „Regel anlegen“ siehst du die Regel noch einmal und kannst sie ändern. Danach kannst du sie mit Vorschau auf vorhandene Umsätze anwenden.</div>`;
   }
   do_rule_suggest() {
     const sg = this._suggest; if (!sg) return;
     this.shadowRoot.querySelectorAll(".overlay").forEach((o) => o.remove());
-    this.ruleForm({ pattern: sg.s.pattern, category: sg.s.category, item: sg.s.item, sign: sg.s.sign }, null, "Regel aus deiner Zuordnung",
+    this.ruleForm({ pattern: sg.s.pattern, ...(sg.s.pattern_in ? { pattern_in: sg.s.pattern_in } : {}), category: sg.s.category, item: sg.s.item, sign: sg.s.sign }, null, "Regel aus deiner Zuordnung",
       "Wenn der Text eines Umsatzes den Suchtext enthält, wird ihm die gewählte Kategorie (oder der Fixposten) zugewiesen. Nach dem Speichern öffnet sich „Regeln neu anwenden“: dort wählst du den Zeitraum und siehst vorher, was sich ändert.", () => this.do_rules_apply());
   }
 
@@ -2692,8 +2696,8 @@ class FinanzCheckPanel extends HTMLElement {
     if (r.warn_broad) h += warn(T("Achtung: Die Regel trifft sehr viele Umsätze ({a} von {b}). Ist der Suchtext zu allgemein? Mit „UND enthält“ oder „Enthält nicht“ lässt sie sich eingrenzen.", { a: r.total, b: r.all }));
     if (r.never) h += warn(T("Diese Regel würde nie greifen: Alle passenden Umsätze sind schon zugeordnet durch {a}. Neue Regeln stehen ganz unten; mit „Hoch“ in der Regelliste rückst du sie nach oben, oder ändere den Suchtext.", { a: this.ruleWho(r.shadow_by[0]) }));
     if (r.examples.length) {
-      h += table([["Datum"], ["Gegenseite", "cut"], ["Betrag", "r"], ["Bisher"], ["Wirkung"]],
-        r.examples.map((e) => [dateDe(e.date), esc(e.counterparty || e.purpose || ""), `<span class="${cls(e.amount)}">${eur(e.amount)}</span>`,
+      h += table([["Datum"], [d.pattern_in === "amazon" || r.examples.some((e) => e.artikel) ? "Gegenseite / Artikel" : "Gegenseite", "cut cutw"], ["Betrag", "r"], ["Bisher"], ["Wirkung"]],
+        r.examples.map((e) => [dateDe(e.date), esc(d.pattern_in === "amazon" && e.artikel ? e.artikel : (e.counterparty || e.purpose || "")), `<span class="${cls(e.amount)}">${eur(e.amount)}</span>`,
           `${NT_ON}${esc(this.nowText(e.now))}${NT_OFF}`, `${NT_ON}${esc(this.ruleStateText(e.state, e.by))}${NT_OFF}`]));
       if (r.truncated) h += `<div class="muted">${T("Gezeigt werden die {a} neuesten von {b} Treffern.", { a: r.examples.length, b: r.total })}</div>`;
     }
@@ -2768,6 +2772,13 @@ class FinanzCheckPanel extends HTMLElement {
   do_rule_edit(id) { const r = this.D.rules[id]; if (r) this.ruleForm(r, id, "Regel bearbeiten", "Das Speichern ändert noch keine vorhandenen Umsätze. Dafür „Regeln neu anwenden“ wählen: Du siehst vorher, was sich ändert."); }
   do_booking_rule(id) {
     const b = this.D.bookings[id], fold = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+    const az = (b.amazon && b.amazon.parts) || [];  // Amazon-Umsatz (T-159): Regel auf die Artikelnamen statt auf die Gegenseite
+    const azWord = (() => { for (const t of az.map((p) => p.title)) for (const w of fold(t).split(" ")) if (w.length >= 4 && /^[a-z]+$/.test(w)) return w; return ""; })();
+    if (azWord) {
+      this.ruleForm({ pattern: azWord, pattern_in: "amazon", category: b.locked ? b.category : "", item: b.locked ? b.item : "", sign: b.amount < 0 ? "out" : "in" }, null, "Regel aus diesem Umsatz",
+        `Artikel dieses Umsatzes: ${az.map((p) => p.title).join(" · ").slice(0, 300)}. Die Regel sucht im Artikelnamen der Amazon-Bestellung (nicht in der Gegenseite). Kürze den Suchtext auf ein Wort, das nur zu dieser Art von Artikeln passt. Nach dem Speichern „Bestellungen neu zuordnen“ im Reiter Import wählen.`);
+      return;
+    }
     this.ruleForm({ pattern: fold(b.counterparty).slice(0, 30), category: b.category, item: b.item, sign: b.amount < 0 ? "out" : "in" }, null, "Regel aus diesem Umsatz",
       "Wenn der Text eines Umsatzes den Suchtext enthält, wird ihm die gewählte Kategorie (oder der Fixposten) zugewiesen. Das Speichern ändert noch nichts: Neue Importe nutzen die Regel sofort, vorhandene Umsätze erst mit „Regeln neu anwenden“ (mit Vorschau). Deine Regeln haben Vorrang vor den Standardregeln.");
   }
@@ -3032,6 +3043,125 @@ class FinanzCheckPanel extends HTMLElement {
       this.shadowRoot.querySelectorAll(".overlay").forEach((o) => o.remove());
       this.showInfo("Import erfolgreich", `<div>${r.neu || 0} neue Buchungen importiert.</div>${r.positionen_neu ? `<div class="muted">${r.positionen_neu} neue Positionen angelegt.</div>` : ""}${r.vorhanden ? `<div class="muted">${r.vorhanden} schon vorhandene Buchungen wurden übersprungen.</div>` : ""}${(r.abgleich || []).some((a) => !a.ok) ? `<div class="err">${(r.abgleich || []).filter((a) => !a.ok).length} Positionen weichen vom Bestand laut Abrechnung ab (siehe Probelauf).</div>` : ""}<div class="muted">Rückgängig machen: Importprotokoll im Reiter Import.</div>`, "", "cmp");
     } catch (e) { /* Toast kam schon */ }
+  }
+
+  /* ---------- Aktionen: Amazon-Bestellungen zuordnen (T-159) ---------- */
+  do_amazon_files() {
+    const inp = document.createElement("input");
+    inp.type = "file"; inp.accept = ".csv,text/csv"; inp.multiple = true;
+    inp.addEventListener("change", () => this.amazonReadFiles(Array.from(inp.files || [])));
+    inp.click();
+  }
+  async amazonReadFiles(files) {
+    if (!files.length) return;
+    const part = {};
+    for (const f of files) {
+      const t = await f.text();
+      const head = t.replace(/^﻿/, "").split("\n", 1)[0];
+      if (/Product Name/.test(head) && /Order ID/.test(head)) part.orders_csv = t;
+      else if (/Refund Amount/.test(head) && /Order ID/.test(head)) part.refunds_csv = t;
+      else { this.toast(TL("„{a}“ ist weder „Order History.csv“ noch „Refund Details.csv“ aus dem Amazon-Export", { a: f.name }), true); return; }
+    }
+    this._amz = part;
+    return this.renderAmazonDry();
+  }
+  do_amazon_paste() {
+    this.openForm({ title: "Text der Amazon-Bestellseite einfügen", submit: "Prüfen", wide: true,
+      note: "Amazon öffnen, „Ihre Bestellungen“ (gewünschten Zeitraum wählen, bei vielen Bestellungen Seite für Seite), alles markieren (Strg+A), kopieren (Strg+C) und hier einfügen (Strg+V). Die Seite enthält keine Einzelpreise; eine Aufteilung auf mehrere Kategorien gibt es nur mit den Preisen aus dem Datenexport.",
+      fields: [{ n: "text", l: "Text der Seite:", t: "area", v: "" }],
+      onSubmit: async (v) => {
+        if (!(v.text || "").trim()) throw new Error("Bitte den kopierten Text einfügen");
+        this._amz = { page_text: v.text };
+        setTimeout(() => this.renderAmazonDry(), 80);
+      } });
+  }
+  do_amazon_rematch() { this._amz = {}; return this.renderAmazonDry(); }
+  async renderAmazonDry() {
+    let dry;
+    try { dry = await this.call("import_amazon", { dry_run: true, ...(this._amz || {}) }); } catch (e) { return; }
+    this._amzDry = dry;
+    const ex = (dry.beispiele || []).map((x) => [dateDe(x.datum), eur(x.betrag), esc(x.kategorie || ""),
+      x.sicher ? '<span class="chip">sicher</span>' : '<span class="chip warnchip">unsicher</span>', esc((x.artikel || []).join(" · ") + (x.weitere ? ` (+${x.weitere})` : ""))]);
+    const open = (dry.artikel_ohne_regel || []).map(([t, n]) => `<li>${esc(t)}${n > 1 ? ` (${n}×)` : ""}</li>`).join("");
+    this.shadowRoot.querySelectorAll(".overlay").forEach((o) => o.remove());
+    this.showInfo("Amazon-Bestellungen geprüft", `<div>${TH("{a} neue Bestellungen; insgesamt {b} gespeichert.", { a: dry.bestellungen_neu || 0, b: dry.bestellungen_gesamt || 0 })}${dry.bestellungen_ersetzt ? " " + TL("{a} Bestellungen aktualisiert (z. B. mit Preisen oder Warengruppe).", { a: dry.bestellungen_ersetzt }) : ""}${dry.rueckerstattungen ? " " + TL("{a} Rückerstattungen gelesen.", { a: dry.rueckerstattungen }) : ""}</div>
+      <div>${TH("{a} Umsätze mit Amazon-Bestellnummer: {b} zugeordnet ({c} sicher, {d} unsicher), {e} ohne passende Bestellung.", { a: dry.umsaetze || 0, b: dry.zugeordnet || 0, c: dry.sicher || 0, d: dry.unsicher || 0, e: dry.ohne_bestellung || 0 })}</div>
+      <div class="muted">${TH("„Unsicher“ heißt: der Betrag passt zu keiner Lieferung der Bestellung (z. B. Teil mit Gutschein bezahlt); die Artikel werden dann anteilig angesetzt.")}${dry.ohne_preise ? " " + TH("{a} Umsätze haben Artikel ohne Einzelpreis (Seitentext) und werden nicht aufgeteilt.", { a: dry.ohne_preise }) : ""}${dry.ohne_bestellung ? " " + TH("Umsätze ohne Bestellung: die Bestellung fehlt in den gelesenen Daten (älterer Zeitraum oder Export noch nicht geladen).") : ""}</div>
+      <div>${TH("{a} Kategorien ändern sich, {b} Umsätze werden auf mehrere Kategorien aufgeteilt; {c} von dir gesetzte Zuordnungen bleiben unverändert.", { a: dry.kategorie_geaendert || 0, b: dry.aufgeteilt || 0, c: dry.gesperrt || 0 })}</div>
+      ${ex.length ? `<h3>Beispiele (neueste zuerst)</h3>${table([["Datum"], ["Betrag", "r"], ["Kategorie", "cut"], ["Sicherheit"], ["Artikel", "cut cutw"]], ex)}` : ""}
+      ${open ? `<h3>Artikel ohne Regel (${dry.artikel_ohne_regel_anzahl || 0} verschiedene, die häufigsten)</h3><ul>${open}</ul><div class="muted">Dafür fehlt noch eine Regel mit „Suchen in: Amazon-Artikel“ (Reiter Regeln). Danach hier „Bestellungen neu zuordnen“ wählen. Ohne Regel bleibt die bisherige Kategorie (meist Online-Shopping).</div>` : ""}`,
+      dry.zugeordnet ? btn("Jetzt zuordnen", "amazon-import-real", {}, "p") : (dry.bestellungen_neu ? btn("Bestellungen speichern", "amazon-import-real", {}, "p") : ""), "imp");
+  }
+  async do_amazon_import_real() {
+    const dry = this._amzDry || {};
+    if (!ask(`${dry.bestellungen_neu || 0} neue Bestellungen speichern und ${dry.zugeordnet || 0} Umsätze zuordnen? Mit „Amazon-Daten entfernen“ lässt sich das wieder zurücknehmen (vorher ist ein Export unter „Einstellungen“ sinnvoll).`)) return;
+    try {
+      const r = await this.call("import_amazon", { dry_run: false, ...(this._amz || {}) });
+      this._amz = null; this._amzDry = null;
+      this.shadowRoot.querySelectorAll(".overlay").forEach((o) => o.remove());
+      this.showInfo("Amazon-Bestellungen zugeordnet", `<div>${TH("{a} neue Bestellungen gespeichert; {b} Umsätze zugeordnet, {c} Kategorien geändert, {d} aufgeteilt.", { a: r.bestellungen_neu || 0, b: r.zugeordnet || 0, c: r.kategorie_geaendert || 0, d: r.aufgeteilt || 0 })}</div><div class="muted">${TH("Prüfen im Reiter Umsätze (Zeichen „Amazon“ am Umsatz; mit der Maus über das Zeichen siehst du die Artikel).")}</div>`, "", "cmp");
+    } catch (e) { /* Toast kam schon */ }
+  }
+  async do_amazon_clear() {
+    let dry;
+    try { dry = await this.call("clear_amazon", { dry_run: true }); } catch (e) { return; }
+    if (!dry.bestellungen && !dry.umsaetze) { this.toast("Es sind keine Amazon-Daten gespeichert"); return; }
+    if (!ask(`${dry.bestellungen} gespeicherte Bestellungen entfernen, bei ${dry.umsaetze} Umsätzen die Amazon-Zuordnung entfernen und ${dry.aufteilungen} automatische Aufteilungen aufheben? Von Hand gesetzte Kategorien bleiben.`)) return;
+    try { const r = await this.call("clear_amazon", { dry_run: false }); this.toast(TL("Amazon-Daten entfernt ({a} Umsätze)", { a: r.umsaetze })); } catch (e) { /* Toast kam schon */ }
+  }
+
+  /* ---------- Amazon: Warengruppen und gelernte Regeln (T-162) ---------- */
+  async do_amazon_groups() {
+    let r;
+    try { r = await this.call("amazon_groups", {}); } catch (e) { return; }
+    const known = r.gruppen || [], all = known.filter((g) => g.umsaetze > 0);  // Gruppen ohne Umsatz ändern nichts und bleiben ausgeblendet
+    if (!known.length) { this.showInfo("Amazon-Warengruppen", '<div class="muted">Noch keine Warengruppen bekannt. Zuerst „Order History.csv“ aus dem Amazon-Export einlesen (der kopierte Seitentext enthält keine Warengruppen).</div>'); return; }
+    const done = all.filter((g) => g.kategorie).length, showAll = !!this._agAll;
+    const list = showAll ? all : all.filter((g) => !g.kategorie);
+    this._ag = list;
+    const cats = [["", "– keine –"], ...this.catOptions()];
+    const tip = (g) => esc((g.beispiele || []).join("\n") + (g.weitere ? "\n" + TL("… und {n} weitere Artikel", { n: g.weitere }) : ""));
+    const rows = list.map((g, i) => [esc(g.gruppe), `<span title="${tip(g)}" style="cursor:help;border-bottom:1px dotted currentColor">${g.artikel}</span>`, String(g.umsaetze),
+      `<select data-grp="${i}">${cats.map(([v, l]) => `<option value="${esc(v)}" ${v === (g.kategorie || g.vorschlag || "") ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`,
+      !g.kategorie && g.vorschlag ? '<span class="chip">Vorschlag</span>' : ""]);
+    const toggle = done ? btn(showAll ? "Nur offene Gruppen zeigen" : TL("Zugeordnete Gruppen zeigen ({n})", { n: done }), "amazon-groups-toggle", {}) : "";
+    const body = list.length ? table([["Warengruppe", "cut"], ["Artikel", "r"], ["Umsätze", "r"], ["Kategorie"], [""]], rows)
+      : '<div class="muted">Alle Warengruppen mit Umsätzen sind zugeordnet. Über „Zugeordnete Gruppen zeigen“ kannst du sie ändern.</div>';
+    this.showInfo("Amazon-Warengruppen zuordnen", `<div class="muted">Amazon ordnet jeden Artikel einer Warengruppe zu. Wähle je Gruppe die Kategorie: Sie gilt für alle Artikel dieser Gruppe, auch bei späteren Importen. Eigene Regeln auf Artikelnamen (Reiter Regeln) haben Vorrang. Fahre mit der Maus über die Artikelanzahl, um die Artikel der Gruppe zu sehen. Ein Vorschlag aus deinen Kategorien ist vorbelegt; ändere ihn nach Bedarf, „– keine –“ lässt die Gruppe ohne Zuordnung und sie bleibt in dieser Liste. Bereits zugeordnete Gruppen und Gruppen ohne Umsatz sind ausgeblendet. Danach siehst du im Probelauf, was sich ändert.</div>
+      ${body}`, toggle + (list.length ? btn("Speichern und neu zuordnen", "amazon-groups-save", {}, "p") : ""), "imp");
+  }
+  async do_amazon_groups_toggle() {
+    this._agAll = !this._agAll;
+    const ov = Array.from(this.shadowRoot.querySelectorAll(".overlay")).pop();
+    if (ov) ov.remove();
+    return this.do_amazon_groups();
+  }
+  async do_amazon_groups_save() {
+    const ov = Array.from(this.shadowRoot.querySelectorAll(".overlay")).pop();
+    const groups = {};
+    ov.querySelectorAll("select[data-grp]").forEach((sel) => { const g = (this._ag || [])[Number(sel.getAttribute("data-grp"))]; if (g) groups[g.gruppe] = sel.value || ""; });
+    try { await this.call("set_amazon_groups", { groups }); } catch (e) { return; }
+    this._amz = {};
+    return this.renderAmazonDry();
+  }
+  async do_amazon_learn() {
+    let r;
+    try { r = await this.call("amazon_learn", {}); } catch (e) { return; }
+    const list = r.vorschlaege || [];
+    this._al = list;
+    const rows = list.map((v, i) => [`<input type="checkbox" data-al="${i}" checked>`, esc(v.pattern), esc(this.catName(v.category)), esc(`${v.treffer} von ${v.gesamt}`), String(v.offen), esc((v.beispiele || []).join(" · "))]);
+    this.showInfo("Amazon-Artikelregeln vorschlagen", `<div class="muted">FinanzCheck zählt lokal (ohne KI und ohne Internet), wie oft du Amazon-Umsätze mit demselben Wort im Artikelnamen gleich zugeordnet hast (mindestens 3-mal und zu mindestens 80 % gleich). Gibt es dazu noch andere Umsätze, wird eine Regel vorgeschlagen. Mit „Ausgewählte Regeln anlegen“ entstehen Regeln mit „Suchen in: Amazon-Artikel“; danach zeigt der Probelauf, was sich ändert.</div>
+      ${list.length ? table([[""], ["Artikelname enthält", "cut"], ["Kategorie", "cut"], ["bisher gleich zugeordnet"], ["andere Umsätze", "r"], ["Beispiele", "cut cutw"]], rows) : '<div class="muted">Keine Vorschläge: Es gibt kein Wort, das in mindestens 3 von dir zugeordneten Amazon-Umsätzen gleich eingeordnet wurde und noch andere Umsätze betrifft. Ordne zuerst einige Amazon-Umsätze von Hand zu.</div>'}`,
+      list.length ? btn("Ausgewählte Regeln anlegen", "amazon-learn-save", {}, "p") : "", "imp");
+  }
+  async do_amazon_learn_save() {
+    const ov = Array.from(this.shadowRoot.querySelectorAll(".overlay")).pop();
+    const chosen = [];
+    ov.querySelectorAll("input[data-al]").forEach((c) => { if (c.checked) { const v = (this._al || [])[Number(c.getAttribute("data-al"))]; if (v) chosen.push({ pattern: v.pattern, category: v.category }); } });
+    if (!chosen.length) { this.toast("Keine Regel ausgewählt", true); return; }
+    try { await this.call("add_amazon_rules", { rules: chosen }); } catch (e) { return; }
+    this._amz = {};
+    return this.renderAmazonDry();
   }
 
   /* ---------- Aktionen: Einstellungen ---------- */
@@ -3334,7 +3464,57 @@ const EN = {
   "Beim Wiederherstellen werden alle jetzigen Daten durch den Export ersetzt. Der jetzige Stand wird vorher automatisch als ZIP im Ordner finanzcheck_export gesichert.": "Restoring replaces all current data with the export. The current state is first backed up automatically as a ZIP in the folder finanzcheck_export.",
   "Wirklich alle jetzigen Daten durch den Export ersetzen?": "Really replace all current data with the export?",
   "Die Daten wurden aus dem Export übernommen.": "The data was taken over from the export.",
-  "Kategorien": "Categories", "Posten": "Items", "Ist-Beträge": "Actual amounts", "Konten": "Accounts", "Kontostände": "Account balances", "Umsätze": "Transactions", "Regeln": "Rules",
+  "Kategorien": "Categories", "Posten": "Items", "Ist-Beträge": "Actual amounts", "Konten": "Accounts", "Kontostände": "Account balances", "Umsätze": "Transactions", "Regeln": "Rules", "Amazon-Bestellungen": "Amazon orders",
+  "{a} neue Bestellungen; insgesamt {b} gespeichert.": "{a} new orders; {b} stored in total.",
+  "{a} Bestellungen aktualisiert (z. B. mit Preisen oder Warengruppe).": "{a} orders updated (e.g. with prices or product group).",
+  "{a} Rückerstattungen gelesen.": "{a} refunds read.",
+  "{a} Umsätze mit Amazon-Bestellnummer: {b} zugeordnet ({c} sicher, {d} unsicher), {e} ohne passende Bestellung.": "{a} transactions with an Amazon order number: {b} assigned ({c} certain, {d} uncertain), {e} without a matching order.",
+  "„Unsicher“ heißt: der Betrag passt zu keiner Lieferung der Bestellung (z. B. Teil mit Gutschein bezahlt); die Artikel werden dann anteilig angesetzt.": "“Uncertain” means the amount matches no delivery of the order (e.g. partly paid with a gift card); the items are then allocated proportionally.",
+  "{a} Umsätze haben Artikel ohne Einzelpreis (Seitentext) und werden nicht aufgeteilt.": "{a} transactions have items without a single price (page text) and are not split.",
+  "Umsätze ohne Bestellung: die Bestellung fehlt in den gelesenen Daten (älterer Zeitraum oder Export noch nicht geladen).": "Transactions without an order: the order is missing in the data read (older period or export not loaded yet).",
+  "{a} Kategorien ändern sich, {b} Umsätze werden auf mehrere Kategorien aufgeteilt; {c} von dir gesetzte Zuordnungen bleiben unverändert.": "{a} categories change, {b} transactions are split across several categories; {c} assignments you set yourself stay unchanged.",
+  "{a} neue Bestellungen speichern und {b} Umsätze zuordnen? Mit „Amazon-Daten entfernen“ lässt sich das wieder zurücknehmen (vorher ist ein Export unter „Einstellungen“ sinnvoll).": "Save {a} new orders and assign {b} transactions? “Remove Amazon data” undoes this (an export under “Settings” beforehand is a good idea).",
+  "{a} neue Bestellungen gespeichert; {b} Umsätze zugeordnet, {c} Kategorien geändert, {d} aufgeteilt.": "{a} new orders stored; {b} transactions assigned, {c} categories changed, {d} split.",
+  "Prüfen im Reiter Umsätze (Zeichen „Amazon“ am Umsatz; mit der Maus über das Zeichen siehst du die Artikel).": "Check in the Transactions tab (the “Amazon” mark on a transaction; hover over it to see the items).",
+  "{a} gespeicherte Bestellungen entfernen, bei {b} Umsätzen die Amazon-Zuordnung entfernen und {c} automatische Aufteilungen aufheben? Von Hand gesetzte Kategorien bleiben.": "Remove {a} stored orders, remove the Amazon assignment from {b} transactions and undo {c} automatic splits? Categories set by hand stay.",
+  "Amazon-Daten entfernt ({a} Umsätze)": "Amazon data removed ({a} transactions)",
+  "„{a}“ ist weder „Order History.csv“ noch „Refund Details.csv“ aus dem Amazon-Export": "“{a}” is neither “Order History.csv” nor “Refund Details.csv” from the Amazon export",
+  "Amazon: {a} Artikel": "Amazon: {a} items",
+  "Amazon (unsicher): {a} Artikel": "Amazon (uncertain): {a} items",
+  "Artikel": "Items",
+  "Amazon öffnen, „Ihre Bestellungen“ (gewünschten Zeitraum wählen, bei vielen Bestellungen Seite für Seite), alles markieren (Strg+A), kopieren (Strg+C) und hier einfügen (Strg+V). Die Seite enthält keine Einzelpreise; eine Aufteilung auf mehrere Kategorien gibt es nur mit den Preisen aus dem Datenexport.": "Open Amazon, “Your Orders” (choose the period, page by page if there are many orders), select all (Ctrl+A), copy (Ctrl+C) and paste here (Ctrl+V). The page has no single prices; splitting across several categories is only possible with the prices from the data export.",
+  "Ordnet Umsätze von Amazon (mit Bestellnummer im Buchungstext) den bestellten Artikeln zu. Zwei Wege: (1) Amazon-Datenexport („Meine Daten anfordern“, Kategorie Bestellungen): die Dateien „Order History.csv“ und optional „Refund Details.csv“ wählen; sie enthalten Preise je Artikel, deshalb kann ein Umsatz genau auf Artikel und Kategorien aufgeteilt werden. (2) Schnell: im Browser die Seite „Ihre Bestellungen“ öffnen, alles markieren (Strg+A), kopieren (Strg+C) und hier einfügen; dort stehen keine Einzelpreise. Danach legst du im Reiter Regeln Regeln mit „Suchen in: Amazon-Artikel“ an (z. B. „batterie|akku“ → Haushalt). Passen die Artikel eines Umsatzes zu mehreren Kategorien, wird er (nur mit Preisen aus dem Export) automatisch aufgeteilt. Von Hand gesetzte Kategorien und eigene Aufteilungen bleiben unverändert. Es werden keine Zugangsdaten zu Amazon gebraucht; die Dateien holst du selbst.": "Assigns Amazon transactions (with an order number in the booking text) to the ordered items. Two ways: (1) Amazon data export (“Request your data”, category Orders): choose the files “Order History.csv” and optionally “Refund Details.csv”; they contain prices per item, so a transaction can be split exactly across items and categories. (2) Quick: open “Your Orders” in the browser, select everything (Ctrl+A), copy (Ctrl+C) and paste it here; there are no single prices on that page. Then create rules in the Rules tab with “Search in: Amazon items” (e.g. “battery|akku” → Household). If the items of a transaction belong to several categories, it is split automatically (only with prices from the export). Categories set by hand and your own splits stay unchanged. No Amazon credentials are needed; you fetch the files yourself.",
+  "Artikel dieses Umsatzes: {a}. Die Regel sucht im Artikelnamen der Amazon-Bestellung (nicht in der Gegenseite). Kürze den Suchtext auf ein Wort, das nur zu dieser Art von Artikeln passt. Nach dem Speichern „Bestellungen neu zuordnen“ im Reiter Import wählen.": "Items of this transaction: {a}. The rule searches the product name of the Amazon order (not the counterparty). Shorten the search text to a word that only fits this kind of item. After saving, choose “Reassign orders” in the Import tab.",
+  "Du hast die Zuordnung eines Amazon-Umsatzes geändert. Es gibt {n} weitere Amazon-Umsätze, deren Artikelname „{p}“ enthält.": "You changed the assignment of an Amazon transaction. There are {n} more Amazon transactions whose product name contains “{p}”.",
+  "Wenn der Artikelname „{p}“ enthält, dann „{k}“.": "If the product name contains “{p}”, then “{k}”.",
+  "Gegenseite / Artikel": "Counterparty / item",
+  "Warengruppen zuordnen …": "Assign product groups …",
+  "Regeln vorschlagen …": "Suggest rules …",
+  "Damit du nicht jeden Artikel einzeln regeln musst: „Warengruppen zuordnen …“ ordnet ganze Amazon-Warengruppen (z. B. Küche) einer Kategorie zu (nur mit dem Datenexport). „Regeln vorschlagen …“ lernt Artikelregeln aus deinen bisherigen Zuordnungen.": "So you do not have to set up every item: “Assign product groups …” assigns whole Amazon product groups (e.g. Kitchen) to a category (data export only). “Suggest rules …” learns item rules from your earlier assignments.",
+  "Amazon-Warengruppen": "Amazon product groups",
+  "… und {n} weitere Artikel": "… and {n} more items",
+  "Zugeordnete Gruppen zeigen ({n})": "Show assigned groups ({n})",
+  "Nur offene Gruppen zeigen": "Show open groups only",
+  "Alle Warengruppen mit Umsätzen sind zugeordnet. Über „Zugeordnete Gruppen zeigen“ kannst du sie ändern.": "All product groups with bookings are assigned. Use “Show assigned groups” to change them.",
+  "Noch keine Warengruppen bekannt. Zuerst „Order History.csv“ aus dem Amazon-Export einlesen (der kopierte Seitentext enthält keine Warengruppen).": "No product groups known yet. First read “Order History.csv” from the Amazon export (the copied page text has no product groups).",
+  "Amazon-Warengruppen zuordnen": "Assign Amazon product groups",
+  "Amazon ordnet jeden Artikel einer Warengruppe zu. Wähle je Gruppe die Kategorie: Sie gilt für alle Artikel dieser Gruppe, auch bei späteren Importen. Eigene Regeln auf Artikelnamen (Reiter Regeln) haben Vorrang. Fahre mit der Maus über die Artikelanzahl, um die Artikel der Gruppe zu sehen. Ein Vorschlag aus deinen Kategorien ist vorbelegt; ändere ihn nach Bedarf, „– keine –“ lässt die Gruppe ohne Zuordnung und sie bleibt in dieser Liste. Bereits zugeordnete Gruppen und Gruppen ohne Umsatz sind ausgeblendet. Danach siehst du im Probelauf, was sich ändert.": "Amazon puts every item into a product group. Choose a category per group: it applies to all items of that group, also in later imports. Your own rules on item names (Rules tab) take precedence. Hover over the item count to see the items of the group. A suggestion from your categories is preselected; change it as needed, “– none –” leaves the group unassigned and it stays in this list. Groups that are already assigned and groups without bookings are hidden. Afterwards the dry run shows what changes.",
+  "Warengruppe": "Product group",
+  "Speichern und neu zuordnen": "Save and reassign",
+  "Amazon-Artikelregeln vorschlagen": "Suggest Amazon item rules",
+  "FinanzCheck zählt lokal (ohne KI und ohne Internet), wie oft du Amazon-Umsätze mit demselben Wort im Artikelnamen gleich zugeordnet hast (mindestens 3-mal und zu mindestens 80 % gleich). Gibt es dazu noch andere Umsätze, wird eine Regel vorgeschlagen. Mit „Ausgewählte Regeln anlegen“ entstehen Regeln mit „Suchen in: Amazon-Artikel“; danach zeigt der Probelauf, was sich ändert.": "FinanzCheck counts locally (no AI, no internet) how often you assigned Amazon transactions with the same word in the item name the same way (at least 3 times and at least 80 % equal). If there are other transactions with that word, a rule is suggested. “Create selected rules” creates rules with “Search in: Amazon items”; the dry run then shows what changes.",
+  "Artikelname enthält": "Item name contains",
+  "andere Umsätze": "other transactions",
+  "Beispiele": "Examples",
+  "Keine Vorschläge: Es gibt kein Wort, das in mindestens 3 von dir zugeordneten Amazon-Umsätzen gleich eingeordnet wurde und noch andere Umsätze betrifft. Ordne zuerst einige Amazon-Umsätze von Hand zu.": "No suggestions: there is no word that you assigned the same way in at least 3 Amazon transactions and that also affects other transactions. First assign a few Amazon transactions by hand.",
+  "Ausgewählte Regeln anlegen": "Create selected rules",
+  "Keine Regel ausgewählt": "No rule selected",
+  "Amazon-Bestellungen zuordnen": "Assign Amazon orders", "Amazon-Datei(en) wählen …": "Choose Amazon file(s) …", "Text der Bestellseite einfügen …": "Paste order page text …",
+  "Bestellungen neu zuordnen": "Reassign orders", "Amazon-Daten entfernen": "Remove Amazon data", "Amazon-Artikel (Artikelnamen der Bestellung)": "Amazon items (product names of the order)",
+  "die Artikelnamen der Amazon-Bestellung": "the product names of the Amazon order", "Text der Amazon-Bestellseite einfügen": "Paste text of the Amazon order page",
+  "Text der Seite:": "Page text:", "Amazon-Bestellungen geprüft": "Amazon orders checked", "Amazon-Bestellungen zugeordnet": "Amazon orders assigned",
+  "Jetzt zuordnen": "Assign now", "Bestellungen speichern": "Save orders", "Bitte den kopierten Text einfügen": "Please paste the copied text",
+  "Es sind keine Amazon-Daten gespeichert": "No Amazon data is stored", "Beispiele (neueste zuerst)": "Examples (newest first)", "Sicherheit": "Certainty", "sicher": "certain", "unsicher": "uncertain",
   "Depots": "Depots", "Positionen": "Positions", "Depot-Transaktionen": "Depot transactions", "Sparpläne": "Savings plans", "Kurse": "Prices", "Live-Kurs-Markierungen": "Live price markers", "Einstellungen": "Settings",
   "Das ist kein FinanzCheck-Export (Formatkennung fehlt oder stimmt nicht).": "This is not a FinanzCheck export (format ID missing or wrong).",
   "Die Datei ist kein gültiges ZIP. Bitte den Export von FinanzCheck (finanzcheck_export_….zip) wählen.": "The file is not a valid ZIP. Please choose a FinanzCheck export (finanzcheck_export_….zip).",

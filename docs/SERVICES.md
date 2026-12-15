@@ -94,6 +94,12 @@ All services are in the `finanzcheck` domain and can be called in Home Assistant
 | [`undo_import`](#undo_import) | Undo import |
 | [`forget_deleted_bookings`](#forget_deleted_bookings) | Forget deleted transactions |
 | [`import_bookings`](#import_bookings) | Import transactions |
+| [`import_amazon`](#import_amazon) | Import Amazon orders |
+| [`amazon_groups`](#amazon_groups) | Amazon product groups |
+| [`set_amazon_groups`](#set_amazon_groups) | Set categories of Amazon product groups |
+| [`amazon_learn`](#amazon_learn) | Suggest Amazon item rules |
+| [`add_amazon_rules`](#add_amazon_rules) | Create Amazon item rules |
+| [`clear_amazon`](#clear_amazon) | Remove Amazon data |
 | [`import_depot_statements`](#import_depot_statements) | Import securities statements |
 | [`post_transfers`](#post_transfers) | Post transfers |
 
@@ -1016,6 +1022,55 @@ No fields.
 | `file_accounts` | object (JSON/YAML) | Mapping file name → account ID. |
 | `without_account` | yes/no | Deliberately import without account assignment when no account is known for files. |
 | `set_balances` | yes/no | Also enter the closing balance of each statement as the account balance on the statement date (can be undone with the import). |
+
+## import_amazon
+
+**Import Amazon orders** – Reads Amazon orders (Order History.csv from the data export, optionally Refund Details.csv, or the copied text of the order page) and assigns them to bookings with an order number (dry run by default).
+
+| Field | Type | Description |
+|---|---|---|
+| `dry_run` | yes/no | Only check and report, write nothing. |
+| `orders_csv` | text | Content of the file Order History.csv from the Amazon data export. |
+| `refunds_csv` | text | Content of the file Refund Details.csv from the Amazon data export (optional). |
+| `page_text` | text | Copied text of the Amazon page Your Orders (optional). |
+
+## amazon_groups
+
+**Amazon product groups** – Lists the product groups of the stored Amazon orders with counts, chosen category and suggestion.
+
+No fields.
+
+## set_amazon_groups
+
+**Set categories of Amazon product groups** – Saves the category for each Amazon product group (empty = none).
+
+| Field | Type | Description |
+|---|---|---|
+| **`groups`** | object (JSON/YAML) | Product group and category id. |
+
+## amazon_learn
+
+**Suggest Amazon item rules** – Suggests rules on item names learned from your own assignments (preview only).
+
+| Field | Type | Description |
+|---|---|---|
+| `threshold` | number | Minimum number of equal assignments. |
+
+## add_amazon_rules
+
+**Create Amazon item rules** – Creates several rules that search the item names of Amazon orders.
+
+| Field | Type | Description |
+|---|---|---|
+| **`rules`** | object (JSON/YAML) | List of search text and category. |
+
+## clear_amazon
+
+**Remove Amazon data** – Removes the stored Amazon orders and the assignments on bookings; automatic splits are undone (dry run by default).
+
+| Field | Type | Description |
+|---|---|---|
+| `dry_run` | yes/no | Only report, change nothing. |
 
 ## import_depot_statements
 

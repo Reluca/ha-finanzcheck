@@ -55,6 +55,7 @@ class FinanzStore:
         self.rules: dict[str, dict[str, Any]] = {}
         self.accounts: dict[str, dict[str, Any]] = {}
         self.balances: dict[str, dict[str, float]] = {}  # account_id -> {Datum: Stand}
+        self.amazon: dict[str, dict[str, Any]] = {}  # Bestellnummer -> Bestellung mit Artikeln (T-159)
 
     async def async_load(self) -> None:
         data = await self._store.async_load() or {}
@@ -83,7 +84,13 @@ class FinanzStore:
         self.rules = data.get("rules", {})
         self.accounts = data.get("accounts", {})
         self.balances = data.get("balances", {})
+        self.amazon = data.get("amazon", {})
+        self.sync_amazon_groups()
         self._upgrade_tax()
+
+    def sync_amazon_groups(self) -> None:
+        """Warengruppen-Zuordnung (Einstellung) für die Regelprüfung bereitstellen (T-162); Kategorien, die es nicht mehr gibt, zählen nicht."""
+        booking_logic.set_amazon_groups({g: c for g, c in (self.settings.get("amazon_groups") or {}).items() if c in self.categories})
 
     def _upgrade_tax(self) -> None:
         """Alte Markierung `tax_relevant` (T-039) wird zur Steuerart "Sonstiges" (T-115); nur wenn es etwas zu übernehmen gibt, wird gespeichert."""
@@ -110,6 +117,7 @@ class FinanzStore:
                 setattr(self, k, copy.deepcopy(data.get(k) or {}))
             if any("tax_relevant" in b for b in self.bookings.values()):  # Export aus einer älteren Version (T-115)
                 taxyear.upgrade_legacy(self.bookings, self.settings.setdefault("tax", {}), self.language)
+            self.sync_amazon_groups()
             self._save()
         except Exception:
             for k, v in before.items():
@@ -152,6 +160,7 @@ class FinanzStore:
             "rules": self.rules,
             "accounts": self.accounts,
             "balances": self.balances,
+            "amazon": self.amazon,
         }
 
     # Kontoumsätze und Regeln

@@ -1716,6 +1716,27 @@
         }
       }
     },
+    "import_amazon": {
+      "name": "Import Amazon orders",
+      "description": "Reads Amazon orders (Order History.csv from the data export, optionally Refund Details.csv, or the copied text of the order page) and assigns them to bookings with an order number (dry run by default).",
+      "fields": {
+        "dry_run": {"name": "Dry run", "description": "Only check and report, write nothing."},
+        "orders_csv": {"name": "Order History.csv", "description": "Content of the file Order History.csv from the Amazon data export."},
+        "refunds_csv": {"name": "Refund Details.csv", "description": "Content of the file Refund Details.csv from the Amazon data export (optional)."},
+        "page_text": {"name": "Order page text", "description": "Copied text of the Amazon page Your Orders (optional)."}
+      }
+    },
+    "amazon_groups": {"name": "Amazon product groups", "description": "Lists the product groups of the stored Amazon orders with counts, chosen category and suggestion.", "fields": {}},
+    "set_amazon_groups": {"name": "Set categories of Amazon product groups", "description": "Saves the category for each Amazon product group (empty = none).", "fields": {"groups": {"name": "Groups", "description": "Product group and category id."}}},
+    "amazon_learn": {"name": "Suggest Amazon item rules", "description": "Suggests rules on item names learned from your own assignments (preview only).", "fields": {"threshold": {"name": "Threshold", "description": "Minimum number of equal assignments."}}},
+    "add_amazon_rules": {"name": "Create Amazon item rules", "description": "Creates several rules that search the item names of Amazon orders.", "fields": {"rules": {"name": "Rules", "description": "List of search text and category."}}},
+    "clear_amazon": {
+      "name": "Remove Amazon data",
+      "description": "Removes the stored Amazon orders and the assignments on bookings; automatic splits are undone (dry run by default).",
+      "fields": {
+        "dry_run": {"name": "Dry run", "description": "Only report, change nothing."}
+      }
+    },
     "post_transfers": {
       "name": "Post transfers",
       "description": "Post transfers to own accounts into the balances (dry run by default).",

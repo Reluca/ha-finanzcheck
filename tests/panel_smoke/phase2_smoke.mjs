@@ -57,12 +57,12 @@ const cssM = /const CSS = `([\s\S]*?)`;\n/.exec(fs.readFileSync(panelPath, "utf-
 must(cssM && /\.scroll\{overflow:auto;max-height:var\(--tmax,70vh\)/.test(cssM[1]), "CSS: .scroll scrollt in beide Richtungen mit Höhengrenze");
 must(cssM && /\.scroll thead th\{position:sticky;top:0/.test(cssM[1]), "CSS: fixe Kopfzeile");
 
-// ---- T-122: Umsätze-Reiter: Reihenfolge Betrag, Kategorie, Aktionen vor Herkunft und Verwendungszweck; gekürzte Spalten mit Tooltip
+// ---- T-122/T-161: Umsätze-Reiter: Reihenfolge Gegenseite, Verwendungszweck, Betrag, Kategorie, Aktionen, Herkunft; gekürzte Spalten mit Tooltip
 el._tab = "bookings"; el._bfilter = "all"; el._month = Object.values(data.bookings)[0].date.slice(0, 7); el.render();
 {
   const h = shadow.innerHTML, ths = [...h.matchAll(/<th class="([^"]*)"[^>]*>([^<]*)/g)].map((m) => m[2].replace(/ [▲▼]$/, ""));
   const idx = (t) => ths.indexOf(t);
-  must(idx("Betrag") > -1 && idx("Betrag") < idx("Kategorie / Posten") && idx("Kategorie / Posten") < idx("Herkunft") && idx("Herkunft") < idx("Verwendungszweck"), "Umsätze: Spaltenfolge " + ths.join("|"));
+  must(idx("Gegenseite / Beschreibung") > -1 && idx("Verwendungszweck") === idx("Gegenseite / Beschreibung") + 1 && idx("Verwendungszweck") < idx("Betrag") && idx("Betrag") < idx("Kategorie / Posten") && idx("Kategorie / Posten") < idx("Herkunft"), "Umsätze: Spaltenfolge (T-161: Verwendungszweck direkt hinter der Gegenseite) " + ths.join("|"));
   must(/<td class="cut" title="[^"]+">/.test(h), "Umsätze: gekürzte Zelle mit Tooltip");
   must(/class="act actw"/.test(h) && h.includes('data-act="booking-edit"'), "Umsätze: Aktionsspalte vorhanden");
   must(h.includes('data-tw="bookings"') && h.includes('data-act="tw-big"'), "Umsätze: Knopf Tabelle groß anzeigen");

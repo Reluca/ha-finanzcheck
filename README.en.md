@@ -19,7 +19,7 @@ FinanzCheck is a **local finance integration for Home Assistant**: an overview o
 - **Portfolio:** portfolios, positions, buys/sells, savings plans, prices from Yahoo (ISIN lookup) with OpenFIGI as a fallback, optional Alpha Vantage, or CSV import; gain/loss by FIFO from a start date.
 - **Accounts:** balances with history.
 - **Currency and language:** English and German UI (follows the user's language), currency from Home Assistant, number and date format by the user's language.
-- **Bookings:** enter manually or import bank statements (CSV export of any bank with column mapping, plus PDF statements of known layouts: VR banks, Sparkasse), automatic assignment to fixed items, transfers and categories.
+- **Bookings:** enter manually or import bank statements (CSV export of any bank with column mapping, plus PDF statements of known layouts: VR banks, Sparkasse), automatic assignment to fixed items, transfers and categories. **Amazon transactions** can be enriched with the order data (data export or copied page text) and assigned or split to the right category by item names and product groups, locally and without access to Amazon (since 0.21.0).
 - **Evaluation:** sensors, long-term statistics (`finanzcheck:*`), a dashboard card to browse months, Grafana dashboard.
 - **Export:** download all data as a ZIP (JSON and one CSV per table), also as a service for automations.
 - **Usability:** its own panel in the sidebar, no YAML needed. A welcome card with a guided setup (categories, accounts, portfolio with opening balances, items, bank statement), starter pack, demo data and a "Getting started" checklist.

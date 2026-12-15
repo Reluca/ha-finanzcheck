@@ -13,6 +13,7 @@ This page describes where FinanzCheck stores your data, which internet connectio
 | Sensor values (totals only) | HA states and history | Any HA user can read them |
 | Uploaded bank statement (PDF/CSV), only until the import | `/config/finanzcheck_import/bookings.json` | Deleted after the import (default: `delete_file: true`) |
 | Data export (ZIP) | Browser download, or with the service `export_data` in `/config/finanzcheck_export/` | Plain text (JSON and CSV), **not encrypted** unless you set a password at export (then `.fcbak`, AES-256-GCM; the password is not stored, without it there is no access); the service keeps the file until you delete it |
+| Amazon orders (optional, from your export file or the copied page text) | `/config/.storage/finanzcheck.data` (collection `amazon`) | Item names, prices, product groups and order dates in plain text; FinanzCheck never fetches them from Amazon. **Remove Amazon data** deletes them |
 | Alpha Vantage key (optional) | Integration options (HA config entry) | Plain text in `/config/.storage/core.config_entries` |
 
 The uploaded PDF/CSV files themselves are not kept. Only the bookings read from them are stored, plus the **file name** (without path) in the import log so it stays clear what came from where. Avoid file names with personal details if that bothers you.

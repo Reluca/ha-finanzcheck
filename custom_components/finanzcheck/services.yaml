@@ -476,6 +476,25 @@ import_bookings:
     file_accounts: {selector: {object: {}}}
     without_account: {default: false, selector: {boolean: {}}}
     set_balances: {default: false, selector: {boolean: {}}}
+import_amazon:
+  fields:
+    dry_run: {default: true, selector: {boolean: {}}}
+    orders_csv: {selector: {text: {multiline: true}}}
+    refunds_csv: {selector: {text: {multiline: true}}}
+    page_text: {selector: {text: {multiline: true}}}
+amazon_groups: {}
+set_amazon_groups:
+  fields:
+    groups: {required: true, selector: {object: {}}}
+amazon_learn:
+  fields:
+    threshold: {default: 3, selector: {number: {min: 1, max: 50, mode: box}}}
+add_amazon_rules:
+  fields:
+    rules: {required: true, selector: {object: {}}}
+clear_amazon:
+  fields:
+    dry_run: {default: true, selector: {boolean: {}}}
 import_depot_statements:
   fields:
     dry_run: {default: true, selector: {boolean: {}}}

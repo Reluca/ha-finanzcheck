@@ -27,6 +27,7 @@ COLLECTIONS: dict[str, str] = {
     "balances": "Kontostände",
     "bookings": "Umsätze",
     "rules": "Regeln",
+    "amazon": "Amazon-Bestellungen",
     "depots": "Depots",
     "positions": "Positionen",
     "transactions": "Depot-Transaktionen",

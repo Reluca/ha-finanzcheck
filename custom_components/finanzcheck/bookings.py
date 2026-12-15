@@ -266,7 +266,7 @@ def match_item(b: dict[str, Any], items: dict[str, dict[str, Any]]) -> str | Non
     return scored[0][1]
 
 
-RULE_SCOPES = ("both", "counterparty", "purpose")  # "Suchen in": Gegenseite und Verwendungszweck (Standard), nur Gegenseite, nur Verwendungszweck
+RULE_SCOPES = ("both", "counterparty", "purpose", "amazon")  # "Suchen in": Gegenseite und Verwendungszweck (Standard), nur Gegenseite, nur Verwendungszweck, Amazon-Artikel (T-159)
 RULE_TEXT_FIELDS = (("and_pattern", "and_in"), ("not_pattern", "not_in"))  # zusätzlicher UND-Text und Ausschluss, je mit eigenem "Suchen in"
 
 
@@ -299,6 +299,8 @@ def _scope_text(b: Any, scope: str) -> str:
         return fold(b.get("counterparty") or "")
     if scope == "purpose":
         return fold(b.get("purpose") or "")
+    if scope == "amazon":  # Artikelnamen der zugeordneten Amazon-Bestellung (T-159); Umsätze ohne Zuordnung haben keinen Text
+        return fold(" ".join(p.get("title", "") for p in (b.get("amazon") or {}).get("parts", [])))
     return text_of(b)
 
 
@@ -352,6 +354,38 @@ def _apply_user_rule(out: dict[str, Any], r: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+AMAZON_GROUPS: dict[str, str] = {}  # Amazon-Warengruppe -> Kategorie-Kennung (Einstellung des Nutzers, T-162); wird beim Laden aus den Einstellungen gesetzt
+
+
+def set_amazon_groups(mapping: dict[str, str] | None) -> None:
+    AMAZON_GROUPS.clear()
+    AMAZON_GROUPS.update({g: c for g, c in (mapping or {}).items() if g and c})
+
+
+def amazon_part_category(user_rules: dict[str, dict[str, Any]] | None, title: str, amount: float, group: str = "") -> str | None:
+    """Kategorie (Kennung) für einen Amazon-Artikel (T-159, T-162): erste Nutzerregel mit Kategorie, die auf den Artikelnamen passt
+    (Regeln mit "Suchen in" Amazon-Artikel; andere Bereiche finden im Artikelnamen nichts), sonst die Kategorie der Warengruppe. None, wenn nichts passt."""
+    pseudo = {"amount": amount, "amazon": {"parts": [{"title": title}]}}
+    tx = Texts(pseudo)
+    for fallback in (False, True):
+        _, hit = _first_rule(user_rules, pseudo, tx, fallback)
+        if hit and hit.get("category"):
+            return hit["category"]
+    return AMAZON_GROUPS.get(group) if group else None
+
+
+def _amazon_booking_category(b: dict[str, Any], user_rules: dict[str, dict[str, Any]] | None) -> tuple[str, str] | None:
+    """Kategorie eines Amazon-Umsatzes, wenn alle Artikel zur selben Kategorie führen (Artikelregel oder Warengruppe); sonst None (T-162)."""
+    parts = (b.get("amazon") or {}).get("parts") or []
+    if not parts:
+        return None
+    cats = [amazon_part_category(user_rules, p.get("title", ""), p["amount"] if p.get("amount") is not None else b["amount"], p.get("group", "")) for p in parts]
+    if not all(cats) or len(set(cats)) != 1:
+        return None
+    groups = {p.get("group") for p in parts if p.get("group")}
+    return cats[0], ("Amazon-Warengruppe " + ", ".join(sorted(groups))) if groups else "Amazon-Artikel"
+
+
 def classify(
     b: dict[str, Any],
     items: dict[str, dict[str, Any]],
@@ -379,6 +413,10 @@ def classify(
     _, hit = _first_rule(user_rules, b, tx, True)
     if hit:
         return _apply_user_rule(out, hit)
+    am = _amazon_booking_category(b, user_rules) if out["kind"] != "transfer" else None
+    if am:
+        out["category"], out["rule"] = am
+        return out
     if out["kind"] == "transfer":
         # Umbuchung zwischen eigenen Konten: keine Standardregel-Kategorie (T-126), sondern "Private Überweisungen" (zählt in den Analysen
         # ohnehin nicht, weil Umbuchungen ausgeschlossen werden). Nutzerregeln und Posten greifen weiterhin vorher.
@@ -513,6 +551,7 @@ def rule_preview(
         else:
             other = False
         hits.append((bid, {"id": bid, "date": b.get("date"), "counterparty": b.get("counterparty", ""), "amount": b["amount"], "purpose": (b.get("purpose") or "")[:80],
+                           "artikel": " · ".join(p.get("title", "") for p in (b.get("amazon") or {}).get("parts", []))[:120],
                            "state": state, "by": by, "other": other, "now": cur}))
     hits.sort(key=lambda x: (x[1]["date"] or "", x[0]), reverse=True)
     out["examples"] = [h for _, h in hits[: out["limit"]]]
@@ -741,6 +780,15 @@ def plan_split(b: dict[str, Any], parts: list[dict[str, Any]], categories: dict[
     return out
 
 
+def amazon_keyword(title: str) -> str:
+    """Vorschlag für den Suchtext einer Amazon-Regel (T-159): das erste Wort des Artikelnamens mit mindestens 4 Buchstaben (ohne Zahlen).
+    Meist ist das die Marke oder die Produktart; der Nutzer kürzt oder ändert es im Regelformular."""
+    for w in fold(title).split():
+        if len(w) >= 4 and w.isalpha():
+            return w[:30]
+    return fold(title)[:30].strip()
+
+
 def suggest_rule(bookings: dict[str, dict[str, Any]], rules: dict[str, dict[str, Any]], bid: str) -> dict[str, Any] | None:
     """Regelvorschlag nach einer manuellen Zuordnung (T-005): "Wenn der Text <Gegenseite> enthält, dann <Kategorie/Posten>".
     Kein Vorschlag (None), wenn der Umsatz keine Zuordnung oder keine brauchbare Gegenseite hat, eine Umbuchung ist, es keine weiteren
@@ -750,6 +798,23 @@ def suggest_rule(bookings: dict[str, dict[str, Any]], rules: dict[str, dict[str,
     if not b or b.get("kind") == "transfer" or b.get("splits"):
         return None
     cat, item = b.get("category"), b.get("item")
+    parts = (b.get("amazon") or {}).get("parts") or []
+    if parts:  # Amazon-Umsatz (T-159): Regel auf den Artikelnamen, nicht auf die Gegenseite (die steht bei allen Amazon-Umsätzen gleich)
+        pattern = amazon_keyword(parts[0].get("title", ""))
+        if not (cat or item) or len(pattern) < 3:
+            return None
+        for r in rules.values():
+            same = pattern in {fold(p) for p in (r.get("pattern") or "").split("|")}
+            if not r.get("archived") and r.get("pattern_in") == "amazon" and same and (r.get("category") or None) == (cat or None):
+                return None
+        neg = b["amount"] < 0
+        similar = [(i, x) for i, x in bookings.items() if i != bid and (x["amount"] < 0) == neg and x.get("kind") != "transfer" and pattern in _scope_text(x, "amazon")]
+        if not similar:
+            return None
+        change = [x for _, x in similar if not x.get("locked") and ((x.get("category") or None, x.get("item") or None) != (cat or None, item or None))]
+        change.sort(key=lambda x: x["date"], reverse=True)
+        return {"pattern": pattern, "pattern_in": "amazon", "category": cat, "item": item, "sign": "out" if neg else "in", "aehnliche": len(similar), "aenderbar": len(change),
+                "beispiele": [{"date": x["date"], "amount": x["amount"], "text": " · ".join(p.get("title", "") for p in x["amazon"]["parts"])[:60]} for x in change[:3]]}
     pattern = fold(b.get("counterparty") or "")[:30].strip()
     if not (cat or item) or len(pattern) < 3:
         return None
@@ -789,7 +854,7 @@ def learn_suggestions(bookings: dict[str, dict[str, Any]], rules: dict[str, dict
         return []
     groups: dict[tuple[str, bool], dict[tuple[Any, Any], int]] = defaultdict(lambda: defaultdict(int))
     for x in bookings.values():
-        if x.get("kind") == "transfer" or x.get("splits"):
+        if x.get("kind") == "transfer" or x.get("splits") or x.get("amazon"):  # Amazon-Umsätze: die Artikel entscheiden, nicht die Gegenseite (T-159)
             continue
         pat = fold(x.get("counterparty") or "")[:30].strip()
         if len(pat) < 3 or not (x.get("category") or x.get("item")) or _auto_assigned(x):

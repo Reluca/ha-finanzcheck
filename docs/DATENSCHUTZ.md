@@ -13,6 +13,7 @@ Diese Seite beschreibt, wo FinanzCheck deine Daten speichert, welche Verbindunge
 | Sensorwerte (nur Summen) | HA-Zustände und -Verlauf | Jeder HA-Benutzer kann sie lesen |
 | Hochgeladener Kontoauszug (PDF/CSV), nur bis zum Import | `/config/finanzcheck_import/bookings.json` | Wird nach dem Import gelöscht (Standard: `delete_file: true`) |
 | Datenexport (ZIP) | Download im Browser, oder bei Dienst `export_data` in `/config/finanzcheck_export/` | Klartext (JSON und CSV), **nicht verschlüsselt**, außer du vergibst beim Export ein Passwort (dann `.fcbak`, AES-256-GCM; das Passwort wird nicht gespeichert, ohne Passwort gibt es keinen Zugang); der Dienst legt die Datei dauerhaft ab, bis du sie löschst |
+| Amazon-Bestellungen (optional, aus deiner Exportdatei oder dem kopierten Seitentext) | `/config/.storage/finanzcheck.data` (Sammlung `amazon`) | Artikelnamen, Preise, Warengruppen und Bestelldaten im Klartext; FinanzCheck ruft sie nie bei Amazon ab. **Amazon-Daten entfernen** löscht sie |
 | Alpha-Vantage-Schlüssel (optional) | Optionen der Integration (HA-Konfigurationseintrag) | Klartext in `/config/.storage/core.config_entries` |
 
 Die hochgeladenen PDF/CSV-Dateien selbst werden nicht gespeichert. Gespeichert werden nur die daraus gelesenen Umsätze und im Importprotokoll der **Dateiname** (ohne Pfad), damit nachvollziehbar bleibt, was woher kam. Wähle keine Dateinamen mit persönlichen Angaben, wenn dich das stört.

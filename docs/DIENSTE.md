@@ -94,6 +94,12 @@ Alle Dienste liegen unter der Domain `finanzcheck` und sind in Home Assistant un
 | [`undo_import`](#undo_import) | Import rückgängig machen |
 | [`forget_deleted_bookings`](#forget_deleted_bookings) | Gelöschte Umsätze vergessen |
 | [`import_bookings`](#import_bookings) | Umsätze importieren |
+| [`import_amazon`](#import_amazon) | Amazon-Bestellungen importieren |
+| [`amazon_groups`](#amazon_groups) | Amazon-Warengruppen |
+| [`set_amazon_groups`](#set_amazon_groups) | Kategorien der Amazon-Warengruppen setzen |
+| [`amazon_learn`](#amazon_learn) | Amazon-Artikelregeln vorschlagen |
+| [`add_amazon_rules`](#add_amazon_rules) | Amazon-Artikelregeln anlegen |
+| [`clear_amazon`](#clear_amazon) | Amazon-Daten entfernen |
 | [`import_depot_statements`](#import_depot_statements) | Wertpapierabrechnungen importieren |
 | [`post_transfers`](#post_transfers) | Umbuchungen verbuchen |
 
@@ -1016,6 +1022,55 @@ Keine Felder.
 | `file_accounts` | Objekt (JSON/YAML) | Zuordnung Dateiname → Konto-ID. |
 | `without_account` | Ja/Nein | Bewusst ohne Kontozuordnung importieren, wenn für Dateien kein Konto feststeht. |
 | `set_balances` | Ja/Nein | Trägt den Endsaldo jedes Auszugs zusätzlich als Kontostand zum Datum des Auszugs ein (mit dem Import rückgängig zu machen). |
+
+## import_amazon
+
+**Amazon-Bestellungen importieren** – Liest Amazon-Bestellungen (Order History.csv aus dem Datenexport, optional Refund Details.csv, oder den kopierten Text der Bestellseite) und ordnet sie Umsätzen mit Bestellnummer zu (Standard: Probelauf).
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| `dry_run` | Ja/Nein | Nur prüfen und berichten, nichts schreiben. |
+| `orders_csv` | Text | Inhalt der Datei Order History.csv aus dem Amazon-Datenexport. |
+| `refunds_csv` | Text | Inhalt der Datei Refund Details.csv aus dem Amazon-Datenexport (optional). |
+| `page_text` | Text | Kopierter Text der Amazon-Seite Ihre Bestellungen (optional). |
+
+## amazon_groups
+
+**Amazon-Warengruppen** – Listet die Warengruppen der gespeicherten Amazon-Bestellungen mit Anzahl, gewählter Kategorie und Vorschlag.
+
+Keine Felder.
+
+## set_amazon_groups
+
+**Kategorien der Amazon-Warengruppen setzen** – Speichert die Kategorie je Amazon-Warengruppe (leer = keine).
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`groups`** | Objekt (JSON/YAML) | Warengruppe und Kategorie-Kennung. |
+
+## amazon_learn
+
+**Amazon-Artikelregeln vorschlagen** – Schlägt Regeln auf Artikelnamen vor, gelernt aus deinen bisherigen Zuordnungen (nur Vorschau).
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| `threshold` | Zahl | Mindestzahl gleicher Zuordnungen. |
+
+## add_amazon_rules
+
+**Amazon-Artikelregeln anlegen** – Legt mehrere Regeln an, die in den Artikelnamen der Amazon-Bestellungen suchen.
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`rules`** | Objekt (JSON/YAML) | Liste aus Suchtext und Kategorie. |
+
+## clear_amazon
+
+**Amazon-Daten entfernen** – Entfernt die gespeicherten Amazon-Bestellungen und die Zuordnungen an den Umsätzen; automatische Aufteilungen werden aufgehoben (Standard: Probelauf).
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| `dry_run` | Ja/Nein | Nur berichten, nichts ändern. |
 
 ## import_depot_statements
 

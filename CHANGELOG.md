@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.21.0 (Beta), 2026-12-15
+Schwerpunkt: Amazon-Umsätze mit den Bestelldaten anreichern. Zum Aktualisieren genügt das Überschreiben des Ordners; das Datenformat bekommt nur neue optionale Felder (Sammlung `amazon`, Einstellung `amazon_groups`, Regelbereich „Amazon-Artikel“), eine Migration ist nicht nötig.
+
+- **Amazon-Bestellimport (T-159):** Im Reiter Import gibt es den Abschnitt **Amazon-Bestellungen zuordnen**. Zwei Wege, beide lokal und ohne Anmeldung, Cookies, Browser-Erweiterung oder Zugriff auf Amazon: der **Datenexport** („Meine Daten anfordern“; `Order History.csv`, optional `Refund Details.csv`) oder der **kopierte Text** der Seite „Ihre Bestellungen“. Abbuchungen und Erstattungen werden über die Bestellnummer im Buchungstext der Bestellung zugeordnet (Lieferung, sonst beliebige Teilmenge, sonst anteilig und als „unsicher“ markiert); der Umsatz zeigt die Marke „Amazon: n Artikel“ mit den Artikelnamen als Tooltip. Mit Probelauf, von Hand gesetzte Kategorien und manuelle Umsätze bleiben unverändert. Neue Dienste `import_amazon`, `clear_amazon`.
+- **Kategorien über Artikelnamen (T-159):** Regeln haben den neuen Bereich **Suchen in: Amazon-Artikel**. Beim Anlegen einer Regel aus einem Amazon-Umsatz schlägt FinanzCheck ein Wort aus dem Artikelnamen vor statt der Gegenseite (die bei Amazon nur den Zahlungsdienst nennt). Umsätze, deren Artikel in verschiedene Kategorien gehören, werden mit den Preisen aus dem Export **automatisch aufgeteilt**.
+- **Warengruppen und gelernte Regeln (T-162):** **Warengruppen zuordnen …** ordnet Amazons Warengruppen (Spalte „Department“ des Exports) je einer Kategorie zu, mit Vorschlag aus deinen Kategorien; die Artikelanzahl zeigt per Maus die Artikelnamen, zugeordnete Gruppen und Gruppen ohne Umsatz sind ausgeblendet. **Regeln vorschlagen …** lernt lokal aus deinen Zuordnungen (Wort im Artikelnamen, mindestens 3-mal und zu 80 % gleich) und legt nach Bestätigung Artikelregeln an. Eigene Artikelregeln gehen der Warengruppe vor. Neue Dienste `amazon_groups`, `set_amazon_groups`, `amazon_learn`, `add_amazon_rules`.
+- **Umsatztabelle (T-161):** Der Verwendungszweck steht jetzt direkt hinter „Gegenseite / Beschreibung“.
+- **Sicherung:** Die Amazon-Bestellungen und die Zuordnung der Warengruppen sind im Export und in der Wiederherstellung enthalten.
+
 ## 0.20.0 (Beta), 2026-12-09
 Schwerpunkt: Ansicht in Home Assistant und Grafana nach dem Datencheck im Produktivsystem. Zum Aktualisieren genügt das Überschreiben des Ordners; es gibt keine Migration. Danach im Panel einmal „Statistik neu aufbauen“.
 

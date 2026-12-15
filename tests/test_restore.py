@@ -72,6 +72,7 @@ DATA = {
     "rules": {"r1": {"pattern": "edeka", "category": "c1"}},
     "accounts": {"a1": {"name": "Giro"}},
     "balances": {"a1": {"2026-11-20": 1000.0}},
+    "amazon": {},
 }
 
 
