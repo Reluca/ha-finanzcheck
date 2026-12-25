@@ -89,5 +89,38 @@ class GainTests(unittest.TestCase):
         self.assertEqual([r["name"] for r in gain.build(st, TODAY)], ["aktie B", "Fonds A"])
 
 
+class GroupTests(unittest.TestCase):
+    def grouped(self, second_buy="2026-11-10", **second):
+        other = {**BUY, "position": "q", "date": second_buy, "units": 5}
+        s = store([BUY, other], group="G", depot="d")
+        s.positions["q"] = {"name": "Fonds B", "isin": "Y", "group": "G", "depot": "d", **second}
+        s.prices["q"] = {"2026-11-10": 100.0, "2026-11-30": 110.0}
+        return s
+
+    def test_group_is_one_entry_with_sums(self):
+        res = gain.build(self.grouped(), TODAY)
+        self.assertEqual([r["name"] for r in res], ["G"])
+        m = {r["start"][:7]: r for r in rows(res, "month")}
+        self.assertEqual(m["2026-10"]["gain"], 100.0)   # B noch nicht gekauft
+        self.assertEqual(m["2026-11"]["gain"], 350.0)   # A 300 + B 5 x 10
+        self.assertEqual(m["2026-11"]["delta"], 250.0)
+        self.assertEqual(res[0]["total"], 250.0)        # A 200 + B 50
+        for kind in gain.KINDS:
+            self.assertEqual(rows(res, kind)[-1]["gain"], 250.0)
+            self.assertAlmostEqual(sum(r["delta"] for r in rows(res, kind)), 250.0)
+
+    def test_oldest_price_date(self):
+        self.assertEqual(gain.build(self.grouped(), TODAY)[0]["last_price_date"], "2026-11-30")
+
+    def test_archived_member_and_ungrouped(self):
+        self.assertEqual(gain.build(self.grouped(archived=True), TODAY)[0]["total"], 200.0)
+        res = gain.build(self.grouped(group=""), TODAY)
+        self.assertEqual(sorted(r["name"] for r in res), ["Fonds B", "G"])
+
+    def test_same_group_name_in_two_depots(self):
+        res = gain.build(self.grouped(depot="e"), TODAY)
+        self.assertEqual(sorted(r["name"] for r in res), ["G (d)", "G (e)"])
+
+
 if __name__ == "__main__":
     unittest.main()

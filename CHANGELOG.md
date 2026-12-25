@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.21.1 (Beta), 2026-12-25
+- **Karte Gewinn/Verlust je Anlage (T-228):** Anlagen einer Gruppe erscheinen wie im Panel als ein Eintrag mit dem Gruppennamen; Gewinn und Verlust je Zeitraum sind addiert, als Kursdatum gilt das älteste der letzten Kurse. `include` und `exclude` wirken bei Gruppen auf den Gruppennamen.
+
 ## 0.21.0 (Beta), 2026-12-15
 Schwerpunkt: Amazon-Umsätze mit den Bestelldaten anreichern. Zum Aktualisieren genügt das Überschreiben des Ordners; das Datenformat bekommt nur neue optionale Felder (Sammlung `amazon`, Einstellung `amazon_groups`, Regelbereich „Amazon-Artikel“), eine Migration ist nicht nötig.
 

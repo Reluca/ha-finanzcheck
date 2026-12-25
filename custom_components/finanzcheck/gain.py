@@ -82,16 +82,54 @@ def position_series(
     return out
 
 
+def merge_series(name: str, members: list[dict[str, Any]]) -> dict[str, Any]:
+    """Reihen mehrerer Anlagen zu einer zusammenfassen (T-228): Gewinn und Veränderung je Zeitraum addiert.
+
+    Alle Reihen enden heute; vor ihrem ersten Kauf hat eine Anlage keine Zeile und zählt damit 0.
+    Kursdatum ist das älteste der letzten Kurse (so alt ist der Gruppenwert höchstens).
+    """
+    out: dict[str, Any] = {"name": name, "isin": "", "kinds": {}}
+    for kind in KINDS:
+        by_start: dict[str, dict[str, Any]] = {}
+        for member in members:
+            for r in member["kinds"][kind]:
+                row = by_start.setdefault(r["start"], {"start": r["start"], "end": r["end"], "gain": 0.0, "delta": 0.0, "partial": r["partial"]})
+                row["gain"] = round(row["gain"] + r["gain"], 2)
+                row["delta"] = round(row["delta"] + r["delta"], 2)
+        out["kinds"][kind] = [by_start[s] for s in sorted(by_start)][-MAX_PERIODS[kind]:]
+    out["total"] = out["kinds"]["month"][-1]["gain"] if out["kinds"]["month"] else 0.0
+    dates = [m["last_price_date"] for m in members if m["last_price_date"]]
+    out["last_price_date"] = min(dates) if dates else None
+    return out
+
+
 def build(store: Any, today: date, fifo: Callable[..., dict[str, Any]] = depot.fifo) -> list[dict[str, Any]]:
-    """Alle nicht archivierten Anlagen mit Buchungen, nach Name sortiert."""
+    """Alle nicht archivierten Anlagen mit Buchungen, nach Name sortiert.
+
+    Anlagen derselben Gruppe (Depot, Unterdepot, Gruppe wie im Panel) erscheinen als ein Eintrag mit dem Gruppennamen (T-228).
+    """
     by_pos: dict[str, list[dict[str, Any]]] = {}
     for t in store.transactions.values():
         by_pos.setdefault(t["position"], []).append(t)
     res = []
+    groups: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
     for pid, pos in store.positions.items():
         if pos.get("archived"):
             continue
         s = position_series(pos, by_pos.get(pid, []), store.prices.get(pid, {}), today, fifo)
-        if s:
+        if not s:
+            continue
+        if pos.get("group"):
+            key = (str(pos.get("depot") or ""), str(pos.get("ud") or ""), str(pos["group"]))
+            groups.setdefault(key, []).append(s)
+        else:
             res.append({"id": pid, **s})
+    names = [key[2] for key in groups]
+    depots = getattr(store, "depots", None) or {}
+    for (did, ud, group), members in groups.items():
+        name = group
+        if names.count(group) > 1:  # gleicher Gruppenname in mehreren Depots: Depot bzw. Unterdepot dazuschreiben
+            depot_name = (depots.get(did) or {}).get("name") or did
+            name = f"{group} ({' '.join(x for x in (depot_name, ud if ud != '-' else '') if x)})"
+        res.append({"id": "group:" + "|".join((did, ud, group)), **merge_series(name, members)})
     return sorted(res, key=lambda r: r["name"].lower())
