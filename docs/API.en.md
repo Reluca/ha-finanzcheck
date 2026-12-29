@@ -59,3 +59,44 @@ Grafana: see [GRAFANA.en.md](GRAFANA.en.md).
 ## 3. Services
 All services with fields and return values are listed in [SERVICES.md](SERVICES.md) (generated from `services.yaml`). Services with a response (`SupportsResponse`) can be used in
 automations with `response_variable`. Services change data only through the same checks as the panel. Read-only services for explaining rules (since 0.19.0): `preview_rule` (hit list of a rule that is not saved yet), `get_rule_overview` (hits and “never applies” per rule), `explain_booking` (why a transaction is assigned as it is).
+
+## 4. Interface for add-ons: `finanzcheck.import_transactions`
+An add-on (a separate integration, e.g. a bank connector) passes transactions and balances directly as action data. Credentials stay with the add-on. Processing is the same as for file imports: duplicates, deleted transactions, rules, recurring items, import log and undo. The action never creates accounts. **The default is a dry run** (`dry_run: true`).
+
+```yaml
+action: finanzcheck.import_transactions
+data:
+  version: 1
+  source: my-addon
+  dry_run: true
+  accounts:
+    - iban: DE00123456780000000001
+      transactions:
+        - date: "2026-11-10"
+          amount: -12.5
+          counterparty: Test shop
+          purpose: Purchase
+          type: Direct debit
+      balance:
+        date: "2026-11-30"
+        amount: 100.0
+response_variable: result
+```
+
+| Field | Required | Meaning |
+|---|---|---|
+| `version` | yes | Interface version, currently `1` |
+| `source` | yes | Name of the add-on (up to 30 characters), shown in the import log |
+| `accounts` | yes | 1 to 20 of your own accounts |
+| `accounts[].iban` | yes | IBAN of your own account; it must be stored as the account number in FinanzCheck |
+| `accounts[].transactions` | no | Transactions, at most 5000 per call in total |
+| `accounts[].balance` | no | `date`, `amount`, optional `currency` |
+| `dry_run` | no | Default `true`: check and report only |
+| `set_balances` | no | Default `false`: balances are only shown |
+
+Per transaction, `date` (booking date, `YYYY-MM-DD`) and `amount` (number, expenses negative) are required. Optional: `valuta`, `currency`, `counterparty` (cut to 70 characters), `purpose` (400), `iban` of the other party, `type` (60), `status` (`booked` or `pending`). Other fields are rejected.
+
+- Pending transactions and foreign currencies are counted and not imported.
+- FinanzCheck builds the duplicate key, so an add-on should deliver the same counterparty and purpose on every fetch.
+- Deliver all transactions of one day for an account together: only then are two identical ones recognised as two.
+- The response includes `neu` (new), `duplikate` (duplicates), `konten` (accounts), `unbekannte_konten` (unknown accounts, last 4 characters only), `vorgemerkt_uebersprungen`, `fremdwaehrung_uebersprungen`, `staende` (balances), `staende_zu_setzen` and `protokoll_id` (only if something was written).

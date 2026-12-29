@@ -1716,6 +1716,17 @@
         }
       }
     },
+    "import_transactions": {
+      "name": "Import transactions from an add-on",
+      "description": "Takes transactions and balances from an add-on integration (dry run by default). Never creates accounts.",
+      "fields": {
+        "version": {"name": "Interface version", "description": "Version of the interface, currently 1."},
+        "source": {"name": "Source", "description": "Name of the add-on, shown in the import log."},
+        "accounts": {"name": "Accounts", "description": "Per own account: IBAN, transactions and optional balance. See the API documentation."},
+        "dry_run": {"name": "Dry run", "description": "Only check and report, write nothing."},
+        "set_balances": {"name": "Set balances", "description": "Also store the supplied account balances."}
+      }
+    },
     "import_amazon": {
       "name": "Import Amazon orders",
       "description": "Reads Amazon orders (Order History.csv from the data export, optionally Refund Details.csv, or the copied text of the order page) and assigns them to bookings with an order number (dry run by default).",

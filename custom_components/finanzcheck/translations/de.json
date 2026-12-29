@@ -1716,6 +1716,17 @@
         }
       }
     },
+    "import_transactions": {
+      "name": "Umsätze von einem Add-on übernehmen",
+      "description": "Nimmt Umsätze und Salden von einer Add-on-Integration entgegen (Standard: Probelauf). Legt nie Konten an.",
+      "fields": {
+        "version": {"name": "Schnittstellen-Version", "description": "Version der Schnittstelle, derzeit 1."},
+        "source": {"name": "Quelle", "description": "Name des Add-ons, erscheint im Importprotokoll."},
+        "accounts": {"name": "Konten", "description": "Je eigenem Konto: IBAN, Umsätze und optional Saldo. Siehe Schnittstellen-Dokumentation."},
+        "dry_run": {"name": "Probelauf", "description": "Nur prüfen und berichten, nichts schreiben."},
+        "set_balances": {"name": "Kontostände setzen", "description": "Auch die gelieferten Kontostände speichern."}
+      }
+    },
     "import_amazon": {
       "name": "Amazon-Bestellungen importieren",
       "description": "Liest Amazon-Bestellungen (Order History.csv aus dem Datenexport, optional Refund Details.csv, oder den kopierten Text der Bestellseite) und ordnet sie Umsätzen mit Bestellnummer zu (Standard: Probelauf).",

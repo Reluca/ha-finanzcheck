@@ -476,6 +476,13 @@ import_bookings:
     file_accounts: {selector: {object: {}}}
     without_account: {default: false, selector: {boolean: {}}}
     set_balances: {default: false, selector: {boolean: {}}}
+import_transactions:
+  fields:
+    version: {required: true, example: 1, selector: {number: {mode: box}}}
+    source: {required: true, example: "mein-addon", selector: {text: {}}}
+    accounts: {required: true, selector: {object: {}}}
+    dry_run: {default: true, selector: {boolean: {}}}
+    set_balances: {default: false, selector: {boolean: {}}}
 import_amazon:
   fields:
     dry_run: {default: true, selector: {boolean: {}}}

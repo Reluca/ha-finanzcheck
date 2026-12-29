@@ -60,3 +60,44 @@ Grafana: siehe [GRAFANA.md](GRAFANA.md).
 ## 3. Dienste
 Alle Dienste mit Feldern und Rückgabewerten stehen in [DIENSTE.md](DIENSTE.md) (aus `services.yaml` erzeugt). Dienste mit Antwort (`SupportsResponse`) lassen sich in
 Automationen mit `response_variable` auswerten. Dienste ändern Daten nur über dieselben Prüfungen wie das Panel. Nur lesende Dienste zur Regelerklärung (ab 0.19.0): `preview_rule` (Trefferliste einer noch nicht gespeicherten Regel), `get_rule_overview` (Treffer und „greift nie“ je Regel), `explain_booking` (warum ein Umsatz so zugeordnet ist).
+
+## 4. Schnittstelle für Add-ons: `finanzcheck.import_transactions`
+Ein Add-on (eigene Integration, z. B. ein Bankabruf) übergibt Umsätze und Salden direkt als Dienstdaten. Zugangsdaten bleiben beim Add-on. Die Verarbeitung ist dieselbe wie beim Datei-Import: Dubletten, gelöschte Umsätze, Regeln, Fixposten, Importprotokoll und Rückgängig. Der Dienst legt nie Konten an. **Standard ist der Probelauf** (`dry_run: true`).
+
+```yaml
+action: finanzcheck.import_transactions
+data:
+  version: 1
+  source: mein-addon
+  dry_run: true
+  accounts:
+    - iban: DE00123456780000000001
+      transactions:
+        - date: "2026-11-10"
+          amount: -12.5
+          counterparty: Testladen
+          purpose: Einkauf
+          type: Lastschrift
+      balance:
+        date: "2026-11-30"
+        amount: 100.0
+response_variable: ergebnis
+```
+
+| Feld | Pflicht | Bedeutung |
+|---|---|---|
+| `version` | ja | Version der Schnittstelle, derzeit `1` |
+| `source` | ja | Name des Add-ons (bis 30 Zeichen), erscheint im Importprotokoll |
+| `accounts` | ja | 1 bis 20 eigene Konten |
+| `accounts[].iban` | ja | IBAN des eigenen Kontos, muss als Kontonummer in FinanzCheck stehen |
+| `accounts[].transactions` | nein | Umsätze, zusammen höchstens 5000 je Aufruf |
+| `accounts[].balance` | nein | `date`, `amount`, optional `currency` |
+| `dry_run` | nein | Standard `true`: nur prüfen und berichten |
+| `set_balances` | nein | Standard `false`: Salden nur anzeigen |
+
+Je Umsatz: `date` (Buchungsdatum, `JJJJ-MM-TT`) und `amount` (Zahl, Ausgaben negativ) sind Pflicht. Optional: `valuta`, `currency`, `counterparty` (auf 70 Zeichen gekürzt), `purpose` (400), `iban` der Gegenseite, `type` (60), `status` (`booked` oder `pending`). Andere Felder werden abgelehnt.
+
+- Vorgemerkte Umsätze (`pending`) und fremde Währungen werden gezählt und nicht übernommen.
+- Den Dubletten-Schlüssel bildet FinanzCheck. Ein Add-on sollte deshalb Gegenseite und Zweck bei jedem Abruf gleich liefern.
+- Liefern Sie je Konto alle Umsätze eines Tages gemeinsam: Zwei gleiche Umsätze werden nur so als zwei erkannt.
+- Antwort u. a.: `neu`, `duplikate`, `konten`, `unbekannte_konten` (nur die letzten 4 Stellen), `vorgemerkt_uebersprungen`, `fremdwaehrung_uebersprungen`, `staende`, `staende_zu_setzen`, `protokoll_id` (nur wenn etwas geschrieben wurde).

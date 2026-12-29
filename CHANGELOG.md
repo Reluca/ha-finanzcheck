@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.22.0 (Beta), 2026-12-29
+Zum Aktualisieren genügt das Überschreiben des Ordners; das Datenformat ändert sich nicht. Passendes Add-on für den Bankabruf per FinTS: https://github.com/Reluca/ha-finanzcheck-fints
+
+- **Schnittstelle für Add-ons (T-262):** Neuer Dienst `finanzcheck.import_transactions` nimmt Umsätze und Salden von anderen Integrationen entgegen (Standard: Probelauf), mit derselben Dublettenerkennung, Regelzuordnung, Protokollierung und Rückgängig wie der Datei-Import. Es werden nie Konten angelegt. Beschreibung in den Schnittstellen-Dokumenten.
+
 ## 0.21.1 (Beta), 2026-12-25
 - **Karte Gewinn/Verlust je Anlage (T-228):** Anlagen einer Gruppe erscheinen wie im Panel als ein Eintrag mit dem Gruppennamen; Gewinn und Verlust je Zeitraum sind addiert, als Kursdatum gilt das älteste der letzten Kurse. `include` und `exclude` wirken bei Gruppen auf den Gruppennamen.
 

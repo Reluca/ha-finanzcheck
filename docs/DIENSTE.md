@@ -94,6 +94,7 @@ Alle Dienste liegen unter der Domain `finanzcheck` und sind in Home Assistant un
 | [`undo_import`](#undo_import) | Import rückgängig machen |
 | [`forget_deleted_bookings`](#forget_deleted_bookings) | Gelöschte Umsätze vergessen |
 | [`import_bookings`](#import_bookings) | Umsätze importieren |
+| [`import_transactions`](#import_transactions) | Umsätze von einem Add-on übernehmen |
 | [`import_amazon`](#import_amazon) | Amazon-Bestellungen importieren |
 | [`amazon_groups`](#amazon_groups) | Amazon-Warengruppen |
 | [`set_amazon_groups`](#set_amazon_groups) | Kategorien der Amazon-Warengruppen setzen |
@@ -1022,6 +1023,18 @@ Keine Felder.
 | `file_accounts` | Objekt (JSON/YAML) | Zuordnung Dateiname → Konto-ID. |
 | `without_account` | Ja/Nein | Bewusst ohne Kontozuordnung importieren, wenn für Dateien kein Konto feststeht. |
 | `set_balances` | Ja/Nein | Trägt den Endsaldo jedes Auszugs zusätzlich als Kontostand zum Datum des Auszugs ein (mit dem Import rückgängig zu machen). |
+
+## import_transactions
+
+**Umsätze von einem Add-on übernehmen** – Nimmt Umsätze und Salden von einer Add-on-Integration entgegen (Standard: Probelauf). Legt nie Konten an.
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| **`version`** | Zahl | Version der Schnittstelle, derzeit 1. (Beispiel: `1`) |
+| **`source`** | Text | Name des Add-ons, erscheint im Importprotokoll. (Beispiel: `mein-addon`) |
+| **`accounts`** | Objekt (JSON/YAML) | Je eigenem Konto: IBAN, Umsätze und optional Saldo. Siehe Schnittstellen-Dokumentation. |
+| `dry_run` | Ja/Nein | Nur prüfen und berichten, nichts schreiben. |
+| `set_balances` | Ja/Nein | Auch die gelieferten Kontostände speichern. |
 
 ## import_amazon
 

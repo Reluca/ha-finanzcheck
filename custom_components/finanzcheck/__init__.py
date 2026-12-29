@@ -26,7 +26,7 @@ from homeassistant.helpers.event import (
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
-from . import accounts as acc
+from . import accounts as acc, addon
 from . import depot, rhythm
 from . import prices as pr
 from . import bookings as bk
@@ -490,6 +490,15 @@ SCHEMAS = {
             vol.Optional("account"): vol.Any(None, cv.string),
             vol.Optional("file_accounts"): vol.Schema({cv.string: cv.string}),
             vol.Optional("without_account", default=False): cv.boolean,
+            vol.Optional("set_balances", default=False): cv.boolean,
+        }
+    ),
+    "import_transactions": vol.Schema(
+        {
+            vol.Required("version"): vol.Coerce(int),
+            vol.Required("source"): cv.string,
+            vol.Required("accounts"): list,
+            vol.Optional("dry_run", default=True): cv.boolean,
             vol.Optional("set_balances", default=False): cv.boolean,
         }
     ),
@@ -1134,6 +1143,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 result["file_deleted"] = True
         return result
 
+    def import_transactions(call):
+        """Umsätze und Salden von einem Add-on übernehmen (T-262, Standard: Probelauf)."""
+        try:
+            return addon.run(store, dict(call.data), call.data["dry_run"], call.data["set_balances"], currency(hass),
+                             dt_util.now().isoformat(timespec="minutes"))
+        except ValueError as err:
+            raise HomeAssistantError(str(err)) from err
+
     def _amazon_resolver(dry_run):
         return (lambda name: store.find_category(name) or f"name:{name}") if dry_run else store.category_by_name  # Probelauf: vorhandene Kategorie wiederverwenden, sonst Platzhalter (legt nichts an)
 
@@ -1623,6 +1640,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "set_demo_data": (set_demo_data, SupportsResponse.OPTIONAL),
         "dismiss_onboarding": (dismiss_onboarding, SupportsResponse.NONE),
         "import_bookings": (import_bookings, SupportsResponse.ONLY),
+        "import_transactions": (import_transactions, SupportsResponse.ONLY),
         "import_depot_statements": (import_depot_statements, SupportsResponse.ONLY),
         "import_amazon": (import_amazon, SupportsResponse.ONLY),
         "clear_amazon": (clear_amazon, SupportsResponse.ONLY),

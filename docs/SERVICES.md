@@ -94,6 +94,7 @@ All services are in the `finanzcheck` domain and can be called in Home Assistant
 | [`undo_import`](#undo_import) | Undo import |
 | [`forget_deleted_bookings`](#forget_deleted_bookings) | Forget deleted transactions |
 | [`import_bookings`](#import_bookings) | Import transactions |
+| [`import_transactions`](#import_transactions) | Import transactions from an add-on |
 | [`import_amazon`](#import_amazon) | Import Amazon orders |
 | [`amazon_groups`](#amazon_groups) | Amazon product groups |
 | [`set_amazon_groups`](#set_amazon_groups) | Set categories of Amazon product groups |
@@ -1022,6 +1023,18 @@ No fields.
 | `file_accounts` | object (JSON/YAML) | Mapping file name → account ID. |
 | `without_account` | yes/no | Deliberately import without account assignment when no account is known for files. |
 | `set_balances` | yes/no | Also enter the closing balance of each statement as the account balance on the statement date (can be undone with the import). |
+
+## import_transactions
+
+**Import transactions from an add-on** – Takes transactions and balances from an add-on integration (dry run by default). Never creates accounts.
+
+| Field | Type | Description |
+|---|---|---|
+| **`version`** | number | Version of the interface, currently 1. (example: `1`) |
+| **`source`** | text | Name of the add-on, shown in the import log. (example: `mein-addon`) |
+| **`accounts`** | object (JSON/YAML) | Per own account: IBAN, transactions and optional balance. See the API documentation. |
+| `dry_run` | yes/no | Only check and report, write nothing. |
+| `set_balances` | yes/no | Also store the supplied account balances. |
 
 ## import_amazon
 
