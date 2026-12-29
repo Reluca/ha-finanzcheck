@@ -614,7 +614,7 @@ shadow.querySelectorAll = () => [];
   el._hass = { ...keepHass, services: { finanzcheck_fints: { fetch: { fields: { notify: {} } } } }, callWS: async (m) => {
     sentF.push(m);
     if (m.type === "config_entries/get") return [{ entry_id: "e1", title: "FinTS", state: "loaded" }];
-    if (m.type === "call_service") return { response: { neu: 2, duplikate: 3, moegliche: [{ date: "2026-12-01", amount: -1, text: "x" }] } };
+    if (m.type === "call_service") return { response: { neu: 2, duplikate: 3, moegliche: [{ date: "2026-12-01", amount: -1, text: "x" }], unbekannte_konten: ["…0001"], unbekannte_konten_iban: ["DE00123456780000000001"] } };
     return keepHass.callWS(m);
   } };
   el.render();
@@ -623,7 +623,7 @@ shadow.querySelectorAll = () => [];
   await el.do_bank_fetch();
   const callF = sentF.find((m) => m.type === "call_service");
   if (!callF || callF.domain !== "finanzcheck_fints" || callF.service_data.dry_run !== false || callF.service_data.notify !== false || !callF.return_response) { bad++; console.log("Bankabruf: Dienstaufruf falsch"); }
-  if (!shown[0] || !shown[0][1].includes("Neue Umsätze: 2") || el._fetching) { bad++; console.log("Bankabruf: Ergebnis fehlt"); }
+  if (!shown[0] || !shown[0][1].includes("Neue Umsätze: 2") || !shown[0][1].includes("DE00 1234 5678 0000 0000 01") || el._fetching) { bad++; console.log("Bankabruf: Ergebnis fehlt"); }
   el._hass = { ...el._hass, callWS: async (m) => { if (m.type === "call_service") throw new Error("PIN fehlt"); return []; } };
   await el.do_bank_fetch();
   if (!shown[1] || !shown[1][1].includes("PIN fehlt") || el._fetching) { bad++; console.log("Bankabruf: Fehler nicht angezeigt"); }

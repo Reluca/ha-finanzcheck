@@ -1037,10 +1037,12 @@ class FinanzCheckPanel extends HTMLElement {
     const lines = [TL("Neue Umsätze: {a}", { a: r.neu || 0 }), TL("Bereits vorhanden: {a}", { a: r.duplikate || 0 })];
     if (r.moegliche?.length) lines.push(TL("Mögliche Doppelte, bitte prüfen: {a}", { a: r.moegliche.length }));
     if (r.vorgemerkt_uebersprungen) lines.push(TL("Vorgemerkt, noch nicht übernommen: {a}", { a: r.vorgemerkt_uebersprungen }));
-    if (r.unbekannte_konten?.length) lines.push(TL("Konten ohne passende Kontonummer in FinanzCheck: {a}", { a: r.unbekannte_konten.join(", ") }));
+    const full = r.unbekannte_konten_iban || [];
+    if (r.unbekannte_konten?.length) lines.push(TL("Konten ohne passende Kontonummer in FinanzCheck: {a}", { a: full.length ? full.length : r.unbekannte_konten.join(", ") }));
     if (r.nicht_geliefert?.length) lines.push(TL("Von der Bank nicht geliefert: {a}", { a: r.nicht_geliefert.join(", ") }));
     const possible = (r.moegliche || []).map((x) => `<li>${NT_ON}${esc(x.date)} · ${esc(x.amount)} · ${esc(x.text)}${NT_OFF}</li>`).join("");
-    return `<ul>${lines.map((l) => `<li>${NT_ON}${esc(l)}${NT_OFF}</li>`).join("")}</ul>${possible ? `<ul>${possible}</ul>` : ""}`;
+    const missing = full.length ? `<p>${esc("Diese IBAN beim passenden Konto als Kontonummer eintragen:")}</p><ul>${full.map((i) => `<li>${NT_ON}<code>${esc(i.replace(/(.{4})/g, "$1 ").trim())}</code>${NT_OFF}</li>`).join("")}</ul>` : "";
+    return `<ul>${lines.map((l) => `<li>${NT_ON}${esc(l)}${NT_OFF}</li>`).join("")}</ul>${missing}${possible ? `<ul>${possible}</ul>` : ""}`;
   }
   tab_import() {
     const noPrice = this.D.portfolio.positions.filter((x) => x.units > 0 && x.last_price === null).map((x) => esc(x.name));
@@ -3681,6 +3683,7 @@ const EN = {
   "Neue Umsätze: {a}": "New transactions: {a}", "Bereits vorhanden: {a}": "Already present: {a}", "Mögliche Doppelte, bitte prüfen: {a}": "Possible duplicates, please check: {a}",
   "Vorgemerkt, noch nicht übernommen: {a}": "Pending, not imported yet: {a}", "Konten ohne passende Kontonummer in FinanzCheck: {a}": "Accounts without a matching account number in FinanzCheck: {a}",
   "Von der Bank nicht geliefert: {a}": "Not delivered by the bank: {a}",
+  "Diese IBAN beim passenden Konto als Kontonummer eintragen:": "Enter this IBAN as the account number of the matching account:",
   "Mögliche Umbuchungen finden": "Find possible transfers", "Mögliche Umbuchungen": "Possible transfers", "Gegenseite enthält": "Counterparty contains", "Art": "Type", "Vorschlag": "Suggestion",
   "Vorschläge für neue Umsätze": "Suggestions for new transactions", "Regel anlegen": "Create rule", "Regel angelegt": "Rule created", "Als Umbuchung": "As transfer", "Alle als Umbuchung": "All as transfer", "Als Umbuchung markiert": "Marked as transfer",
   "Von Konto": "From account", "Nach Konto": "To account", "Keine möglichen Umbuchungen gefunden.": "No possible transfers found.",

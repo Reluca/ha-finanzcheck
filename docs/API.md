@@ -100,4 +100,4 @@ Je Umsatz: `date` (Buchungsdatum, `JJJJ-MM-TT`) und `amount` (Zahl, Ausgaben neg
 - Vorgemerkte Umsätze (`pending`) und fremde Währungen werden gezählt und nicht übernommen.
 - Den Dubletten-Schlüssel bildet FinanzCheck. Ein Add-on sollte deshalb Gegenseite und Zweck bei jedem Abruf gleich liefern.
 - Liefern Sie je Konto alle Umsätze eines Tages gemeinsam: Zwei gleiche Umsätze werden nur so als zwei erkannt.
-- Antwort u. a.: `neu`, `duplikate`, `konten`, `unbekannte_konten` (nur die letzten 4 Stellen), `vorgemerkt_uebersprungen`, `fremdwaehrung_uebersprungen`, `staende`, `staende_zu_setzen`, `protokoll_id` (nur wenn etwas geschrieben wurde).
+- Antwort u. a.: `neu`, `duplikate`, `konten`, `unbekannte_konten` (nur die letzten 4 Stellen), `unbekannte_konten_iban` (volle IBAN), `vorgemerkt_uebersprungen`, `fremdwaehrung_uebersprungen`, `staende`, `staende_zu_setzen`, `protokoll_id` (nur wenn etwas geschrieben wurde).

@@ -140,7 +140,7 @@ class Import(unittest.TestCase):
     def test_unknown_account_pending_foreign(self):
         s = new_store()
         r = run(s, payload(iban=OTHER))
-        self.assertEqual((r["unbekannte_konten"], s.bookings, len(s.accounts)), (["\u20260002"], {}, 1))
+        self.assertEqual((r["unbekannte_konten"], r["unbekannte_konten_iban"], s.bookings, len(s.accounts)), (["\u20260002"], [OTHER], {}, 1))
         r = run(s, payload([tx(status="pending"), tx(currency="USD"), tx(currency="EUR")]))
         self.assertEqual((r["vorgemerkt_uebersprungen"], r["fremdwaehrung_uebersprungen"], r["neu"]), (1, 1, 1))
 

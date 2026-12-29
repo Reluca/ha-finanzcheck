@@ -145,11 +145,13 @@ def run(store: Any, payload: dict[str, Any], dry_run: bool, set_balances: bool, 
     balances: list[dict[str, Any]] = []
     known: list[dict[str, Any]] = []
     unknown: list[str] = []
+    unknown_iban: list[str] = []  # volle IBAN: Unterkonten enden oft gleich (nur in der Antwort, Dienst ist Administratoren vorbehalten)
     for i, acc in enumerate(data["accounts"]):
         aid = by_iban.get(acc["iban"])
         tail = acc["iban"][-4:]
         if aid is None:
             unknown.append(f"…{tail}")
+            unknown_iban.append(acc["iban"])
             continue
         label = f"{data['source']} …{tail}"
         if any(f["datei"] == label for f in files):
@@ -171,6 +173,7 @@ def run(store: Any, payload: dict[str, Any], dry_run: bool, set_balances: bool, 
         "uebersprungen": plan["skipped"][:30], "moegliche": plan["possible"][:30],
         "konten": [{k: f[k] for k in ("konto", "iban_ende", "anzahl")} for f in known],
         "unbekannte_konten": unknown,
+        "unbekannte_konten_iban": unknown_iban,
         "vorgemerkt_uebersprungen": sum(a["pending"] for a in data["accounts"]),
         "fremdwaehrung_uebersprungen": sum(a["foreign"] for a in data["accounts"]),
         "staende": [{**s, "konto": store.accounts[s["account"]].get("name", "")} for s in stands],

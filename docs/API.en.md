@@ -99,4 +99,4 @@ Per transaction, `date` (booking date, `YYYY-MM-DD`) and `amount` (number, expen
 - Pending transactions and foreign currencies are counted and not imported.
 - FinanzCheck builds the duplicate key, so an add-on should deliver the same counterparty and purpose on every fetch.
 - Deliver all transactions of one day for an account together: only then are two identical ones recognised as two.
-- The response includes `neu` (new), `duplikate` (duplicates), `konten` (accounts), `unbekannte_konten` (unknown accounts, last 4 characters only), `vorgemerkt_uebersprungen`, `fremdwaehrung_uebersprungen`, `staende` (balances), `staende_zu_setzen` and `protokoll_id` (only if something was written).
+- The response includes `neu` (new), `duplikate` (duplicates), `konten` (accounts), `unbekannte_konten` (unknown accounts, last 4 characters only), `unbekannte_konten_iban` (full IBAN), `vorgemerkt_uebersprungen`, `fremdwaehrung_uebersprungen`, `staende` (balances), `staende_zu_setzen` and `protokoll_id` (only if something was written).
