@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.22.1 (Beta), 2026-12-29
+- **Bankabruf in der Import-Ansicht (T-269):** Ist das Add-on ha-finanzcheck-fints eingerichtet, gibt es im Reiter Import die Taste **Umsätze jetzt abrufen**. Sie importiert direkt und zeigt das Ergebnis; rückgängig geht im Importprotokoll. Nur für Administratoren. Mit Add-on ab 0.1.2 erscheint dabei nur das Ergebnisfenster, keine Benachrichtigung.
+
 ## 0.22.0 (Beta), 2026-12-29
 Zum Aktualisieren genügt das Überschreiben des Ordners; das Datenformat ändert sich nicht. Passendes Add-on für den Bankabruf per FinTS: https://github.com/Reluca/ha-finanzcheck-fints
 

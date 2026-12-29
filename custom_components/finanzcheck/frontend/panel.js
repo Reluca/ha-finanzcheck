@@ -1005,9 +1005,46 @@ class FinanzCheckPanel extends HTMLElement {
       ${table([["Konto", "cut"], ["Stand", "r"], ["Stand vom"], ["Änderung", "r"], ["", "act actw"], ["Art", "w"], ["Bank", "cut"], ["Inhaber", "cut"], ["Nummer"], ["Verlauf"]], rows, null, { big: "accounts" })}`;
   }
 
+  /* ---------- Bankabruf über das Add-on (T-269): nur sichtbar, wenn dessen Dienst vorhanden ist ---------- */
+  bankFetchSection() {
+    if (!this._hass?.services?.finanzcheck_fints?.fetch || this._hass.user?.is_admin === false) return "";
+    const button = this._fetching ? `<button class="b p" disabled>${esc("Abruf läuft …")}</button>` : btn("Umsätze jetzt abrufen", "bank-fetch", {}, "p");
+    return `<h2>Vom Bankkonto abrufen</h2><div class="bar">${button}
+      <span class="muted">Holt Umsätze und Salden über das FinTS-Add-on und importiert sie direkt. Fragt die Bank nach einer Freigabe, bestätige sie in der Banking-App. Rückgängig geht im Importprotokoll.</span></div>`;
+  }
+  async do_bank_fetch() {
+    if (this._fetching) return;
+    let entries = [];
+    try { entries = (await this._hass.callWS({ type: "config_entries/get", domain: "finanzcheck_fints" })).filter((e) => e.state === "loaded"); } catch (e) { entries = []; }
+    if (entries.length < 2) return this.bankFetch();
+    this.openForm({ title: "Bankzugang wählen", submit: "Abrufen", fields: [{ n: "entry", l: "Bankzugang", t: "select", o: entries.map((e) => [e.entry_id, e.title]) }],
+      onSubmit: (v) => { this.bankFetch(v.entry); } });
+  }
+  async bankFetch(entryId) {
+    this._fetching = true; this.render();
+    try {
+      const r = await this._hass.callWS({ type: "call_service", domain: "finanzcheck_fints", service: "fetch",
+        service_data: { dry_run: false, ...(entryId ? { entry_id: entryId } : {}),
+          ...(this._hass.services.finanzcheck_fints.fetch.fields?.notify ? { notify: false } : {}) }, return_response: true });  // Ergebnis zeigt das Fenster; Add-on ab 0.1.2
+      this._fetching = false; await this.load();
+      this.showInfo("Bankabruf", this.bankResult((r && r.response) || {}));
+    } catch (e) {
+      this._fetching = false; this.render();
+      this.showInfo("Bankabruf fehlgeschlagen", `<p>${NT_ON}${esc(e.message || "Fehlgeschlagen")}${NT_OFF}</p>`);
+    }
+  }
+  bankResult(r) {
+    const lines = [TL("Neue Umsätze: {a}", { a: r.neu || 0 }), TL("Bereits vorhanden: {a}", { a: r.duplikate || 0 })];
+    if (r.moegliche?.length) lines.push(TL("Mögliche Doppelte, bitte prüfen: {a}", { a: r.moegliche.length }));
+    if (r.vorgemerkt_uebersprungen) lines.push(TL("Vorgemerkt, noch nicht übernommen: {a}", { a: r.vorgemerkt_uebersprungen }));
+    if (r.unbekannte_konten?.length) lines.push(TL("Konten ohne passende Kontonummer in FinanzCheck: {a}", { a: r.unbekannte_konten.join(", ") }));
+    if (r.nicht_geliefert?.length) lines.push(TL("Von der Bank nicht geliefert: {a}", { a: r.nicht_geliefert.join(", ") }));
+    const possible = (r.moegliche || []).map((x) => `<li>${NT_ON}${esc(x.date)} · ${esc(x.amount)} · ${esc(x.text)}${NT_OFF}</li>`).join("");
+    return `<ul>${lines.map((l) => `<li>${NT_ON}${esc(l)}${NT_OFF}</li>`).join("")}</ul>${possible ? `<ul>${possible}</ul>` : ""}`;
+  }
   tab_import() {
     const noPrice = this.D.portfolio.positions.filter((x) => x.units > 0 && x.last_price === null).map((x) => esc(x.name));
-    return `<h2>Kontoauszug importieren</h2><div class="bar">${btn("Kontoauszug oder Umsatz-Export hochladen (PDF, CSV, CAMT oder MT940)", "upload-pdf", {}, "p")}${btn("Import der hochgeladenen Datei: Probelauf", "bimport-dry")}${btn("Mögliche Umbuchungen finden", "trf-find")}
+    return `${this.bankFetchSection()}<h2>Kontoauszug importieren</h2><div class="bar">${btn("Kontoauszug oder Umsatz-Export hochladen (PDF, CSV, CAMT oder MT940)", "upload-pdf", {}, "p")}${btn("Import der hochgeladenen Datei: Probelauf", "bimport-dry")}${btn("Mögliche Umbuchungen finden", "trf-find")}
       <span class="muted">CSV (jede Bank, empfohlen): Spalten werden erkannt und lassen sich zuordnen. PDF nur für bekannte Layouts (VR-Banken, Sparkasse mit Spalten Soll/Haben), streng geprüft: die Salden müssen aufgehen. PDF-Auszüge sind von Bank zu Bank und von Filiale zu Filiale verschieden aufgebaut; wird deines nicht erkannt, nutze CSV oder wandle das PDF mit einem Konverter in CSV um. Danach folgt gleich der Probelauf.</span></div>
       <h2>Amazon-Bestellungen zuordnen</h2><div class="bar">${btn("Amazon-Datei(en) wählen …", "amazon-files", {}, "p")}${btn("Text der Bestellseite einfügen …", "amazon-paste")}${btn("Bestellungen neu zuordnen", "amazon-rematch")}${btn("Warengruppen zuordnen …", "amazon-groups")}${btn("Regeln vorschlagen …", "amazon-learn")}${btn("Amazon-Daten entfernen", "amazon-clear")}
       <span class="muted">Ordnet Umsätze von Amazon (mit Bestellnummer im Buchungstext) den bestellten Artikeln zu. Zwei Wege: (1) Amazon-Datenexport („Meine Daten anfordern“, Kategorie Bestellungen): die Dateien „Order History.csv“ und optional „Refund Details.csv“ wählen; sie enthalten Preise je Artikel, deshalb kann ein Umsatz genau auf Artikel und Kategorien aufgeteilt werden. (2) Schnell: im Browser die Seite „Ihre Bestellungen“ öffnen, alles markieren (Strg+A), kopieren (Strg+C) und hier einfügen; dort stehen keine Einzelpreise. Danach legst du im Reiter Regeln Regeln mit „Suchen in: Amazon-Artikel“ an (z. B. „batterie|akku“ → Haushalt). Passen die Artikel eines Umsatzes zu mehreren Kategorien, wird er (nur mit Preisen aus dem Export) automatisch aufgeteilt. Von Hand gesetzte Kategorien und eigene Aufteilungen bleiben unverändert. Es werden keine Zugangsdaten zu Amazon gebraucht; die Dateien holst du selbst.</span></div>
@@ -3638,6 +3675,12 @@ const EN = {
   "Seite {a} von {b}": "Page {a} of {b}", "{a} markiert": "{a} selected", "Richtung": "Direction",
   "{a} von {b} offenen Umsätzen, alle Monate.": "{a} of {b} open transactions, all months.", "{a} von {b} offenen Umsätzen (gefiltert), alle Monate.": "{a} of {b} open transactions (filtered), all months.",
   "Eine Zuordnung sperrt den Umsatz wie eine Handzuordnung.": "An assignment locks the transaction like a manual assignment.",
+  "Vom Bankkonto abrufen": "Fetch from your bank", "Umsätze jetzt abrufen": "Fetch transactions now", "Abruf läuft …": "Fetching …",
+  "Holt Umsätze und Salden über das FinTS-Add-on und importiert sie direkt. Fragt die Bank nach einer Freigabe, bestätige sie in der Banking-App. Rückgängig geht im Importprotokoll.": "Fetches transactions and balances through the FinTS add-on and imports them directly. If the bank asks for an approval, confirm it in your banking app. You can undo it in the import log.",
+  "Bankzugang wählen": "Choose bank access", "Bankzugang": "Bank access", "Abrufen": "Fetch", "Bankabruf": "Bank fetch", "Bankabruf fehlgeschlagen": "Bank fetch failed",
+  "Neue Umsätze: {a}": "New transactions: {a}", "Bereits vorhanden: {a}": "Already present: {a}", "Mögliche Doppelte, bitte prüfen: {a}": "Possible duplicates, please check: {a}",
+  "Vorgemerkt, noch nicht übernommen: {a}": "Pending, not imported yet: {a}", "Konten ohne passende Kontonummer in FinanzCheck: {a}": "Accounts without a matching account number in FinanzCheck: {a}",
+  "Von der Bank nicht geliefert: {a}": "Not delivered by the bank: {a}",
   "Mögliche Umbuchungen finden": "Find possible transfers", "Mögliche Umbuchungen": "Possible transfers", "Gegenseite enthält": "Counterparty contains", "Art": "Type", "Vorschlag": "Suggestion",
   "Vorschläge für neue Umsätze": "Suggestions for new transactions", "Regel anlegen": "Create rule", "Regel angelegt": "Rule created", "Als Umbuchung": "As transfer", "Alle als Umbuchung": "All as transfer", "Als Umbuchung markiert": "Marked as transfer",
   "Von Konto": "From account", "Nach Konto": "To account", "Keine möglichen Umbuchungen gefunden.": "No possible transfers found.",
